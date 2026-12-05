@@ -1,0 +1,55 @@
+# 构建 Windows 免安装版 exe。推送 v 开头的标签（例如 v0.1.0）时发布到 GitHub Releases；
+# 手动运行时只上传成构建产物（Actions 页面里下载）。
+# 发版前先把 package.json 的 version 改成和标签一致，客户端靠它判断有没有新版本。
+name: 构建 Windows 客户端
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: 生成数据（打包进 exe，启动后还会到 GitHub Pages 检查更新）
+        run: npm run data
+      - name: 检查标签和 package.json 版本一致
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "标签 ${{ github.ref_name }} 和 package.json 的版本 $v 不一致" }
+      - name: 构建
+        run: npx tauri build --no-bundle
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
+      - name: 改名
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item src-tauri/target/release/fgo-kitsuna.exe "out/fgo-kitsuna-v$v-windows-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fgo-kitsuna-windows
+          path: out/*.exe
+      - name: 发布到 Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.exe
+          generate_release_notes: true

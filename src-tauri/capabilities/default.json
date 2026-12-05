@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "主窗口：基础功能 + 用默认浏览器打开下载页",
+  "windows": ["main"],
+  "permissions": ["core:default", "opener:default"]
+}

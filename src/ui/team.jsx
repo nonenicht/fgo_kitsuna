@@ -1,0 +1,150 @@
+import { grandLabel } from '../core/input.js';
+import { useState } from 'preact/hooks';
+import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className } from './common.jsx';
+import { isOwnedSvt, svtAllowed } from '../core/input.js';
+
+// ---------------------------------------------------------------- 关卡选择（按类型、职阶、难度分组）
+
+export function QuestPicker({ data, value, onChange }) {
+  const ordeal = data.quests.filter((q) => q.kind === 'ordeal');
+  const grand = data.quests.filter((q) => q.kind === 'grand');
+  const lvOrder = (lv) => ['90++', '90★', '90★★', '90★★★'].indexOf(lv);
+  const ordealLvs = [...new Set(ordeal.map((q) => q.lv))].sort((a, b) => lvOrder(a) - lvOrder(b));
+  const grandGroups = [...new Set(grand.map((q) => q.group))].sort((a, b) => grandOrder(a) - grandOrder(b));
+  const q = data.quests.find((x) => x.id === value);
+  return (
+    <div class="quest-picker">
+      <select value={value ?? ''} onChange={(e) => onChange(e.currentTarget.value ? +e.currentTarget.value : null)}>
+        <option value="">— 请选择关卡 —</option>
+        {ordealLvs.map((lv) => {
+          const qs = ordeal.filter((x) => x.lv === lv);
+          return (
+            <optgroup label={`白纸化地球 · Lv${lv}（基础羁绊 ${qs[0].bond}）`}>
+              {qs.map((x) => <option value={x.id}>{x.group} · {x.cn ?? x.jp}</option>)}
+            </optgroup>
+          );
+        })}
+        {grandGroups.map((g) => {
+          const qs = grand.filter((x) => x.group === g);
+          return (
+            <optgroup label={`冠位研鑽戦 · ${grandLabel(g)}`}>
+              {qs.map((x) => <option value={x.id}>{shortGrandName(x)} · Lv{x.lv}（基础羁绊 {x.bond}）</option>)}
+            </optgroup>
+          );
+        })}
+      </select>
+      {q && (
+        <div class="muted small">
+          {q.cn ?? q.jp}（{q.jp}）· 基础羁绊 <b>{q.bond}</b> · {q.ap} AP
+          {q.kind === 'grand' && ' · 冠位戴冠戦：己方冠位从者多一个报酬提升位'}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export { grandLabel } from '../core/input.js';
+function shortGrandName(q) {
+  const m = q.jp.match(/〕\s*(.+)$/);
+  return (m ? m[1] : q.jp).replace('風', '风');
+}
+// 冠位职阶按游戏里的顺序排
+const GRAND_ORDER = ['セイバー', 'アーチャー', 'ランサー', 'ライダー', 'キャスター', 'アサシン', 'バーサーカー', 'エクストラⅠ', 'エクストラⅡ'];
+const grandOrder = (jp) => { const i = GRAND_ORDER.indexOf(jp); return i < 0 ? 99 : i; };
+
+// 冠位职阶键 → 显示名（从关卡数据里取）
+export function grandKeys(data) {
+  const m = new Map();
+  for (const q of data.quests) if (q.grand) m.set(q.grand.key, { key: q.grand.key, jp: q.grand.label, label: grandLabel(q.grand.label), allow: q.allow });
+  return [...m.values()].sort((a, b) => grandOrder(a.jp) - grandOrder(b.jp));
+}
+
+// ---------------------------------------------------------------- 6 格编队
+
+export function TeamGrid({ data, s, update, quest }) {
+  const [picker, setPicker] = useState(null); // {type:'svt'|'ce', cell, slot}
+  const grandQuest = quest?.kind === 'grand';
+  const grandId = grandQuest ? s.grands[quest.grand.key] : null;
+  const cells = s.cells.slice(0, 6);
+  while (cells.length < 6) cells.push(null);
+  const setCell = (i, c) => update((o) => { const cs = o.cells.slice(); while (cs.length < 6) cs.push(null); cs[i] = c; return { cells: cs }; });
+  const hasSupport = cells.some((c) => c?.kind === 'support');
+  const supSlots = grandQuest && s.grandSupport2 ? 2 : 1;
+  const eligible = data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!quest || svtAllowed(quest, sv)) && !cells.some((c) => c?.kind === 'own' && c.id === sv.id));
+
+  const renderCell = (c, i) => {
+    const mode = c ? c.kind : 'empty';
+    const sv = c?.kind === 'own' ? data.servants.find((x) => x.id === c.id) : null;
+    return (
+      <div class={'cell ' + mode}>
+        <div class="cell-head">
+          <span class="muted small">{i < 3 ? '前排' : '后排'} {i % 3 + 1}</span>
+          <select value={mode} onChange={(e) => {
+            const v = e.currentTarget.value;
+            if (v === 'empty') setCell(i, null);
+            else if (v === 'support') setCell(i, { kind: 'support', ces: ['auto', 'auto'] });
+            else setPicker({ type: 'svt', cell: i });
+          }}>
+            <option value="empty">留空（程序填）</option>
+            <option value="own">指定己方从者</option>
+            <option value="support" disabled={hasSupport && mode !== 'support'}>助战位</option>
+          </select>
+        </div>
+        {mode === 'empty' && <div class="cell-body muted small">由程序决定</div>}
+        {mode === 'own' && sv && (
+          <div class="cell-body">
+            <div class="row gap clickable" onClick={() => setPicker({ type: 'svt', cell: i })} title="更换从者">
+              <Face sv={sv} size={44} />
+              <div><b>{svtName(sv)}</b><div class="muted small">{className(sv.cls)} · cost {sv.cost}{sv.id === grandId ? ' · 冠位' : ''}</div></div>
+            </div>
+            {sv.forms.length > 1 && (
+              <label class="small">形态
+                <select value={c.form ?? ''} onChange={(e) => setCell(i, { ...c, form: e.currentTarget.value === '' ? null : +e.currentTarget.value })}>
+                  <option value="">自动（取收益最高）</option>
+                  {sv.forms.map((f, k) => <option value={k}>{f.label}</option>)}
+                </select>
+              </label>
+            )}
+            <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 0 })}>礼装：{ceLabel(data, c.ces?.[0] ?? 'auto')}</button>
+            {grandQuest && sv.id === grandId && (
+              <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 1 })}>报酬提升位：{ceLabel(data, c.ces?.[1] ?? 'auto')}</button>
+            )}
+          </div>
+        )}
+        {mode === 'support' && (
+          <div class="cell-body">
+            <div class="muted small">好友助战（本人不获得羁绊）</div>
+            {Array.from({ length: supSlots }, (_, k) => (
+              <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: k, support: true })}>助战礼装{supSlots > 1 ? k + 1 : ''}：{ceLabel(data, c.ces?.[k] ?? 'auto')}</button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div>
+      <div class="grid6">
+        <div class="row-label">前排</div>
+        {cells.slice(0, 3).map((c, i) => renderCell(c, i))}
+        <div class="row-label">后排</div>
+        {cells.slice(3, 6).map((c, i) => renderCell(c, i + 3))}
+      </div>
+      <div class="row gap wrap small muted">
+        {!hasSupport && <span>没有设助战位：程序会比较助战站前排和后排，取羁绊更高的。</span>}
+        <button class="ghost" onClick={() => update({ cells: [null, null, null, null, null, null] })}>清空编队</button>
+      </div>
+      {picker?.type === 'svt' && (
+        <ServantPickerModal title={`第 ${picker.cell + 1} 格：选择己方从者`} servants={eligible}
+          onPick={(id) => setCell(picker.cell, { kind: 'own', id, form: null, ces: ['auto', 'auto'] })}
+          onClose={() => setPicker(null)} />
+      )}
+      {picker?.type === 'ce' && (
+        <CEPickerModal data={data} title={picker.support ? '助战礼装' : picker.slot === 1 ? '报酬提升位礼装' : '礼装'}
+          onPick={(v) => { const c = cells[picker.cell]; const ces = (c.ces ?? ['auto', 'auto']).slice(); ces[picker.slot] = v; setCell(picker.cell, { ...c, ces }); }}
+          onClose={() => setPicker(null)} />
+      )}
+    </div>
+  );
+}
