@@ -41,7 +41,7 @@ function CaptureBox({onFile}){
   }
   async function stop(){setMsg('正在停止并恢复模拟器设置…');try{const r=await(await post('stop')).json();setMsg(r.ok?'抓取已结束，请查看下方日志。':'请检查下方日志和模拟器设置。');}catch(e){setMsg('无法确认恢复状态，请检查模拟器设置。');}}
   return <details open><summary>从模拟器抓取</summary>
-    <p class="small muted">先打开 MuMu 模拟器（第一次要打开 root、在模拟器里登录日服 FGO，见 tools/capture/README.md）。点“开始抓取”后，在模拟器里点进游戏、登录到主界面；抓到后自动恢复模拟器设置，并在下面显示导入预览。抓到的原始文件保留在 %LOCALAPPDATA%\FGO_Kitsuna\Captures。</p>
+    <p class="small muted">先打开 MuMu 模拟器（第一次要打开 root、在模拟器里登录日服 FGO，见 tools/capture/README.md）。点“开始抓取”后，在模拟器里点进游戏、登录到主界面；正常领取奖励、关闭公告后回到这里，等待下方出现导入预览。抓到的原始文件保留在 %LOCALAPPDATA%\FGO_Kitsuna\Captures。</p>
     <div class="row gap wrap">
       <button onClick={check} disabled={busy}>检查环境</button>
       <button class="primary" onClick={start} disabled={busy}>开始抓取</button>
@@ -146,6 +146,7 @@ function Importer({session,data,setAll}){
           </label>)}</div>
         </details>}
         {acc.confirmJP&&<label><input type="checkbox" checked={yes} onChange={e=>Y(e.currentTarget.checked)}/> 文件未明确标注区服。我已核实是日服 JP</label>}
+        <p class="small muted">预览还没有保存。核对区服、从者数量和手动修改后，点击「先备份，再替换快照」完成导入。只更新 Kitsuna 本地资料，不会改动游戏账号。看到「已备份并更新账号」即可开始配队。</p>
         <button class="primary" disabled={(!yes&&acc.confirmJP)||!count(acc.servants)} onClick={()=>run(approve)}>先备份，再替换快照</button>
         <button onClick={reset}>取消</button>
       </>}
