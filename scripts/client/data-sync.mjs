@@ -85,22 +85,26 @@ async function commitDir(tmp, dest) {
 const tmpName = (root) => path.join(root, '.part-' + crypto.randomBytes(6).toString('hex'));
 
 /**
- * 网页数据。current = { version, generatedAt }（正在用的 version.json）。
- * 返回 { status: 'none' | 'latest' | 'format' | 'updated', ... }
+ * 网页数据。current = 正在用的 version.json（version、generatedAt、chaldea）。
+ * 内容版本和配套的 Chaldea 版本都没变就算最新（只有 Chaldea 变了也要更新，引擎数据才会跟着换）。
+ * 返回 { status: 'none' | 'latest' | 'format' | 'updated', ... }。只下载，不切换；切换由 data-store 两份一起做。
  */
 export async function syncSiteData({ base, current, root, format, fetchImpl = fetch }) {
   const v = await getJson(fetchImpl, base + 'version.json');
   if (!v) return { status: 'none' };
   if (v.format !== format) return { status: 'format', remoteFormat: v.format ?? null };
-  if (v.version === current.version || !(String(v.generatedAt) > String(current.generatedAt))) return { status: 'latest' };
-  if (!/^[0-9a-f]{6,40}$/.test(v.version ?? '') || !HEX64.test(v.sha256 ?? '')) throw Error('网页数据的版本信息不对');
+  const same = v.version === current.version && v.chaldea?.timestamp === current.chaldea?.timestamp;
+  if (same || !(String(v.generatedAt) > String(current.generatedAt))) return { status: 'latest' };
+  if (!/^[0-9a-f]{6,40}$/.test(v.version ?? '') || !HEX64.test(v.sha256 ?? '') || !Number.isSafeInteger(v.chaldea?.timestamp))
+    throw Error('网页数据的版本信息不对');
   const bytes = await getBytes(fetchImpl, base + 'data.json');
   if (!bytes) throw Error('网站上缺少 data.json');
   if (sha256(bytes) !== v.sha256) throw Error('下载的 data.json 校验不通过');
   const data = JSON.parse(bytes.toString('utf8'));
-  if (data.version !== v.version || data.generatedAt !== v.generatedAt || data.format !== format) throw Error('data.json 和版本信息对不上');
+  if (data.version !== v.version || data.generatedAt !== v.generatedAt || data.format !== format ||
+      data.chaldea?.timestamp !== v.chaldea.timestamp) throw Error('data.json 和版本信息对不上');
   await fsp.mkdir(root, { recursive: true });
-  const tmp = tmpName(root), dest = path.join(root, v.version);
+  const tmp = tmpName(root), dest = path.join(root, v.version + '-' + v.chaldea.timestamp);
   await fsp.mkdir(tmp);
   await fsp.writeFile(path.join(tmp, 'data.json'), bytes);
   await fsp.writeFile(path.join(tmp, 'version.json'), JSON.stringify(v));
@@ -110,13 +114,15 @@ export async function syncSiteData({ base, current, root, format, fetchImpl = fe
 
 /**
  * 引擎数据。current = { dir, manifest }（正在用的目录和清单），appVersion = 引擎对应的 Chaldea 版本。
- * 有变化的文件才下载，没变的从当前目录复制。
+ * want：要和新网页数据配套的 Chaldea 时间戳；网站上的引擎数据不是这一版（比如网站正在更新）就返回 mismatch。
+ * 有变化的文件才下载，没变的从当前目录复制。只下载，不切换。
  */
-export async function syncEngineData({ base, current, root, appVersion, fetchImpl = fetch, onProgress }) {
+export async function syncEngineData({ base, current, root, appVersion, want, fetchImpl = fetch, onProgress }) {
   const remote = await getJson(fetchImpl, base + 'engine/' + MANIFEST);
   if (!remote) return { status: 'none' };
   checkManifest(remote);
-  if (!(remote.timestamp > (current.manifest?.timestamp ?? 0))) return { status: 'latest' };
+  if (want != null && remote.timestamp !== want) return { status: 'mismatch', timestamp: remote.timestamp, want };
+  if (want == null && !(remote.timestamp > (current.manifest?.timestamp ?? 0))) return { status: 'latest' };
   if (compareVersion(remote.minimalApp, appVersion) > 0) return { status: 'needApp', minimalApp: remote.minimalApp };
   await fsp.mkdir(root, { recursive: true });
   const tmp = tmpName(root), dest = path.join(root, String(remote.timestamp));

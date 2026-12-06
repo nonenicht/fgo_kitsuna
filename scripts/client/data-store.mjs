@@ -1,5 +1,8 @@
-// 桌面版在用哪份数据：客户端自带的一份，和自动更新下载的一份，取较新的。
-// 下载的数据放在 <home>/Data/site/<版本> 和 <home>/Data/engine/<时间戳>，current.json 记着最近一次下载的目录。
+// 桌面版在用哪份数据。网页数据和引擎数据必须是一对：网页数据 version.json 里的 chaldea.timestamp
+// 等于引擎数据 manifest.json 的 timestamp（GitHub Actions 同一次生成的）。两份要么一起换，要么都不换。
+//   客户端自带一对；自动更新下载的放在 <home>/Data/site/<版本>-<Chaldea 时间戳> 和 <home>/Data/engine/<时间戳>。
+//   current.json 记着下载的那一对 { site, engine }（engine 为 null 表示沿用客户端自带的引擎数据），一次写入，原子替换。
+//   两对里取网页数据较新、而且确实配套的那一对。
 import fs from 'node:fs';
 import path from 'node:path';
 import { MANIFEST, compareVersion, readJson, syncEngineData, syncSiteData } from './data-sync.mjs';
@@ -16,36 +19,42 @@ import { MANIFEST, compareVersion, readJson, syncEngineData, syncSiteData } from
 export function dataStore({ home, bundledSite, bundledEngine, format, engineApp, base, fetchImpl, log = () => {} }) {
   const root = path.join(home, 'Data'), siteRoot = path.join(root, 'site'), engineRoot = path.join(root, 'engine');
   const stateFile = path.join(root, 'current.json');
-  const readState = () => readJson(stateFile) ?? {};
-  const writeState = (patch) => {
-    fs.mkdirSync(root, { recursive: true });
-    const tmp = stateFile + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ ...readState(), ...patch }));
-    fs.renameSync(tmp, stateFile);
-  };
   const inside = (dir, parent) => !!dir && path.resolve(dir).startsWith(path.resolve(parent) + path.sep);
 
-  function site() {
-    const own = { dir: bundledSite, version: readJson(path.join(bundledSite, 'version.json')) ?? {}, bundled: true };
-    const dir = readState().site;
-    if (!inside(dir, siteRoot)) return own;
-    const v = readJson(path.join(dir, 'version.json'));
-    // 下载的数据格式和本程序不同（比如换了新版客户端），或者文件不全，就不用。
-    if (!v || v.format !== format || !fs.existsSync(path.join(dir, 'data.json'))) return own;
-    return String(v.generatedAt) > String(own.version.generatedAt ?? '') ? { dir, version: v, bundled: false } : own;
+  function bundled() {
+    return {
+      site: { dir: bundledSite, version: readJson(path.join(bundledSite, 'version.json')) ?? {}, bundled: true },
+      engine: { dir: bundledEngine, manifest: readJson(path.join(bundledEngine, MANIFEST)), bundled: true },
+      bundled: true,
+    };
   }
-  function engine() {
-    const own = { dir: bundledEngine, manifest: readJson(path.join(bundledEngine, MANIFEST)), bundled: true };
-    const dir = readState().engine;
-    if (!inside(dir, engineRoot)) return own;
-    const m = readJson(path.join(dir, MANIFEST));
-    if (!m || compareVersion(m.minimalApp, engineApp) > 0) return own;
-    return m.timestamp > (own.manifest?.timestamp ?? 0) ? { dir, manifest: m, bundled: false } : own;
+  // 下载的那一对。缺文件、格式不对、引擎太新、或者不配套，都当作没有。
+  function downloaded(own) {
+    const st = readJson(stateFile);
+    if (!st || !inside(st.site, siteRoot)) return null;
+    const v = readJson(path.join(st.site, 'version.json'));
+    if (!v || v.format !== format || !fs.existsSync(path.join(st.site, 'data.json'))) return null;
+    let engine = own.engine;
+    if (st.engine != null) {
+      if (!inside(st.engine, engineRoot)) return null;
+      const m = readJson(path.join(st.engine, MANIFEST));
+      if (!m) return null;
+      engine = { dir: st.engine, manifest: m, bundled: false };
+    }
+    if (compareVersion(engine.manifest?.minimalApp, engineApp) > 0) return null;
+    if (v.chaldea?.timestamp == null || v.chaldea.timestamp !== engine.manifest?.timestamp) return null;
+    return { site: { dir: st.site, version: v, bundled: false }, engine, bundled: false };
+  }
+  /** 现在用的一对 { site: { dir, version }, engine: { dir, manifest } }。启动子进程时一次取齐，不要分两次取。 */
+  function current() {
+    const own = bundled(), got = downloaded(own);
+    return got && String(got.site.version.generatedAt) > String(own.site.version.generatedAt ?? '') ? got : own;
   }
 
-  // 删掉不再用的旧目录和没下载完的临时目录。只在启动时调用（同一时间只有一个客户端在运行）。
+  // 删掉不再用的旧目录和没下载完、没切换的目录。只在启动时调用（同一时间只有一个客户端在运行）。
   function cleanup() {
-    const keep = new Set([site().dir, engine().dir].map((d) => path.resolve(d)));
+    const cur = current();
+    const keep = new Set([cur.site.dir, cur.engine.dir].map((d) => path.resolve(d)));
     for (const r of [siteRoot, engineRoot]) {
       let names = [];
       try { names = fs.readdirSync(r); } catch { continue; }
@@ -56,35 +65,65 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
     }
   }
 
+  function commit(pair) {
+    fs.mkdirSync(root, { recursive: true });
+    const tmp = stateFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(pair));
+    fs.renameSync(tmp, stateFile);
+  }
+
   let running = null;
-  /** 检查并下载新数据。返回 { site, engine }，每项是 { status, ... }。同一时间只跑一次。 */
+  /**
+   * 检查并下载新数据，两份都齐了才一起切换。同一时间只跑一次。
+   * 返回 { site, engine }，每项是 { status, ... }。site 的 status：
+   *   off / none / latest / format：不换；error：检查失败，不换；
+   *   held：网页数据下好了，但配套的引擎数据没拿到（reason 写原因），两份都先不换；updated：两份一起换好了。
+   */
   function update() {
     if (running) return running;
     running = (async () => {
-      const out = {};
       if (!base) return { site: { status: 'off' }, engine: { status: 'off' } };
+      const cur = current();
+      const out = { site: { status: 'latest' }, engine: { status: 'latest' } };
+      let site;
       try {
-        const cur = site();
-        out.site = await syncSiteData({ base, current: cur.version, root: siteRoot, format, fetchImpl });
-        if (out.site.status === 'updated') writeState({ site: out.site.dir });
-        log('网页数据：' + out.site.status);
+        site = await syncSiteData({ base, current: cur.site.version, root: siteRoot, format, fetchImpl });
       } catch (e) {
         out.site = { status: 'error', message: String(e.message ?? e) };
-        log('网页数据更新失败：' + out.site.message);
+        log('网页数据更新失败：' + out.site.message + '，两份都不换');
+        return out;
       }
-      try {
-        const cur = engine();
-        out.engine = await syncEngineData({ base, current: cur, root: engineRoot, appVersion: engineApp, fetchImpl });
-        if (out.engine.status === 'updated') writeState({ engine: out.engine.dir });
-        log('引擎数据：' + out.engine.status + (out.engine.downloaded != null ? `，下载 ${out.engine.downloaded} 个文件` : ''));
-      } catch (e) {
-        out.engine = { status: 'error', message: String(e.message ?? e) };
-        log('引擎数据更新失败：' + out.engine.message);
+      out.site = site;
+      if (site.status !== 'updated') {
+        log('网页数据：' + site.status);
+        return out;
       }
+      const want = site.version.chaldea.timestamp;
+      let engineDir;
+      if (want === cur.engine.manifest?.timestamp) {
+        engineDir = cur.engine.bundled ? null : cur.engine.dir; // 引擎数据不用换
+      } else {
+        let eng;
+        try {
+          eng = await syncEngineData({ base, current: cur.engine, root: engineRoot, appVersion: engineApp, want, fetchImpl });
+        } catch (e) {
+          eng = { status: 'error', message: String(e.message ?? e) };
+        }
+        out.engine = eng;
+        if (eng.status !== 'updated') {
+          out.site = { status: 'held', reason: eng.status, message: eng.message, minimalApp: eng.minimalApp, version: site.version };
+          log('引擎数据：' + eng.status + (eng.message ? '（' + eng.message + '）' : '') + '，网页数据也先不换');
+          return out;
+        }
+        engineDir = eng.dir;
+        log(`引擎数据：下载 ${eng.downloaded} 个文件`);
+      }
+      commit({ site: site.dir, engine: engineDir });
+      log('网页数据和引擎数据一起切换到 Chaldea ' + want);
       return out;
     })();
     return running;
   }
 
-  return { site, engine, cleanup, update };
+  return { current, site: () => current().site, engine: () => current().engine, cleanup, update };
 }

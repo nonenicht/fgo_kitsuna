@@ -6,6 +6,7 @@ import { newProfile, effective, settingsPatch } from '../src/account/profile.js'
 import { candidates } from '../src/account/import.js';
 import { buildInput } from '../src/core/input.js';
 import { optimize } from '../src/core/optimizer.js';
+import { createKey, encryptProfile, unlock } from '../src/account/vault.js';
 
 const file = new URL('../public/data/data.json', import.meta.url);
 
@@ -77,5 +78,23 @@ describe.skipIf(!existsSync(file))('导入账号后仅羁绊计算只用账号�
     expect(Object.keys(p2.allEdits).length).toBeGreaterThan(0);
     expect(p2.edits).toEqual(p.edits);
     expect(Object.keys(effective(p2, data, false).a.servants).map(Number).sort()).toEqual([...ids].sort());
+  });
+
+  it('桌面版和网页版之间迁移：一边“安全导出”，另一边“选择加密备份”恢复，两种模式的改动都带过去', async () => {
+    const [acc] = candidates(data, JSON.stringify(snap));
+    let p = { ...newProfile(), base: acc };
+    p = settingsPatch(p, data, false, (o) => ({ ownedSvt: { ...o.ownedSvt, 400100: false }, bond15: { ...o.bond15, 100100: 2 } }));
+    const extra = data.servants.find((x) => !ids.includes(x.id)).id;
+    p = settingsPatch(p, data, true, (o) => ({ bond15: { ...o.bond15, [extra]: 1 } }));
+    // 导出成文件（两个版本的导出格式相同，和存在哪里无关）
+    const file = JSON.stringify(await encryptProfile(await createKey('迁移测试', 'kt-local-only-1207'), p));
+    // 另一个版本：读文件，用原用户名和密码解开
+    await expect(unlock(JSON.parse(file), '迁移测试', 'wrong-password')).rejects.toThrow();
+    const { value } = await unlock(JSON.parse(file), '迁移测试', 'kt-local-only-1207');
+    const before = effective(p, data, false), after = effective(value, data, false);
+    expect(after.s.ownedSvt).toEqual(before.s.ownedSvt);
+    expect(after.s.bond15).toEqual(before.s.bond15);
+    expect(after.a.servants).toEqual(before.a.servants);
+    expect(effective(value, data, true).s.bond15[extra]).toBe(1);
   });
 });

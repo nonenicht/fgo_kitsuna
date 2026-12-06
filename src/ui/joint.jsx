@@ -351,6 +351,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       <button class="link" onClick={() => goTab('account')}>管理本机账号</button>
       <span class="small muted">本机加密保存已验证解和战斗分片。继续时须使用原账号、关卡、数据及配置，可调整本次时间。羁绊队列会重建，上界可能暂时放宽。开始新计算会切换续算记录。</span>
     </div>
+    <p class="small muted">需要联网的情况：某个关卡第一次实战计算时，要从 Atlas Academy 下载这一关的敌人数据（有场地效果的关卡还有场地 AI），之后存在本机，没网也能算。没下载过又没网时，这一关会显示无法加载、按未验证处理。</p>
     <div role="status">{busy ? status : [status, disabled].filter(Boolean).join(' · ')}</div>
     {err && <p class="warn" role="alert">{err}</p>}
     {run && <>

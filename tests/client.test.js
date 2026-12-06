@@ -28,9 +28,10 @@ function fakeFetch(files) {
   f.calls = calls;
   return f;
 }
-function siteFiles({ version = 'abc123', generatedAt = '2026-12-08T00:00:00Z', format = 2, sha256 } = {}) {
-  const data = JSON.stringify({ version, generatedAt, format, servants: [] });
-  return { 'data.json': data, 'version.json': JSON.stringify({ version, generatedAt, format, sha256: sha256 ?? sha(data) }) };
+function siteFiles({ version = 'abc123', generatedAt = '2026-12-08T00:00:00Z', format = 2, chaldea = 200, sha256 } = {}) {
+  const c = { timestamp: chaldea, minimalApp: '2.5.0' };
+  const data = JSON.stringify({ version, generatedAt, format, chaldea: c, servants: [] });
+  return { 'data.json': data, 'version.json': JSON.stringify({ version, generatedAt, format, chaldea: c, sha256: sha256 ?? sha(data) }) };
 }
 // 写一个 Chaldea dist 目录：files = { 名字: 内容 }
 function chaldeaDir(files, { timestamp = 100, minimalApp = '2.5.0' } = {}) {
@@ -55,30 +56,40 @@ describe('数据更新', () => {
     expect(compareVersion('3', '2.9.9')).toBeGreaterThan(0);
   });
 
-  it('网页数据：格式不同、没有更新、校验不通过都不切换；新数据核对后切换', async () => {
-    const cur = { version: 'old111', generatedAt: '2026-12-07T00:00:00Z' };
+  it('网页数据：格式不同、没有更新、校验不通过都不下载；只有 Chaldea 变了也要下载', async () => {
+    const cur = { version: 'old111', generatedAt: '2026-12-07T00:00:00Z', chaldea: { timestamp: 100 } };
     const root = tmp();
     expect((await syncSiteData({ base: BASE, current: cur, root, format: 2, fetchImpl: fakeFetch({}) })).status).toBe('none');
     expect((await syncSiteData({ base: BASE, current: cur, root, format: 3, fetchImpl: fakeFetch(siteFiles()) })))
       .toEqual({ status: 'format', remoteFormat: 2 });
-    expect((await syncSiteData({ base: BASE, current: { version: 'abc123', generatedAt: 'x' }, root, format: 2, fetchImpl: fakeFetch(siteFiles()) })).status).toBe('latest');
-    expect((await syncSiteData({ base: BASE, current: { version: 'zzz', generatedAt: '2027' }, root, format: 2, fetchImpl: fakeFetch(siteFiles()) })).status).toBe('latest');
+    const same = { version: 'abc123', generatedAt: '2026-12-07T00:00:00Z', chaldea: { timestamp: 200 } };
+    expect((await syncSiteData({ base: BASE, current: same, root, format: 2, fetchImpl: fakeFetch(siteFiles()) })).status).toBe('latest');
+    expect((await syncSiteData({ base: BASE, current: { ...cur, generatedAt: '2027' }, root, format: 2, fetchImpl: fakeFetch(siteFiles()) })).status).toBe('latest');
     await expect(syncSiteData({ base: BASE, current: cur, root, format: 2, fetchImpl: fakeFetch(siteFiles({ sha256: 'a'.repeat(64) })) }))
       .rejects.toThrow(/校验/);
     expect(fs.readdirSync(root)).toEqual([]); // 校验失败不留目录
     const r = await syncSiteData({ base: BASE, current: cur, root, format: 2, fetchImpl: fakeFetch(siteFiles()) });
     expect(r.status).toBe('updated');
     expect(JSON.parse(fs.readFileSync(path.join(r.dir, 'data.json'), 'utf8')).version).toBe('abc123');
-    expect(fs.readdirSync(root)).toEqual(['abc123']);
+    expect(fs.readdirSync(root)).toEqual(['abc123-200']);
+    // 内容版本相同、只有配套的 Chaldea 变了：也要下载（引擎数据才能跟着换），放在另一个目录
+    const r2 = await syncSiteData({ base: BASE, current: { ...same, chaldea: { timestamp: 150 } }, root, format: 2, fetchImpl: fakeFetch(siteFiles()) });
+    expect(r2.status).toBe('updated');
+    const r3 = await syncSiteData({ base: BASE, current: cur, root, format: 2, fetchImpl: fakeFetch(siteFiles({ chaldea: 300, generatedAt: '2026-12-09T00:00:00Z' })) });
+    expect(path.basename(r3.dir)).toBe('abc123-300');
   });
 
-  it('引擎数据：只下载变了的文件，没变的从当前目录复制；要求更新的程序版本时不切换', async () => {
+  it('引擎数据：只下载变了的文件，没变的从当前目录复制；版本不配套或要求更新的程序时不下载', async () => {
     const cur = chaldeaDir({ 'a.json': '{"a":1}', 'b.json': '{"b":1}' }, { timestamp: 100 });
     const next = chaldeaDir({ 'a.json': '{"a":1}', 'b.json': '{"b":2}', 'c.json': '[3]' }, { timestamp: 200 });
     const current = { dir: cur, manifest: JSON.parse(fs.readFileSync(path.join(cur, MANIFEST), 'utf8')) };
     const root = tmp();
     const f = fakeFetch(remoteEngine(next));
-    const r = await syncEngineData({ base: BASE, current, root, appVersion: '2.6.2', fetchImpl: f });
+    // 网页数据要的是 250 这一版，网站上的是 200：不配套，不下载
+    expect(await syncEngineData({ base: BASE, current, root, appVersion: '2.6.2', want: 250, fetchImpl: f }))
+      .toEqual({ status: 'mismatch', timestamp: 200, want: 250 });
+    expect(fs.readdirSync(root)).toEqual([]);
+    const r = await syncEngineData({ base: BASE, current, root, appVersion: '2.6.2', want: 200, fetchImpl: f });
     expect(r.status).toBe('updated');
     expect(r.downloaded).toBe(3); // b、c、version.json
     expect(f.calls.some((u) => u.endsWith('engine/a.json'))).toBe(false);
@@ -89,7 +100,7 @@ describe('数据更新', () => {
     expect((await syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', fetchImpl: f })).status).toBe('latest');
     // 新数据要求更新的程序
     const newer = chaldeaDir({ 'a.json': '{}' }, { timestamp: 300, minimalApp: '2.7.0' });
-    expect(await syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', fetchImpl: fakeFetch(remoteEngine(newer)) }))
+    expect(await syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', want: 300, fetchImpl: fakeFetch(remoteEngine(newer)) }))
       .toEqual({ status: 'needApp', minimalApp: '2.7.0' });
     // 网站上的文件被改坏：校验不通过，不留临时目录
     const bad = remoteEngine(chaldeaDir({ 'a.json': '{"a":9}' }, { timestamp: 400 }));
@@ -105,35 +116,88 @@ describe('数据更新', () => {
     await expect(syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', fetchImpl: fakeFetch(evil) })).rejects.toThrow(/文件不对/);
   });
 
-  it('选用较新的一份；下载的格式不对就用自带的；启动时清掉旧目录', async () => {
-    const home = tmp();
+  // 客户端自带一对：网页数据（配 Chaldea 100）+ 引擎数据（100）
+  function bundledPair() {
     const site = tmp();
-    fs.writeFileSync(path.join(site, 'version.json'), JSON.stringify({ version: 'old111', generatedAt: '2026-12-07T00:00:00Z', format: 2 }));
+    fs.writeFileSync(path.join(site, 'version.json'), JSON.stringify({ version: 'old111', generatedAt: '2026-12-07T00:00:00Z', format: 2, chaldea: { timestamp: 100 } }));
     fs.writeFileSync(path.join(site, 'data.json'), '{}');
-    const engine = chaldeaDir({ 'a.json': '{}' }, { timestamp: 100 });
+    return { site, engine: chaldeaDir({ 'a.json': '{}' }, { timestamp: 100 }) };
+  }
+  const storeOf = (home, b, remote, o = {}) => dataStore({ home, bundledSite: b.site, bundledEngine: b.engine, format: 2, engineApp: '2.6.2', base: BASE, fetchImpl: fakeFetch(remote), ...o });
+
+  it('两份数据一起切换；启动时清掉旧目录；自带的更新或格式不同时用自带的', async () => {
+    const home = tmp(), b = bundledPair();
     const remote = { ...siteFiles(), ...remoteEngine(chaldeaDir({ 'a.json': '{"x":1}' }, { timestamp: 200 })) };
-    const make = (o = {}) => dataStore({ home, bundledSite: site, bundledEngine: engine, format: 2, engineApp: '2.6.2', base: BASE, fetchImpl: fakeFetch(remote), ...o });
-    const s = make();
-    expect(s.site().bundled).toBe(true);
+    const s = storeOf(home, b, remote);
+    expect(s.current().bundled).toBe(true);
     const r = await s.update();
     expect(r.site.status).toBe('updated');
     expect(r.engine.status).toBe('updated');
-    expect(s.site().version.version).toBe('abc123');
-    expect(s.engine().manifest.timestamp).toBe(200);
+    const cur = s.current();
+    expect([cur.site.version.version, cur.site.version.chaldea.timestamp, cur.engine.manifest.timestamp]).toEqual(['abc123', 200, 200]);
     expect(await s.update()).toBe(r); // 同一进程只检查一次
     // 留一个没下载完的临时目录和一个旧目录，启动时清掉
     fs.mkdirSync(path.join(home, 'Data', 'site', '.part-x'));
     fs.mkdirSync(path.join(home, 'Data', 'engine', '50'));
-    make().cleanup();
-    expect(fs.readdirSync(path.join(home, 'Data', 'site'))).toEqual(['abc123']);
+    storeOf(home, b, remote).cleanup();
+    expect(fs.readdirSync(path.join(home, 'Data', 'site'))).toEqual(['abc123-200']);
     expect(fs.readdirSync(path.join(home, 'Data', 'engine'))).toEqual(['200']);
     // 换成要格式 3 的新版客户端：下载的格式 2 不用
-    expect(make({ format: 3 }).site().bundled).toBe(true);
-    // 自带的数据更新（新版客户端）：用自带的
-    fs.writeFileSync(path.join(site, 'version.json'), JSON.stringify({ version: 'new999', generatedAt: '2027-01-01T00:00:00Z', format: 2 }));
-    expect(make().site().bundled).toBe(true);
+    expect(storeOf(home, b, remote, { format: 3 }).current().bundled).toBe(true);
+    // 自带的数据更新（新版客户端）：用自带的那一对
+    fs.writeFileSync(path.join(b.site, 'version.json'), JSON.stringify({ version: 'new999', generatedAt: '2027-01-01T00:00:00Z', format: 2, chaldea: { timestamp: 100 } }));
+    expect(storeOf(home, b, remote).current().bundled).toBe(true);
     // 不检查更新
-    expect((await make({ base: '' }).update()).site.status).toBe('off');
+    expect((await storeOf(home, b, remote, { base: '' }).update()).site.status).toBe('off');
+  });
+
+  it('配套的引擎数据拿不到（下载失败、要新版程序、网站正在更新）：两份都不换，也不写切换记录', async () => {
+    const site = siteFiles();
+    const good = remoteEngine(chaldeaDir({ 'a.json': '{"x":1}' }, { timestamp: 200 }));
+    const broken = { ...good, 'engine/a.json': '{"x":2}' };
+    const needApp = remoteEngine(chaldeaDir({ 'a.json': '{"x":1}' }, { timestamp: 200, minimalApp: '2.7.0' }));
+    const other = remoteEngine(chaldeaDir({ 'a.json': '{"x":1}' }, { timestamp: 300 }));
+    for (const [engine, reason] of [[broken, 'error'], [needApp, 'needApp'], [other, 'mismatch'], [{}, 'none']]) {
+      const home = tmp(), b = bundledPair();
+      const s = storeOf(home, b, { ...site, ...engine });
+      const r = await s.update();
+      expect(r.site).toMatchObject({ status: 'held', reason });
+      expect(s.current().bundled).toBe(true);
+      expect(fs.existsSync(path.join(home, 'Data', 'current.json'))).toBe(false);
+      // 下次启动清掉下好但没切换的网页数据
+      storeOf(home, b, {}).cleanup();
+      expect(fs.readdirSync(path.join(home, 'Data', 'site'))).toEqual([]);
+    }
+  });
+
+  it('只有网页数据变了（配套的 Chaldea 没变）：只换网页数据，引擎数据沿用自带的', async () => {
+    const home = tmp(), b = bundledPair();
+    const s = storeOf(home, b, siteFiles({ chaldea: 100 }));
+    const r = await s.update();
+    expect(r.site.status).toBe('updated');
+    expect(r.engine.status).toBe('latest');
+    const cur = s.current();
+    expect(cur.site.version.version).toBe('abc123');
+    expect(cur.engine.bundled).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(home, 'Data', 'current.json'), 'utf8')).engine).toBeNull();
+  });
+
+  it('切换记录指向不配套的两份（比如旧版客户端各自切换过）：不用，回到自带的那一对', async () => {
+    const home = tmp(), b = bundledPair();
+    const siteDir = path.join(home, 'Data', 'site', 'abc123-200');
+    fs.mkdirSync(siteDir, { recursive: true });
+    const f = siteFiles();
+    fs.writeFileSync(path.join(siteDir, 'data.json'), f['data.json']);
+    fs.writeFileSync(path.join(siteDir, 'version.json'), f['version.json']);
+    const engDir = path.join(home, 'Data', 'engine', '300');
+    fs.cpSync(chaldeaDir({ 'a.json': '{}' }, { timestamp: 300 }), engDir, { recursive: true });
+    fs.writeFileSync(path.join(home, 'Data', 'current.json'), JSON.stringify({ site: siteDir, engine: engDir }));
+    expect(storeOf(home, b, {}).current().bundled).toBe(true);
+    // 引擎换成配套的 200 就能用
+    const eng200 = path.join(home, 'Data', 'engine', '200');
+    fs.cpSync(chaldeaDir({ 'a.json': '{}' }, { timestamp: 200 }), eng200, { recursive: true });
+    fs.writeFileSync(path.join(home, 'Data', 'current.json'), JSON.stringify({ site: siteDir, engine: eng200 }));
+    expect(storeOf(home, b, {}).current().engine.manifest.timestamp).toBe(200);
   });
 });
 

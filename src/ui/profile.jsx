@@ -34,6 +34,7 @@ export function ProfilePanel({session,login,logout,notify,changed,status,dataVer
   return <section class="card profile">
     <h2>{current?'当前本地账号 · '+current.name:'本地账号'}</h2>
     <p class="muted small">{nativeStore?'本机 Windows 目录服务。关闭应用后可复制整个编号目录，也可导出单个加密文件。':'当前使用浏览器本地存储。迁移或清除缓存前请先导出加密文件。'} 用户名和档案编号可见，资料由密码加密。请妥善保存密码，忘记后无法找回。无需游戏密码。</p>
+    <p class="muted small">桌面版和网页版的账号各存一份，不会自动同步。要换着用：在用过的一边登录后点“安全导出”，得到一个 .kitsuna 文件；到另一边点“选择加密备份”选这个文件，输入原用户名和密码恢复。导出后两边再改的内容不会互相带过去，换边前再导出一次。</p>
     <fieldset disabled={busy}>
       {nativeStore&&<div class="row gap wrap">
         <label>新档或迁移的上级目录 <select value={destination} onChange={e=>setRoot(e.currentTarget.value)}>{db.locations.map(x=><option value={x.root}>{x.dir}</option>)}</select></label>

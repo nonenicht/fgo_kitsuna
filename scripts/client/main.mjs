@@ -117,13 +117,17 @@ async function main() {
     onActive: (b) => { solving = b; lastAlive = Date.now(); },
     log,
     // 实战计算子进程：打包后由 Kitsuna.exe 换角色运行（KITSUNA_ROLE=solver）；直接用 node 运行时就是这个文件本身。
-    spawnWorker: () => fork(path.join(appDir, 'solver-worker.js'), [], {
-      cwd: rootDir, execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', logFd, 'ipc'],
-      env: {
-        ...process.env, KITSUNA_ROLE: 'solver', KITSUNA_ENGINE: engineExe, KITSUNA_CACHE: engineCache,
-        KITSUNA_DATA: store.engine().dir, KITSUNA_SITE_DATA: path.join(store.site().dir, 'data.json'),
-      },
-    }),
+    // 网页数据和引擎数据一次取齐（是配套的一对），不分两次取。
+    spawnWorker: () => {
+      const cur = store.current();
+      return fork(path.join(appDir, 'solver-worker.js'), [], {
+        cwd: rootDir, execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', logFd, 'ipc'],
+        env: {
+          ...process.env, KITSUNA_ROLE: 'solver', KITSUNA_ENGINE: engineExe, KITSUNA_CACHE: engineCache,
+          KITSUNA_DATA: cur.engine.dir, KITSUNA_SITE_DATA: path.join(cur.site.dir, 'data.json'),
+        },
+      });
+    },
   });
   let port;
   try {
@@ -132,7 +136,8 @@ async function main() {
     return fail(e.message);
   }
   const url = `http://127.0.0.1:${port}/`;
-  log('服务地址 ' + url + '，网页数据 ' + store.site().dir + '，引擎数据 ' + store.engine().dir);
+  const cur = store.current();
+  log('服务地址 ' + url + '，网页数据 ' + cur.site.dir + '，引擎数据 ' + cur.engine.dir);
 
   async function quit(why) {
     if (quitting) return;

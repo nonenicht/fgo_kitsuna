@@ -96,7 +96,7 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
     if (req.url === '/update') {
       const r = await update();
       // 只回状态，不回本机路径
-      const brief = (x) => x && { status: x.status, message: x.message, minimalApp: x.minimalApp, remoteFormat: x.remoteFormat,
+      const brief = (x) => x && { status: x.status, reason: x.reason, message: x.message, minimalApp: x.minimalApp, remoteFormat: x.remoteFormat,
         version: x.version?.version, generatedAt: x.version?.generatedAt, timestamp: x.manifest?.timestamp, downloaded: x.downloaded };
       return res.end(JSON.stringify({ site: brief(r.site), engine: brief(r.engine) }));
     }

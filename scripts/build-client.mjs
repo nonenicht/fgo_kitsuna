@@ -42,8 +42,9 @@ if (siteVer.format !== DATA_FORMAT)
   throw Error(`${siteDir} 的格式是 ${siteVer.format ?? '旧格式'}，客户端要 ${DATA_FORMAT}。请先运行 npm run data（带 KITSUNA_DATA 指向同一份 Chaldea 数据）。`);
 const chaldeaDir = process.env.KITSUNA_DATA || 'D:/dev/chaldea-data/dist';
 const chaldeaVer = JSON.parse(fs.readFileSync(path.join(chaldeaDir, 'version.json'), 'utf8'));
+// 自带的网页数据和引擎数据必须是一对（客户端按 Chaldea 时间戳配对，见 scripts/client/data-store.mjs）
 if (siteVer.chaldea?.timestamp !== chaldeaVer.timestamp)
-  console.warn(`⚠ 网页数据用的 Chaldea 版本（${siteVer.chaldea?.timestamp}）和要打包的引擎数据（${chaldeaVer.timestamp}）不同`);
+  throw Error(`网页数据用的 Chaldea 版本（${siteVer.chaldea?.timestamp}）和要打包的引擎数据（${chaldeaVer.timestamp}）不同。请用同一份 Chaldea 数据（KITSUNA_DATA）重新生成网页数据。`);
 
 // ---------- 2. 引擎 ----------
 step('准备战斗引擎');
@@ -137,6 +138,9 @@ fs.writeFileSync(path.join(OUT, '使用说明.txt'), [
   '打开：双击 Kitsuna.exe。会用 Windows 自带的 Edge 开一个单独的窗口（不是平常的浏览器）。',
   '关闭：关掉这个窗口，后台服务会跟着退出。',
   '数据：每次打开会自动检查 GitHub 上的新数据，有就下载，提示后生效；没有网络时用自带的数据。',
+  '      网页数据和引擎数据是一对，要么一起更新，要么都不换（只下好一份时先不换，下次启动再试）。',
+  '联网：某个关卡第一次实战计算时，要从 Atlas Academy 下载这一关的敌人数据，之后存在本机，没网也能算。',
+  '账号：和网页版的账号各存一份，不会自动同步。一边点“安全导出”，另一边点“选择加密备份”，输入原用户名和密码恢复。',
   '账号和设置存在 %LOCALAPPDATA%\\FGO_Kitsuna\\（换电脑时复制 Accounts 文件夹，或在“账号”页导出加密文件）。',
   '出问题时看 %LOCALAPPDATA%\\FGO_Kitsuna\\logs\\client.log。',
   '',

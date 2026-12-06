@@ -424,12 +424,12 @@ data/engine/                自带的引擎数据：Chaldea dist + 我们自己�
 ### 20.2 启动器：`scripts/client/main.mjs`
 
 1. **只开一个实例**：命名管道 `\\.\pipe\kitsuna-client-<本机目录的哈希>`。管道已被占用，说明已经有一个在运行：发 `show` 过去让它再开一个窗口，自己退出。
-2. **选数据**：`data-store.mjs` 在自带的和下载的数据里各取较新的一份（20.4），顺手删掉不用的旧目录。
+2. **选数据**：`data-store.mjs` 的 `current()` 在自带的一对和下载的一对（网页数据 + 引擎数据）里取较新、而且配套的那一对（20.4），顺手删掉不用的旧目录。
 3. **起本机服务**：只监听 127.0.0.1。端口固定，依次试 47615–47619。端口固定是因为页面的本地设置按网址（含端口）保存。
 4. **开窗口**：找 `msedge.exe`，以 `--app=<地址> --user-data-dir=%LOCALAPPDATA%\FGO_Kitsuna\EdgeProfile` 启动。Edge 进程退出（窗口关了）就退出整个程序。Edge 进程 8 秒内就退出，说明窗口交给了已经开着的 Edge 进程，这时改看页面心跳。没有 Edge 时用默认浏览器打开。
 5. **后台检查数据更新**（20.4），页面打开后来取结果。
 6. **心跳**：页面每 20 秒 POST `/__client/alive`。5 分钟没有心跳、也没有实战计算在跑，就退出。
-7. **实战计算子进程**：`fork(app/solver-worker.js)`，环境变量带上 `KITSUNA_ROLE=solver`、`KITSUNA_ENGINE`、`KITSUNA_DATA`（当前引擎数据目录）、`KITSUNA_CACHE`（`%LOCALAPPDATA%\FGO_Kitsuna\EngineCache`）、`KITSUNA_SITE_DATA`（当前网页数据的 data.json）。每次计算都按当时在用的数据目录启动。
+7. **实战计算子进程**：`fork(app/solver-worker.js)`，环境变量带上 `KITSUNA_ROLE=solver`、`KITSUNA_ENGINE`、`KITSUNA_DATA`（当前引擎数据目录）、`KITSUNA_CACHE`（`%LOCALAPPDATA%\FGO_Kitsuna\EngineCache`）、`KITSUNA_SITE_DATA`（当前网页数据的 data.json）。每次计算启动时调用一次 `current()`，两份数据目录一次取齐，不能分两次取（中间可能刚好切换）。
 
 本机目录默认 `%LOCALAPPDATA%\FGO_Kitsuna`，可用 `KITSUNA_HOME` 改。账号（`Accounts/`）、断点（`Search/`）、引擎缓存、下载的数据、Edge 配置、日志都在这里。`profile-store.mjs` 和 `checkpoint.js` 也认 `KITSUNA_HOME`。
 
@@ -442,19 +442,20 @@ data/engine/                自带的引擎数据：Chaldea dist + 我们自己�
 
 ### 20.4 数据更新：`data-sync.mjs`、`data-store.mjs`
 
-两份数据都从 GitHub Pages 的 `data/` 取（`client.json` 的 `updateBase`，测试时可用 `KITSUNA_UPDATE_BASE` 改）。都是先下载到 `.part-随机名` 临时目录，逐个核对，全部通过才改名成正式目录，再写 `<本机目录>/Data/current.json`。任何一步失败都继续用原来的数据。同一进程只检查一次。
+两份数据都从 GitHub Pages 的 `data/` 取（`client.json` 的 `updateBase`，测试时可用 `KITSUNA_UPDATE_BASE` 改）。**网页数据和引擎数据是一对，要么一起切换，要么都不换**（SPEC 第 10 节 2026-12-07）：配对的标准是网页数据 `version.json` 里的 `chaldea.timestamp` 等于引擎数据 `manifest.json` 的 `timestamp`（GitHub Actions 同一次生成的）。`data-sync.mjs` 只负责下载和核对，不切换；`data-store.mjs` 两份都齐了才一次写入 `<本机目录>/Data/current.json`（`{ site, engine }`，`engine` 为 null 表示沿用自带的引擎数据；先写临时文件再改名）。都是先下载到 `.part-随机名` 临时目录，逐个核对，全部通过才改名成正式目录。任何一步失败都继续用原来那一对，下次启动再试。同一进程只检查一次。
 
-- **网页数据**（`data/version.json` + `data/data.json`）：`version.json` 的 `format` 必须等于客户端的 `DATA_FORMAT`（`src/dataFormat.js`），否则不切换。`version` 不同且 `generatedAt` 更新才下载。下载后核对 `sha256`，再核对 `data.json` 里的 `version`、`generatedAt`、`format`。存到 `Data/site/<version>/`。
-- **引擎数据**（`data/engine/manifest.json` + 各文件）：`manifest.json` 是我们自己生成的（`buildManifest`）：`{ timestamp, utc, minimalApp, files: { 文件名: { size, sha256 } } }`。不用 Chaldea 自带的 hash，因为它是按 Chaldea 自己的 JSON 写法算的，JavaScript 里复现不了。`timestamp` 更新才处理；`minimalApp` 高于引擎对应的 Chaldea 版本（`engine/lib/packages/app_info.dart`，现在 2.6.2）就不切换，提示下载新版客户端。sha256 和当前目录相同的文件直接复制，变了的才下载，下载后核对大小和 sha256。文件名必须是简单的 `xxx.json`，不能带路径。存到 `Data/engine/<timestamp>/`。
-- **选哪份**：网页数据比 `generatedAt`，引擎数据比 `timestamp`，自带的和下载的取较新的。下载的格式不对（换了新版客户端）或文件不全就用自带的。
-- **页面**：`checkClientUpdate` 拿到 `site: updated` 后重新读 `data/data.json`，比当前新就切换，并提示“数据已自动更新”。引擎数据换了、需要新版客户端、下载失败也会提示。GitHub Pages 上数据格式比本程序旧时不提示。
+- **网页数据**（`data/version.json` + `data/data.json`）：`version.json` 的 `format` 必须等于客户端的 `DATA_FORMAT`（`src/dataFormat.js`），否则不切换。内容版本 `version` 和配套的 `chaldea.timestamp` 都没变就算最新（只有 Chaldea 变了也要更新，引擎数据才会跟着换）；`generatedAt` 更新才下载。下载后核对 `sha256`，再核对 `data.json` 里的 `version`、`generatedAt`、`format`、`chaldea.timestamp`。存到 `Data/site/<version>-<Chaldea 时间戳>/`。
+- **引擎数据**（`data/engine/manifest.json` + 各文件）：只在新网页数据要求的 Chaldea 时间戳（`want`）和现在用的不同时才去取。网站上的引擎数据不是这一版（比如网站正在更新）就返回 `mismatch`，两份都不换。`manifest.json` 是我们自己生成的（`buildManifest`）：`{ timestamp, utc, minimalApp, files: { 文件名: { size, sha256 } } }`。不用 Chaldea 自带的 hash，因为它是按 Chaldea 自己的 JSON 写法算的，JavaScript 里复现不了。`minimalApp` 高于引擎对应的 Chaldea 版本（`engine/lib/packages/app_info.dart`，现在 2.6.2）就返回 `needApp`，两份都不换，提示下载新版客户端。sha256 和当前目录相同的文件直接复制，变了的才下载，下载后核对大小和 sha256。文件名必须是简单的 `xxx.json`，不能带路径。存到 `Data/engine/<timestamp>/`。
+- **结果状态**：`site.status` 为 `updated` 表示两份一起换好了；`held` 表示网页数据下好了但配套的引擎数据没拿到（`reason` 是引擎数据那边的状态：`needApp`、`mismatch`、`none` 或 `error`），两份都先不换；`latest`、`none`、`format`、`error`、`off` 都不换。
+- **选哪对**（`current()`）：自带的一对和下载的一对里，取网页数据 `generatedAt` 较新、而且确实配套的那一对。下载的那一对缺文件、格式不对（换了新版客户端）、引擎数据要求的程序版本太高、或者不配套，都当作没有，用自带的。
+- **页面**：`checkClientUpdate` 拿到 `site: updated` 后重新读 `data/data.json`，比当前新就切换，并提示“数据已自动更新”“引擎数据已一起更新”。`held` 时按原因提示“需要新版客户端”“引擎数据没下载成功”或“网站上的数据正在更新”，都说明这次先不换。GitHub Pages 上数据格式比本程序旧时不提示。
 - **GitHub Pages 上的数据**：由 `pages.yml` 每天生成（第 12 节）。`data.json` 和 `version.json` 带 `format`、`chaldea`（用到的 Chaldea 版本）；`version.json` 另有 `sha256`。
 
 ### 20.5 打包：`scripts/build-client.mjs`
 
 `node scripts/build-client.mjs [--zip]`，按顺序：
 
-1. 检查网页数据的 `format` 等于 `DATA_FORMAT`；网页数据用的 Chaldea 版本和要打包的引擎数据不同时警告；Chaldea 数据要求的程序版本高于引擎时停止。
+1. 检查网页数据的 `format` 等于 `DATA_FORMAT`；网页数据用的 Chaldea 版本和要打包的引擎数据不同时报错停止（自带的两份也必须是一对）；Chaldea 数据要求的程序版本高于引擎时停止。
 2. 引擎源码（`engine/lib`、`engine/bin`、`pubspec.lock`）比 exe 新时，用 dart 重新编译到 `.cache/client/kitsuna-engine.exe`。
 3. `vite build`（仓库名注入 `VITE_GITHUB_REPO`，不设就读 git 的 origin）。
 4. esbuild 把 `main`、`solver-worker`、`bondWorker` 打包成 ES 模块。打包后源文件不在了，断点续算用的代码指纹由 `codeDigest()` 先算好，用 `define` 写成 `__KITSUNA_CODE__`。打包结果里出现 CommonJS 的 `__require(` 就报错。
@@ -476,6 +477,6 @@ $env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scri
 
 ### 20.6 测试
 
-- `tests/client.test.js`：数据更新（格式不同、已是最新、校验不通过、只下载变了的文件、需要新版程序、文件名带路径、选较新的一份、清理旧目录）和本机服务（插入客户端标记、Host 检查、不能跳出网页目录、同源 POST、复用两个插件）。不开引擎，不连网。
+- `tests/client.test.js`：数据更新（格式不同、已是最新、校验不通过、只下载变了的文件、需要新版程序、文件名带路径、网页数据和引擎数据配对切换、只下好一份时两份都不换、选较新而且配套的一对、清理旧目录）和本机服务（插入客户端标记、Host 检查、不能跳出网页目录、同源 POST、复用两个插件）。不开引擎，不连网。
 - 手动测打包结果时**一定要设 `KITSUNA_HOME`**，指向临时目录，别碰用户真实的 `%LOCALAPPDATA%\FGO_Kitsuna`。`KITSUNA_NO_WINDOW=1` 不开 Edge 窗口，只起服务，可以用浏览器打开 `http://127.0.0.1:47615/` 检查。`KITSUNA_UPDATE_BASE` 指向本机假的 Pages，可以测下载和切换。
 - 2026-12-07 实测：打包后的 exe 能注册本地档案、跑实战计算（子进程、羁绊线程、两个引擎都正常，榜单能显示），关窗口后自动退出，第二次打开只会让第一个实例再开窗口；假 Pages 上的新网页数据和引擎数据能下载并切换，页面先打开、更新后完成时当场切换并提示。

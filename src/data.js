@@ -78,12 +78,17 @@ export async function checkClientUpdate(current) {
     if (newer(d, current)) data = d;
     // 更新比页面先完成时，页面一开始读到的就是新数据，也要告诉用户
     else if (current.version === site.version) notes.push(`数据已自动更新（${String(current.generatedAt).slice(0, 10)}）`);
+    if (engine?.status === 'updated') notes.push('引擎数据已一起更新');
   } else if (site?.status === 'format' && site.remoteFormat > (current.format ?? 0)) {
     notes.push('网站上的数据格式更新了，请下载新版客户端');
-  } else if (site?.status === 'error') notes.push(`网页数据更新失败：${site.message}（继续使用本地数据）`);
-  if (engine?.status === 'updated') notes.push('引擎数据已自动更新');
-  else if (engine?.status === 'needApp') notes.push(`有新的引擎数据，但需要新版客户端（Chaldea ${engine.minimalApp}）`);
-  else if (engine?.status === 'error') notes.push(`引擎数据更新失败：${engine.message}（继续使用本地数据）`);
+  } else if (site?.status === 'error') {
+    notes.push(`检查数据更新失败：${site.message}（继续使用本地数据）`);
+  } else if (site?.status === 'held') {
+    // 网页数据和引擎数据要一起换。配套的引擎数据没拿到时两份都不换，继续用原来那一对。
+    if (site.reason === 'needApp') notes.push(`有新数据，但配套的引擎数据需要新版客户端（Chaldea ${site.minimalApp}），这次先不更新`);
+    else if (site.reason === 'error') notes.push(`引擎数据没下载成功（${site.message}），网页数据也先不换，下次启动再试`);
+    else notes.push('网站上的数据正在更新，这次先不换，下次启动再试');
+  }
   return { data, notes };
 }
 
