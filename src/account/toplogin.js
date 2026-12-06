@@ -204,9 +204,10 @@ export function buildAccount(raw, data, importedAt = new Date().toISOString()) {
     const svtId = num(e.svtId);
     if (ceIds.has(svtId)) {
       const c = (ces[svtId] ??= { count: 0, lv: 0, limitCount: 0 });
+      const copy = {lv:num(e.lv),limitCount:num(e.limitCount)};
+      (c.copies ??= []).push(copy);
       c.count++;
-      c.lv = Math.max(c.lv, num(e.lv));
-      c.limitCount = Math.max(c.limitCount, num(e.limitCount));
+      if(copy.limitCount>c.limitCount || (copy.limitCount===c.limitCount && copy.lv>c.lv)) Object.assign(c,copy);
       continue;
     }
     if (!svtIds.has(svtId)) {
@@ -318,6 +319,10 @@ export function buildAccount(raw, data, importedAt = new Date().toISOString()) {
     bond,
     ces,
     mysticCodes,
+    ...(T.userCommandCode ? { commandCodes: [...ccById.values()].reduce((m,id) => {
+      if(id>0)m[id]=(m[id]??0)+1;
+      return m;
+    },{}) } : {}),
     classBoards,
     grands,
     classStats,
@@ -438,7 +443,7 @@ export function applyAccount(settings, account, data, parts = { own: true, mlb: 
 
 /**
  * 账号里的一骑从者 → 引擎（engine/lib/kitsuna/api.dart 的 svtFromJson）用的出击设定。
- * data 是 Kitsuna 的 data.json。opts：{ ce, grandQuest（冠位战：带上冠位技能盘、冠位统计值、羁绊礼装格） }
+ * data 是 Kitsuna 的 data.json。opts：{ ce, activeGrandIds（本次生效的己方冠位 ID 数组）, grandQuest（冠位战：带上冠位技能盘、冠位统计值、羁绊礼装格） }
  */
 export function engineServant(account, svtId, data, opts = {}) {
   const s = account.servants[svtId];
@@ -451,8 +456,11 @@ export function engineServant(account, svtId, data, opts = {}) {
   const board = boardId != null ? account.classBoards[boardId] : null;
   if (board) sv.classBoard = board.enhanced;
   const g = account.grands.find((x) => x.svtId === svtId);
-  if (opts.grandQuest && g) {
-    sv.grand = true;
+  // 普通本也由 Laplace 按实际冠位身份计算基础加成。专用盘和礼装仅在冠位战启用。
+  // 兼容旧调用和旧榜单。新搜索与重放一律显式传入本次生效的己方冠位。
+  const enabled = opts.activeGrandIds == null ? opts.grandQuest : opts.activeGrandIds.includes(svtId);
+  if (enabled && g) sv.grand = true;
+  if (opts.grandQuest && sv.grand) {
     sv.grandBoard = account.classBoards[g.board]?.enhanced ?? [];
     // 冠位技能盘的条件可能按好几个职阶合计（Laplace 的 CondParamRangeTargetId 是职阶列表），所以把所有职阶的统计值都传过去
     if (Object.keys(account.classStats ?? {}).length) sv.grandStats = { byClass: account.classStats };

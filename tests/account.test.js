@@ -142,8 +142,8 @@ describe('账号快照', () => {
   });
 
   it('礼装：张数、最高等级、最高突破；素材不算', () => {
-    expect(acc.ces[9400340]).toEqual({ count: 2, lv: 100, limitCount: 4 });
-    expect(acc.ces[9307310]).toEqual({ count: 1, lv: 1, limitCount: 0 });
+    expect(acc.ces[9400340]).toEqual({ count: 2, lv: 100, limitCount: 4, copies:[{lv:100,limitCount:4},{lv:1,limitCount:0}] });
+    expect(acc.ces[9307310]).toEqual({ count: 1, lv: 1, limitCount: 0, copies:[{lv:1,limitCount:0}] });
     expect(acc.servants[9770400]).toBeUndefined();
   });
 

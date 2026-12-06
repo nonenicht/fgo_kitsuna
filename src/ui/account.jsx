@@ -1,169 +1,141 @@
-// 账号页：导入抓到的账号数据（tools/capture 抓取工具保存的文件，或游戏登录响应的原始正文），预览后保存并应用到设置。
-import { useEffect, useState } from 'preact/hooks';
-import { applyAccount, bond15Of, buildAccount, readLoginFile } from '../account/toplogin.js';
-import { deleteAccount, loadAccount, saveAccount } from '../account/store.js';
-import { Face, svtName } from './common.jsx';
-import { grandKeys } from './team.jsx';
+import {useEffect,useMemo,useState} from 'preact/hooks';
+import {idbGet,idbSet,idbDelete} from '../data.js';
+import {loadAccount,deleteAccount} from '../account/store.js';
+import {loadSettings,importSettings} from '../store.js';
+import {candidates,importText} from '../account/import.js';
+import {previewRefresh,settingsPatch,newProfile} from '../account/profile.js';
+import {download} from '../account/storage.js';
+import {Roster} from './roster.jsx';
 
-const PARTS = [
-  ['own', '持有的从者和礼装'],
-  ['mlb', '礼装满破'],
-  ['bond15', '绊15 状态'],
-  ['grands', '冠位从者'],
-];
-
-const fmtTime = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '不明');
-
-function Summary({ data, acc }) {
-  const svById = new Map(data.servants.map((x) => [x.id, x]));
-  const svts = Object.values(acc.servants);
-  const stored = svts.filter((x) => x.inStorage).length;
-  const ces = Object.entries(acc.ces);
-  const bondCes = ces.filter(([id]) => data.ces.find((c) => c.id === +id)?.bond);
-  const mlb = ces.filter(([, c]) => c.limitCount >= 4).length;
-  const b15 = Object.entries(acc.bond).filter(([id, b]) => acc.servants[id] && bond15Of(b));
-  const keys = grandKeys(data);
-  const labelOf = (key) => keys.find((k) => k.key === key)?.label ?? key;
-  return (
-    <div class="account-summary">
-      <div>
-        账号：<b>{acc.user?.name ?? '（没有名字）'}</b>
-        {acc.region && acc.region !== 'JP' && <span class="warn">　{acc.region} 服</span>}
-        <span class="muted small">　抓取时间 {fmtTime(acc.capturedAt)}</span>
-      </div>
-      <ul class="small">
-        <li>从者 {svts.length} 骑（其中保管室 {stored} 骑）；绊15 {b15.length} 骑（已到上限 {b15.filter(([, b]) => bond15Of(b) === 1).length}）</li>
-        <li>礼装 {ces.length} 种（满破 {mlb} 种），其中羁绊礼装 {bondCes.length} 种</li>
-        <li>魔术礼装 {Object.keys(acc.mysticCodes).length} 件；技能盘 {Object.keys(acc.classBoards).length} 个</li>
-        <li>
-          冠位从者 {acc.grands.length} 骑
-          {acc.grands.length > 0 && (
-            <span class="row gap wrap">
-              {acc.grands.map((g) => {
-                const sv = svById.get(g.svtId);
-                return (
-                  <span class="row gap" title={g.bondCeNp50 ? '羁绊礼装格：开局 NP 50%' : '羁绊礼装格：原效果'}>
-                    {sv && <Face sv={sv} size={24} />}
-                    {labelOf(g.key)}{g.slot ? '（第 2 骑）' : ''}：{sv ? svtName(sv) : g.svtId}
-                  </span>
-                );
-              })}
-            </span>
-          )}
-        </li>
-        <li class="muted">
-          冠位统计值（羁绊合计、等级合计等）：{acc.classStatsEstimated ? '这份数据里没有，按账号估算（重新抓取一次就能拿到游戏里的值）' : '用游戏里的值'}
-        </li>
-      </ul>
-      {acc.warnings.length > 0 && (
-        <ul class="small warn">
-          {acc.warnings.map((w) => <li>{w}</li>)}
-        </ul>
-      )}
-    </div>
-  );
+function JsonPreview({value}){
+  const [visible,setVisible]=useState(false);
+  return visible?<pre class="profile-scroll">{JSON.stringify(value,null,1)}</pre>:<button onClick={()=>setVisible(true)}>展开完整内容</button>;
 }
-
-export function AccountSettings({ data, s, update }) {
-  const [saved, setSaved] = useState(undefined); // undefined：还在读
-  const [preview, setPreview] = useState(null);
-  const [parts, setParts] = useState({ own: true, mlb: true, bond15: true, grands: true });
-  const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    loadAccount().then((a) => setSaved(a ?? null));
-  }, []);
-
-  const onFile = async (e) => {
-    const file = e.currentTarget.files?.[0];
-    e.currentTarget.value = '';
-    if (!file) return;
-    setMsg('');
-    try {
-      const raw = readLoginFile(await file.text());
-      setPreview(buildAccount(raw, data));
-    } catch (err) {
-      setPreview(null);
-      setMsg(`读不了这个文件：${err.message}`);
-    }
-  };
-
-  const confirm = async (apply) => {
-    setBusy(true);
-    try {
-      await saveAccount(preview);
-      setSaved(preview);
-      if (apply && Object.values(parts).some(Boolean)) {
-        const { settings, changes } = applyAccount(s, preview, data, parts);
-        update(() => settings);
-        setMsg(`已保存账号，并更新了设置：${changes.join('；')}`);
-      } else {
-        setMsg('已保存账号（没有改动设置）');
-      }
-      setPreview(null);
-    } catch (err) {
-      setMsg(`保存失败：${err.message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!window.confirm('删除本机保存的账号数据？（设置里的持有、绊15、冠位等不会改动）')) return;
-    await deleteAccount();
-    setSaved(null);
-    setMsg('已删除账号数据');
-  };
-
-  return (
-    <div>
-      <p class="muted small">
-        导入你的日服账号：从者、练度、礼装、魔术礼装、技能盘、冠位从者。数据用 Kitsuna 自带的抓取工具（tools\capture，说明见 tools\capture\README.md）
-        在模拟器里登录游戏时取得；也可以直接导入其他抓包工具保存的“登录响应正文”。账号数据只保存在本机，不会上传。
-      </p>
-
-      {saved === undefined ? null : saved ? (
-        <div class="card">
-          <div class="row gap wrap">
-            <b>本机保存的账号</b>
-            <span class="muted small">导入于 {fmtTime(saved.importedAt)}</span>
-            <button class="ghost" onClick={remove}>删除</button>
-          </div>
-          <Summary data={data} acc={saved} />
-        </div>
-      ) : (
-        <p>还没有导入账号。</p>
-      )}
-
+const count=x=>Object.keys(x??{}).length;
+const summary=a=>count(a.servants)+' 骑 · 礼装 '+count(a.ces)+' 种 · 纹章 '+(a.commandCodes?count(a.commandCodes)+' 种':'未知')+' · 御主礼装 '+count(a.mysticCodes)+' 件 · 冠位 '+a.grands.length+' 骑';
+const show=v=>JSON.stringify(v)??'缺失';
+const withoutJob=({checkpointId,checkpointHistory,...s})=>s;
+const legacyKeys=new Set([...Object.keys(newProfile().settings),'borrowProfiles','borrowRosters','battleSupports','battleRow','battleParams','battleExtraBuffs','battleMinutes','battleTimeCap','battleTargets','battleTargetTier','checkSupports','supportChecks','rankMode','battleCEs','training']);
+function oldOptions(s){
+  if(!Array.isArray(s.cells)||s.cells.length!==6||!Number.isFinite(s.costLimit))throw Error('旧设置格式不兼容');
+  return Object.fromEntries(Object.entries(s).filter(([k])=>legacyKeys.has(k)));
+}
+function Importer({session,data,setAll}){
+  const p=session.value,key='kitsuna-source:'+session.entry.id;
+  const [options,O]=useState([]),[index,I]=useState(0),[msg,M]=useState(''),[yes,Y]=useState(false),[discard,D]=useState({});
+  const [handle,H]=useState(null),[remember,R]=useState(false),[legacy,L]=useState(null),[inventory,A]=useState(false),[busy,B]=useState(false);
+  const acc=options[index];
+  const diff=useMemo(()=>acc?previewRefresh(p,data,acc):null,[p,data,acc]);
+  useEffect(()=>{idbGet(key).then(H).catch(()=>{});},[key]);
+  async function run(task){
+    B(true);M('');
+    try{await task();}catch(e){if(e.name!=='AbortError')M(e instanceof SyntaxError?'文件内容无法解析，请检查导出格式':e.message);}
+    finally{B(false);}
+  }
+  function reset(){O([]);I(0);D({});Y(false);L(null);A(false);}
+  async function read(f){reset();O(candidates(data,await importText(f)));}
+  async function approve(){
+    const base={...acc};delete base.confirmJP;
+    base.importedAt=new Date().toISOString();
+    await session.replace(old=>({...old,base,edits:Object.fromEntries(Object.entries(old.edits).filter(([k])=>!discard[k])),
+      settings:withoutJob(old.settings)}));
+    setAll(false);reset();M('已备份并更新账号。全图鉴覆盖、培养设置和助战保留。');
+  }
+  return <section class="card profile">
+    <h2>导入或刷新日服快照</h2>
+    <p>选择 Chaldea 的 userdata.json、包含它的 ZIP 或解压后的备份，也可选择 Kitsuna 快照、已有采集文件或本地登录响应。只读取文件，确认前不改账号。不会登录游戏，也不会自动同步。</p>
+    <p class="muted small">只有已登录游戏时，可在下方手动建档，或按仓库 tools/capture 的兼容性说明取得自己的导出。无需上传密码、引继信息或原始响应。新资料以文件实际内容为准。</p>
+    <fieldset disabled={busy}>
       <div class="row gap wrap">
-        <label class="button">
-          选择账号数据文件…
-          <input type="file" accept=".json,.txt,application/json,text/plain" style="display:none" onChange={onFile} />
-        </label>
-        <span class="muted">{msg}</span>
+        <input type="file" onChange={e=>{const f=e.currentTarget.files[0];e.currentTarget.value='';if(f)run(()=>read(f));}}/>
+        {typeof window.showOpenFilePicker==='function'&&<>
+          <label><input type="checkbox" checked={remember} onChange={e=>R(e.currentTarget.checked)}/> 在这台电脑记住下方选择的源文件</label>
+          <button onClick={()=>run(async()=>{const [h]=await window.showOpenFilePicker();await read(await h.getFile());if(remember){await idbSet(key,h);H(h);}})}>选择本地源</button>
+          {handle&&<><button onClick={()=>run(async()=>{if(await handle.requestPermission({mode:'read'})!=='granted')throw Error('未取得读取权限');await read(await handle.getFile());})}>从上次的文件刷新</button>
+            <button onClick={()=>run(async()=>{await idbDelete(key);H(null);})}>解除文件关联</button></>}
+        </>}
       </div>
-
-      {preview && (
-        <div class="card">
-          <b>导入预览</b>
-          <Summary data={data} acc={preview} />
-          <div class="row gap wrap">
-            <span>同时更新这些设置：</span>
-            {PARTS.map(([k, label]) => (
-              <label>
-                <input type="checkbox" checked={parts[k]} onChange={(e) => setParts({ ...parts, [k]: e.currentTarget.checked })} /> {label}
-              </label>
-            ))}
-          </div>
-          <p class="muted small">更新设置会用账号里的情况替换你之前手动设的持有、满破、绊15、冠位（只替换勾选的部分）。想先备份设置，可以到“备份”页导出。</p>
-          <div class="row gap">
-            <button disabled={busy} onClick={() => confirm(true)}>保存账号并更新设置</button>
-            <button disabled={busy} onClick={() => confirm(false)}>只保存账号</button>
-            <button class="ghost" disabled={busy} onClick={() => setPreview(null)}>取消</button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+      <details><summary>迁入旧版未绑定的账号或设置</summary>
+        <p>旧版快照和设置分开预览。旧设置可能包含“默认全持有”，默认只迁移关卡、助战、形态和编队等选项，持有、绊和冠位以当前账号为准。旧版明文仍留在原位置，核对后可自行移除。</p>
+        <button onClick={()=>run(async()=>{const old=await loadAccount();if(!old)throw Error('没有旧快照');reset();O(candidates(data,JSON.stringify(old)));})}>预览旧快照</button>
+        <button onClick={()=>run(async()=>{reset();L(oldOptions(loadSettings()));})}>预览旧设置</button>
+        <label>旧设置备份 <input type="file" onChange={e=>{const f=e.currentTarget.files[0];e.currentTarget.value='';if(f)run(async()=>{reset();const text=await f.text(),raw=JSON.parse(text);
+          if(!Array.isArray(raw?.cells))throw Error('请选择旧版设置备份，不要在此处导入游戏资料');
+          L(oldOptions(importSettings(text)));});}}/></label>
+        <button onClick={()=>confirm('仅删除旧版未绑定的本地快照？')&&run(deleteAccount)}>删除旧快照</button>
+      </details>
+      {legacy&&<>
+        <p>关卡 {legacy.questId??'未指定'} · Cost {legacy.costLimit} · 前 {legacy.topN} 名</p>
+        <label><input type="checkbox" checked={inventory} onChange={e=>A(e.currentTarget.checked)}/> 同时将旧版持有、突破、绊和冠位作为手动假设。将按旧设置计入 {data.servants.filter(x=>legacy.ownedSvt[x.id]!==false).length} 骑，可能覆盖已核实的持有状态。</label>
+        <details><summary>查看旧设置</summary><pre>{show(legacy)}</pre></details>
+        <button onClick={()=>run(async()=>{
+          const {ownedSvt,ownedCE,ceMlb,grands,grands2,bond15,...rest}=withoutJob(legacy);
+          await session.replace(old=>settingsPatch(old,data,false,inventory?legacy:rest));setAll(false);reset();M('已备份并迁入旧选项');
+        })}>备份并迁入选项</button><button onClick={reset}>取消</button>
+      </>}
+      {acc&&<>
+        <h3>预览 · {acc.source}</h3>
+        <select value={index} onChange={e=>{I(+e.currentTarget.value);D({});Y(false);}}>
+          {options.map((a,i)=><option value={i}>JP {i+1} · {a.user?.name||'未命名'} · {summary(a)}</option>)}
+        </select>
+        <p>原始日期 {acc.capturedAt||'未知'} · {summary(acc)}</p>
+        {!count(acc.servants)&&<p class="warn">没有识别出持有从者。请检查版本或手动建档。</p>}
+        <details open={!!acc.warnings.length}><summary>待核对 {acc.warnings.length} 项</summary><div class="profile-scroll">{acc.warnings.map(x=><p>{x}</p>)}</div></details>
+        <details><summary>快照差异 {diff.changes.length} 项（原值 → 新值）</summary><div class="profile-scroll">{diff.changes.map(x=><p>{x.key} {x.id} · {show(x.old)} → {show(x.next)}</p>)}</div></details>
+        {!!diff.conflicts.length&&<details open><summary>手动覆盖 {diff.conflicts.length} 项，默认保留。勾选要改回新快照的项目</summary>
+          <button onClick={()=>D({})}>全部保留</button><button onClick={()=>D(Object.fromEntries(diff.conflicts.map(x=>[x.path,true])))}>全部按新快照</button>
+          <div class="profile-scroll">{diff.conflicts.map(x=><label class="profile-line">
+            <input type="checkbox" checked={!!discard[x.path]} onChange={e=>D({...discard,[x.path]:e.currentTarget.checked})}/>
+            {x.path} · 手动 {show(x.manual)} · 新值 {show(x.next)} {show(x.old)!==show(x.next)&&<strong class="warn">源值已变</strong>}
+          </label>)}</div>
+        </details>}
+        {acc.confirmJP&&<label><input type="checkbox" checked={yes} onChange={e=>Y(e.currentTarget.checked)}/> 文件未明确标注区服。我已核实是日服 JP</label>}
+        <button class="primary" disabled={(!yes&&acc.confirmJP)||!count(acc.servants)} onClick={()=>run(approve)}>先备份，再替换快照</button>
+        <button onClick={reset}>取消</button>
+      </>}
+    </fieldset>
+    {msg&&<p role="status">{msg}</p>}
+  </section>;
+}
+export function AccountSettings({session,data,all,setAll,account}){
+  const p=session.value,[name,N]=useState(''),[msg,M]=useState('');
+  function drop(k,i){if(confirm('删除所选项目？'))session.edit(old=>({...old,[k]:old[k].filter((_,j)=>i!==j)}));}
+  function preset(){
+    const {settings,edits,allEdits,training,allTraining}=p;
+    const v={settings:withoutJob(settings),edits,allEdits,training,allTraining};
+    session.edit(old=>({...old,presets:[...old.presets,{name:name.trim()||new Date().toLocaleString(),all,v}]}));N('');
+  }
+  return <>
+    <section class="card profile">
+      <h2>{all?'全图鉴假设':'当前持有'} · {summary(account)}</h2>
+      <p>上次保存的数据版本 {p.dataVersion??'未知'}</p>
+      <p>来源 {p.base.source??'手动建档'} · 快照 {p.base.capturedAt??'日期未知'} · 导入 {p.base.importedAt??'无'} · 手动覆盖 {count(all?p.allEdits:p.edits)} 项</p>
+      <p>仅羁绊计算每种礼装最多用一张，优先参考突破最高、同突破时等级最高的副本。实战会分别使用已记录的副本。旧快照只有汇总时，首张沿用汇总，其余按 1 级未破假设。Chaldea 未给副本数时仅计一张，请在下方逐张核对。</p>
+      <p>全图鉴单独设置己方练度。初始为常规满级、技能 10、追加未开、双芙芙 1000。三星以下和活动赠送五宝，其他一宝。礼装、冠位等沿用账号，允许单独覆盖。每次计算后回到持有模式。</p>
+      <label><input type="checkbox" checked={all} onChange={e=>setAll(e.currentTarget.checked)}/> 本次使用全图鉴假设</label>
+      <details><summary>全部手动覆盖 · 可单项还原</summary>
+        {Object.entries(all?p.allEdits:p.edits).map(([path,v])=><p>{path} · {show(v)}
+          <button onClick={()=>session.edit(old=>{const k=all?'allEdits':'edits',copy={...old[k]};delete copy[path];return {...old,[k]:copy};})}>还原此项</button>
+        </p>)}
+      </details>
+      <details><summary>只读原始快照与导入提示</summary><JsonPreview value={p.base}/></details>
+      <button onClick={()=>{if(confirm('先备份，再移除导入的快照和全部手动练度？预设和收藏保留。'))session.replace(old=>({...newProfile(),favorites:old.favorites,presets:old.presets})).then(()=>setAll(false)).catch(e=>M(e.message));}}>清空当前资料并手动建档</button>
+    </section>
+    <Importer session={session} data={data} setAll={setAll}/>
+    <Roster key={String(all)} session={session} data={data} account={account} all={all}/>
+    <section class="card profile">
+      <h2>预设与收藏</h2>
+      <p>预设保存设置和手动覆盖，应用于当前快照。收藏单独保存当时的阵容与策略。</p>
+      <input value={name} placeholder="预设名称" onInput={e=>N(e.currentTarget.value)}/><button onClick={preset}>另存为预设</button>
+      {p.presets.map((x,i)=><p>{x.name} · {x.all?'全图鉴假设':'账号持有'}
+        <button onClick={()=>session.replace(old=>({...old,...x.v,settings:withoutJob(x.v.settings)})).then(()=>setAll(x.all)).catch(e=>M(e.message))}>{x.all?'启用全图鉴并应用':'应用'}</button>
+        <button onClick={()=>drop('presets',i)}>删除</button></p>)}
+      {p.favorites.map((x,i)=><details><summary>{x.name} · {x.at}</summary>
+        <button onClick={()=>{if(confirm('导出为可读 JSON 文件，可能含阵容和账号练度。请妥善保管。'))download('team-'+(i+1)+'.json',x.value);}}>导出此收藏</button>
+        <button onClick={()=>drop('favorites',i)}>删除</button>
+        <JsonPreview value={x.value}/>
+      </details>)}
+      {msg&&<p class="warn">{msg}</p>}
+    </section>
+  </>;
 }

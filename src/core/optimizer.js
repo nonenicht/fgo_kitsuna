@@ -156,7 +156,8 @@ function prepare(inp) {
   P.supFixed = []; let supAutoSlots = 0;
   const supCes = P.supportCell ? P.supportCell.ces : Array(supSlots).fill('auto');
   for (let k = 0; k < supSlots; k++) {
-    const c = supCes[k] ?? 'auto';
+    // 只有缺省才自动选。显式 null 要保留为空位。
+    const c = supCes[k] === undefined ? 'auto' : supCes[k];
     if (c === 'auto') supAutoSlots++;
     else if (c != null) P.supFixed.push({ id: c, eff: P.supEff[c] });
   }
@@ -796,14 +797,15 @@ function materialize(P, inp, r) {
     const fixedSup = P.supportCell?.ces ?? [];
     const slots = inp.supportSlots ?? 1;
     const ces = [];
-    let auto = supCEs.slice();
+    const auto = supCEs.slice(), ceAlts = [];
     for (let k = 0; k < slots; k++) {
-      const c = fixedSup[k] ?? 'auto';
-      if (c === 'auto') { const x = auto.shift(); ces.push(x ? x.id : null); }
-      else ces.push(c);
+      const c = fixedSup[k] === undefined ? 'auto' : fixedSup[k];
+      const x = c === 'auto' ? auto.shift() : null;
+      ces.push(c === 'auto' ? x?.id ?? null : c);
+      ceAlts.push(x?.alts ?? []);
     }
     cells[supCell] = { kind: 'support', ces };
-    altInfo[supCell] = { ceAlts: supCEs.map((x) => x.alts) };
+    altInfo[supCell] = { ceAlts };
   }
   // 未锁定成员放空格
   for (const m of members) {

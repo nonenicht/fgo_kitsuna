@@ -1,7 +1,7 @@
 {
   "name": "fgo-kitsuna",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "FGO 羁绊加成配队计算器（日服）",
   "scripts": {
@@ -10,14 +10,14 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "tauri": "tauri"
+    "client": "node scripts/build-client.mjs"
   },
   "dependencies": {
     "preact": "^10.26.0"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.0",
-    "@tauri-apps/cli": "^2.5.0",
+    "esbuild": "^0.25.12",
     "vite": "^6.3.0",
     "vitest": "^3.1.0"
   }

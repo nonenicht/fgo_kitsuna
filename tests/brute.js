@@ -51,7 +51,7 @@ export function bruteForce(inp) {
     };
     const supRec = (k, forms, assign, sup) => {
       if (k === supSlots) { finish(forms, assign, sup); return; }
-      const lock = supLocks[k] ?? 'auto';
+      const lock = supLocks[k] === undefined ? 'auto' : supLocks[k];
       // 助战两张礼装可以相同
       const opts = lock === 'auto' ? [null, ...inp.supAuto] : [lock];
       for (const id of opts) { sup.push(id); supRec(k + 1, forms, assign, sup); sup.pop(); }

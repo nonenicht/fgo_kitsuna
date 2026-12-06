@@ -18,6 +18,10 @@ class PlayerSvtData {
   List<int> skillLvs = List.filled(kActiveSkillNums.length, 10);
   List<NiceSkill?> skills = List.filled(kActiveSkillNums.length, null);
   List<int> appendLvs = List.filled(kAppendSkillNums.length, 0);
+  // Kitsuna 手动活动特攻，千分数，跟随出击实例。
+  Map<String,int> kitsunaBuffs = const {};
+  bool kitsunaManualEvent = false;
+  int kitsunaEventPower = 0;
   List<NiceSkill> extraPassives = [];
   Set<int> disabledExtraSkills = {};
   Set<int> allowedExtraSkills = {};
@@ -82,6 +86,9 @@ class PlayerSvtData {
     skillLvs = List.filled(kActiveSkillNums.length, 10);
     skills = List.filled(kActiveSkillNums.length, null);
     appendLvs = List.filled(kAppendSkillNums.length, 0);
+    kitsunaBuffs = const {};
+    kitsunaManualEvent = false;
+    kitsunaEventPower = 0;
     extraPassives = [];
     disabledExtraSkills = {};
     allowedExtraSkills = {};
@@ -343,6 +350,9 @@ class PlayerSvtData {
       ..skillLvs = skillLvs.toList()
       ..skills = skills.toList()
       ..appendLvs = appendLvs.toList()
+      ..kitsunaBuffs = kitsunaBuffs
+      ..kitsunaManualEvent = kitsunaManualEvent
+      ..kitsunaEventPower = kitsunaEventPower
       ..extraPassives = extraPassives.toList()
       ..disabledExtraSkills = disabledExtraSkills.toSet()
       ..allowedExtraSkills = allowedExtraSkills.toSet()
@@ -589,6 +599,7 @@ class BattleOptionsEnv {
 class BattleOptionsRuntime extends BattleOptionsEnv {
   int random = ConstData.constants.attackRateRandomMin;
   int threshold = 1000;
+  Map<int,bool> fieldReleases=const {};
   bool tailoredExecution = false;
   bool manualAllySkillTarget = false;
   bool cardDeckSimulation = false;
@@ -602,6 +613,7 @@ class BattleOptionsRuntime extends BattleOptionsEnv {
       ..pointBuffs = Map.of(pointBuffs)
       ..enemyRateUp = enemyRateUp.toSet()
       ..random = random
+      ..fieldReleases = fieldReleases
       ..threshold = threshold
       ..tailoredExecution = tailoredExecution
       ..manualAllySkillTarget = manualAllySkillTarget
@@ -664,6 +676,7 @@ class BattleOptions extends BattleOptionsRuntime {
       ..pointBuffs = Map.of(pointBuffs)
       ..enemyRateUp = enemyRateUp.toSet()
       ..random = random
+      ..fieldReleases = fieldReleases
       ..threshold = threshold
       ..tailoredExecution = tailoredExecution
       ..manualAllySkillTarget = manualAllySkillTarget

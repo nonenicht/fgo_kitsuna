@@ -1,0 +1,222 @@
+// 桌面版：数据自动更新（data-sync / data-store）和本机服务（service）。不开引擎、不连网。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { fork } from 'node:child_process';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { syncSiteData, syncEngineData, buildManifest, compareVersion, MANIFEST } from '../scripts/client/data-sync.mjs';
+import { dataStore } from '../scripts/client/data-store.mjs';
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kitsuna-client-'));
+afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+let n = 0;
+const tmp = () => { const d = path.join(tmpRoot, String(++n)); fs.mkdirSync(d, { recursive: true }); return d; };
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const BASE = 'https://example.test/data/';
+
+// 假的 GitHub Pages：files 是 { 相对路径: 字符串 }，记录每次请求
+function fakeFetch(files) {
+  const calls = [];
+  const f = async (url) => {
+    calls.push(url);
+    const rel = url.slice(BASE.length);
+    if (!(rel in files)) return new Response('', { status: 404 });
+    return new Response(files[rel], { status: 200 });
+  };
+  f.calls = calls;
+  return f;
+}
+function siteFiles({ version = 'abc123', generatedAt = '2026-12-08T00:00:00Z', format = 2, sha256 } = {}) {
+  const data = JSON.stringify({ version, generatedAt, format, servants: [] });
+  return { 'data.json': data, 'version.json': JSON.stringify({ version, generatedAt, format, sha256: sha256 ?? sha(data) }) };
+}
+// 写一个 Chaldea dist 目录：files = { 名字: 内容 }
+function chaldeaDir(files, { timestamp = 100, minimalApp = '2.5.0' } = {}) {
+  const d = tmp();
+  for (const [k, v] of Object.entries(files)) fs.writeFileSync(path.join(d, k), v);
+  fs.writeFileSync(path.join(d, 'version.json'), JSON.stringify({ timestamp, utc: '', minimalApp, files: Object.fromEntries(Object.keys(files).map((k) => [k, {}])) }));
+  fs.writeFileSync(path.join(d, MANIFEST), JSON.stringify(buildManifest(d)));
+  return d;
+}
+// 把一个 dist 目录摆成网站上的 engine/ 文件
+function remoteEngine(dir) {
+  const out = {};
+  for (const f of fs.readdirSync(dir)) out['engine/' + f] = fs.readFileSync(dir + '/' + f, 'utf8');
+  return out;
+}
+
+describe('数据更新', () => {
+  it('版本号比较', () => {
+    expect(compareVersion('2.6.2', '2.6.2')).toBe(0);
+    expect(compareVersion('2.6.10', '2.6.2')).toBeGreaterThan(0);
+    expect(compareVersion('2.5.22', '2.6.2')).toBeLessThan(0);
+    expect(compareVersion('3', '2.9.9')).toBeGreaterThan(0);
+  });
+
+  it('网页数据：格式不同、没有更新、校验不通过都不切换；新数据核对后切换', async () => {
+    const cur = { version: 'old111', generatedAt: '2026-12-07T00:00:00Z' };
+    const root = tmp();
+    expect((await syncSiteData({ base: BASE, current: cur, root, format: 2, fetchImpl: fakeFetch({}) })).status).toBe('none');
+    expect((await syncSiteData({ base: BASE, current: cur, root, format: 3, fetchImpl: fakeFetch(siteFiles()) })))
+      .toEqual({ status: 'format', remoteFormat: 2 });
+    expect((await syncSiteData({ base: BASE, current: { version: 'abc123', generatedAt: 'x' }, root, format: 2, fetchImpl: fakeFetch(siteFiles()) })).status).toBe('latest');
+    expect((await syncSiteData({ base: BASE, current: { version: 'zzz', generatedAt: '2027' }, root, format: 2, fetchImpl: fakeFetch(siteFiles()) })).status).toBe('latest');
+    await expect(syncSiteData({ base: BASE, current: cur, root, format: 2, fetchImpl: fakeFetch(siteFiles({ sha256: 'a'.repeat(64) })) }))
+      .rejects.toThrow(/校验/);
+    expect(fs.readdirSync(root)).toEqual([]); // 校验失败不留目录
+    const r = await syncSiteData({ base: BASE, current: cur, root, format: 2, fetchImpl: fakeFetch(siteFiles()) });
+    expect(r.status).toBe('updated');
+    expect(JSON.parse(fs.readFileSync(path.join(r.dir, 'data.json'), 'utf8')).version).toBe('abc123');
+    expect(fs.readdirSync(root)).toEqual(['abc123']);
+  });
+
+  it('引擎数据：只下载变了的文件，没变的从当前目录复制；要求更新的程序版本时不切换', async () => {
+    const cur = chaldeaDir({ 'a.json': '{"a":1}', 'b.json': '{"b":1}' }, { timestamp: 100 });
+    const next = chaldeaDir({ 'a.json': '{"a":1}', 'b.json': '{"b":2}', 'c.json': '[3]' }, { timestamp: 200 });
+    const current = { dir: cur, manifest: JSON.parse(fs.readFileSync(path.join(cur, MANIFEST), 'utf8')) };
+    const root = tmp();
+    const f = fakeFetch(remoteEngine(next));
+    const r = await syncEngineData({ base: BASE, current, root, appVersion: '2.6.2', fetchImpl: f });
+    expect(r.status).toBe('updated');
+    expect(r.downloaded).toBe(3); // b、c、version.json
+    expect(f.calls.some((u) => u.endsWith('engine/a.json'))).toBe(false);
+    for (const x of ['a.json', 'b.json', 'c.json', 'version.json', MANIFEST])
+      expect(fs.readFileSync(path.join(r.dir, x), 'utf8')).toBe(fs.readFileSync(path.join(next, x), 'utf8'));
+    // 已是最新
+    const now = { dir: r.dir, manifest: r.manifest };
+    expect((await syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', fetchImpl: f })).status).toBe('latest');
+    // 新数据要求更新的程序
+    const newer = chaldeaDir({ 'a.json': '{}' }, { timestamp: 300, minimalApp: '2.7.0' });
+    expect(await syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', fetchImpl: fakeFetch(remoteEngine(newer)) }))
+      .toEqual({ status: 'needApp', minimalApp: '2.7.0' });
+    // 网站上的文件被改坏：校验不通过，不留临时目录
+    const bad = remoteEngine(chaldeaDir({ 'a.json': '{"a":9}' }, { timestamp: 400 }));
+    bad['engine/a.json'] = '{"a":8}';
+    await expect(syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', fetchImpl: fakeFetch(bad) })).rejects.toThrow(/校验/);
+    expect(fs.readdirSync(root)).toEqual([path.basename(r.dir)]);
+    // 清单里的文件名不能带路径
+    const evil = remoteEngine(newer);
+    const m = JSON.parse(evil['engine/' + MANIFEST]);
+    m.minimalApp = '2.0.0';
+    m.files['../x.json'] = { size: 1, sha256: 'a'.repeat(64) };
+    evil['engine/' + MANIFEST] = JSON.stringify(m);
+    await expect(syncEngineData({ base: BASE, current: now, root, appVersion: '2.6.2', fetchImpl: fakeFetch(evil) })).rejects.toThrow(/文件不对/);
+  });
+
+  it('选用较新的一份；下载的格式不对就用自带的；启动时清掉旧目录', async () => {
+    const home = tmp();
+    const site = tmp();
+    fs.writeFileSync(path.join(site, 'version.json'), JSON.stringify({ version: 'old111', generatedAt: '2026-12-07T00:00:00Z', format: 2 }));
+    fs.writeFileSync(path.join(site, 'data.json'), '{}');
+    const engine = chaldeaDir({ 'a.json': '{}' }, { timestamp: 100 });
+    const remote = { ...siteFiles(), ...remoteEngine(chaldeaDir({ 'a.json': '{"x":1}' }, { timestamp: 200 })) };
+    const make = (o = {}) => dataStore({ home, bundledSite: site, bundledEngine: engine, format: 2, engineApp: '2.6.2', base: BASE, fetchImpl: fakeFetch(remote), ...o });
+    const s = make();
+    expect(s.site().bundled).toBe(true);
+    const r = await s.update();
+    expect(r.site.status).toBe('updated');
+    expect(r.engine.status).toBe('updated');
+    expect(s.site().version.version).toBe('abc123');
+    expect(s.engine().manifest.timestamp).toBe(200);
+    expect(await s.update()).toBe(r); // 同一进程只检查一次
+    // 留一个没下载完的临时目录和一个旧目录，启动时清掉
+    fs.mkdirSync(path.join(home, 'Data', 'site', '.part-x'));
+    fs.mkdirSync(path.join(home, 'Data', 'engine', '50'));
+    make().cleanup();
+    expect(fs.readdirSync(path.join(home, 'Data', 'site'))).toEqual(['abc123']);
+    expect(fs.readdirSync(path.join(home, 'Data', 'engine'))).toEqual(['200']);
+    // 换成要格式 3 的新版客户端：下载的格式 2 不用
+    expect(make({ format: 3 }).site().bundled).toBe(true);
+    // 自带的数据更新（新版客户端）：用自带的
+    fs.writeFileSync(path.join(site, 'version.json'), JSON.stringify({ version: 'new999', generatedAt: '2027-01-01T00:00:00Z', format: 2 }));
+    expect(make().site().bundled).toBe(true);
+    // 不检查更新
+    expect((await make({ base: '' }).update()).site.status).toBe('off');
+  });
+});
+
+describe('本机服务', () => {
+  const home = tmp();
+  const web = tmp(), site = tmp();
+  fs.writeFileSync(path.join(web, 'index.html'), '<html><head><title>t</title></head><body></body></html>');
+  fs.mkdirSync(path.join(web, 'assets'));
+  fs.writeFileSync(path.join(web, 'assets', 'x.js'), 'console.log(1)');
+  fs.mkdirSync(path.join(web, 'data'));
+  fs.writeFileSync(path.join(web, 'data', 'data.json'), '{"bundled":true}');
+  fs.writeFileSync(path.join(tmpRoot, 'secret.txt'), 'secret');
+  fs.writeFileSync(path.join(site, 'data.json'), '{"current":true}');
+  let alive = 0, service, port, self;
+  beforeAll(async () => {
+  process.env.KITSUNA_HOME = home;
+  const { createService } = await import('../scripts/client/service.mjs');
+  service = createService({
+    webRoot: web, siteData: () => site, clientInfo: { version: '9.9.9' },
+    update: async () => ({ site: { status: 'updated', dir: 'C:\\secret', version: { version: 'v1', generatedAt: 'g' } }, engine: { status: 'latest' } }),
+    onAlive: () => { alive++; },
+    spawnWorker: () => fork(path.join(process.cwd(), 'tests/fixtures/local-solver/scripts/local-solver-worker.mjs'), [], { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }),
+  });
+  port = await service.listen([0]);
+  self = `http://127.0.0.1:${port}`;
+  });
+  afterAll(() => service.close());
+  // onData：收到第一段回应时调用（用来等计算子进程开始）
+  const req = (p, { method = 'GET', host = `127.0.0.1:${port}`, origin, body, onData } = {}) => new Promise((resolve, reject) => {
+    const headers = { host };
+    if (origin) headers.origin = origin;
+    if (body != null) headers['content-type'] = 'application/json';
+    const r = http.request({ host: '127.0.0.1', port, path: p, method, headers, agent: false }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { text += d; onData?.(d); });
+      res.on('end', () => resolve({ status: res.statusCode, text, headers: res.headers }));
+    });
+    r.on('error', reject);
+    r.end(body);
+  });
+
+  it('页面写入客户端标记；网页数据用当前那份', async () => {
+    const r = await req('/');
+    expect(r.status).toBe(200);
+    expect(r.text).toContain('window.__KITSUNA_CLIENT__={"version":"9.9.9"}</script></head>');
+    expect((await req('/data/data.json')).text).toBe('{"current":true}');
+    expect((await req('/assets/x.js')).headers['cache-control']).toMatch(/immutable/);
+    expect((await req('/data/data.json')).headers['cache-control']).toBe('no-cache');
+  });
+
+  it('只认本机地址的主机名；不能跳出网页目录', async () => {
+    expect((await req('/', { host: 'evil.example:' + port })).status).toBe(403);
+    expect((await req('/', { host: `localhost:${port}` })).status).toBe(200);
+    for (const p of ['/../secret.txt', '/..%2fsecret.txt', '/%2e%2e/secret.txt', '/data/..%2f..%2fsecret.txt'])
+      expect([403, 404]).toContain((await req(p)).status);
+    expect((await req('/nothing.js')).status).toBe(404);
+    expect((await req('/', { method: 'POST' })).status).toBe(405);
+  });
+
+  it('客户端接口：要同源 POST；更新结果不带本机路径', async () => {
+    expect((await req('/__client/alive', { method: 'POST', body: '{}' })).status).toBe(403);
+    expect((await req('/__client/alive', { method: 'POST', body: '{}', origin: 'http://evil.example' })).status).toBe(403);
+    expect((await req('/__client/alive', { method: 'POST', body: '{}', origin: self })).status).toBe(200);
+    expect(alive).toBe(1);
+    const u = await req('/__client/update', { method: 'POST', body: '{}', origin: self });
+    expect(JSON.parse(u.text).site).toMatchObject({ status: 'updated', version: 'v1' });
+    expect(u.text).not.toContain('secret');
+  });
+
+  it('账号目录和实战计算沿用开发服务器的插件', async () => {
+    const list = await req('/__profile', { method: 'POST', body: '{"op":"list"}', origin: self });
+    expect(list.status).toBe(200);
+    expect(JSON.parse(list.text).locations[0].dir).toBe(path.join(home, 'Accounts'));
+    expect((await req('/__profile', { method: 'POST', body: '{"op":"list"}', origin: 'http://evil.example' })).status).toBe(403);
+    // 假的计算子进程：先报进度，收到停止后返回榜单
+    const body = JSON.stringify({ runToken: 'tok' });
+    let started;
+    const progress = new Promise((r) => { started = r; });
+    const solve = req('/__kitsuna/solve', { method: 'POST', body, origin: self, onData: (d) => { if (d.includes('progress')) started(); } });
+    await progress;
+    expect((await req('/__kitsuna/stop', { method: 'POST', body, origin: self })).status).toBe(202);
+    const lines = (await solve).text.trim().split('\n').map((s) => JSON.parse(s));
+    expect(lines.at(-1)).toEqual({ type: 'done', result: { stats: { stopReason: 'cancelled' } } });
+  });
+});

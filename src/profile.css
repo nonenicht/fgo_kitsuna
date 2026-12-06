@@ -1,0 +1,11 @@
+.profile fieldset { border:0; margin:0; padding:0; min-width:0 }
+.profile .row, .profile details { margin:.6rem 0 }
+.profile select { max-width:100% }
+.profile summary { cursor:pointer; padding:.35rem 0 }
+.profile-line { display:block; margin:.4rem 0; overflow-wrap:anywhere }
+.profile { overflow-x:auto; overflow-wrap:anywhere }
+.profile table { border-collapse:collapse; width:100% }
+.profile th,.profile td { text-align:left; padding:.35rem; border-bottom:1px solid #8884 }
+.profile-scroll,.profile pre { max-height:22rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
+.profile button { margin:.12rem }
+

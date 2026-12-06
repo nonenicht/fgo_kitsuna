@@ -1,13 +1,17 @@
 // 数据加载与更新。
 //   网页版：直接读同一站点的 data/data.json（GitHub Pages 每天重新发布，打开就是最新）。
-//   Tauri 客户端：先用本地缓存（或安装包里自带的数据）启动，再到 GitHub Pages 检查 version.json，
-//                有新版本就下载、缓存并切换（SPEC 第 2 节、10.6）。
+//   桌面版（scripts/client/）：本机服务启动时到 GitHub Pages 下载新数据（网页数据 + 引擎数据），
+//                页面从本机服务读 data/data.json，再问 /__client/update 有没有换新（SPEC 第 10 节 2026-12-07）。
 import { summarizeRestrictions } from './core/quest.js';
 
 export const REPO = import.meta.env.VITE_GITHUB_REPO || ''; // 形如 owner/fgo_kitsuna，CI 构建时注入
-export const IS_TAURI = typeof window !== 'undefined' && !!(window.__TAURI_INTERNALS__ || window.__TAURI__);
-export const REMOTE_BASE = REPO ? `https://${REPO.split('/')[0].toLowerCase()}.github.io/${REPO.split('/')[1]}/data/` : '';
-const CACHE_KEY = 'fgo-kitsuna:data';
+// 桌面版：本机服务在页面里写入 window.__KITSUNA_CLIENT__（scripts/client/service.mjs）
+export const IS_CLIENT = typeof window !== 'undefined' && !!window.__KITSUNA_CLIENT__;
+// 有本机服务（账号目录、实战计算）：桌面版，或本机的开发服务器
+export const LOCAL_SERVICE = IS_CLIENT || (import.meta.env.DEV && typeof location !== 'undefined' &&
+  location.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname));
+// 完整功能（实战计算等）：桌面版和开发模式。网页版只做羁绊计算。
+export const FULL = import.meta.env.DEV || IS_CLIENT;
 const ATLAS = 'https://api.atlasacademy.io';
 
 async function fetchJson(url) {
@@ -16,8 +20,8 @@ async function fetchJson(url) {
   return res.json();
 }
 
-// 客户端缓存的数据有好几 MB，放 IndexedDB（localStorage 只有 5MB 左右）
-function idb() {
+// 浏览器里的 IndexedDB（账号存储等用；localStorage 只有 5MB 左右）
+export function idb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open('fgo-kitsuna', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('kv');
@@ -51,37 +55,41 @@ export async function idbDelete(key) {
     tx.onerror = () => reject(tx.error);
   });
 }
-async function readCache() {
-  try { return await idbGet(CACHE_KEY); } catch { return null; }
-}
-
 function newer(a, b) {
   // 用生成时间比较新旧
   return !b || (a && a.generatedAt > b.generatedAt);
 }
 
+// 网页版和桌面版都读同一站点的 data/data.json（桌面版由本机服务给出当前在用的那份）
 export async function loadInitialData() {
-  const bundled = await fetchJson('./data/data.json');
-  if (!IS_TAURI) return bundled;
-  localStorage.removeItem(CACHE_KEY); // 旧版本放在 localStorage 里的缓存
-  const cached = await readCache();
-  return newer(cached, bundled) ? cached : bundled;
+  return fetchJson('./data/data.json');
 }
 
-// 只有 Tauri 客户端需要：检查并下载新数据。返回新数据或 null。
-export async function checkDataUpdate(current) {
-  if (!IS_TAURI || !REMOTE_BASE) return null;
-  const v = await fetchJson(REMOTE_BASE + 'version.json');
-  if (v.version === current.version) return null;
-  const data = await fetchJson(REMOTE_BASE + 'data.json');
-  if (!newer(data, current)) return null;
-  try { await idbSet(CACHE_KEY, data); } catch { /* 存不下就只用这一次 */ }
-  return data;
+// 桌面版：本机服务启动时已经在后台检查并下载了新数据，这里取结果。网页数据换了就重新读一次。
+// 返回 { data: 新数据或 null, notes: 要提示的话 }
+export async function checkClientUpdate(current) {
+  const res = await fetch('/__client/update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { site, engine } = await res.json();
+  const notes = [];
+  let data = null;
+  if (site?.status === 'updated') {
+    const d = await fetchJson('./data/data.json');
+    if (newer(d, current)) data = d;
+    // 更新比页面先完成时，页面一开始读到的就是新数据，也要告诉用户
+    else if (current.version === site.version) notes.push(`数据已自动更新（${String(current.generatedAt).slice(0, 10)}）`);
+  } else if (site?.status === 'format' && site.remoteFormat > (current.format ?? 0)) {
+    notes.push('网站上的数据格式更新了，请下载新版客户端');
+  } else if (site?.status === 'error') notes.push(`网页数据更新失败：${site.message}（继续使用本地数据）`);
+  if (engine?.status === 'updated') notes.push('引擎数据已自动更新');
+  else if (engine?.status === 'needApp') notes.push(`有新的引擎数据，但需要新版客户端（Chaldea ${engine.minimalApp}）`);
+  else if (engine?.status === 'error') notes.push(`引擎数据更新失败：${engine.message}（继续使用本地数据）`);
+  return { data, notes };
 }
 
-// 只有 Tauri 客户端需要：程序本身有没有新版本（只提示，不自动更新）
+// 桌面版：程序本身有没有新版本（只提示，不自动更新）
 export async function checkAppUpdate() {
-  if (!IS_TAURI || !REPO) return null;
+  if (!IS_CLIENT || !REPO) return null;
   const rel = await fetchJson(`https://api.github.com/repos/${REPO}/releases/latest`);
   const latest = String(rel.tag_name || '').replace(/^v/, '');
   if (latest && cmpVersion(latest, __APP_VERSION__) > 0) return { version: latest, url: rel.html_url };
@@ -95,9 +103,7 @@ function cmpVersion(a, b) {
 }
 
 export function openExternal(url) {
-  const opener = window.__TAURI__?.opener;
-  if (opener?.openUrl) opener.openUrl(url);
-  else window.open(url, '_blank', 'noopener');
+  window.open(url, '_blank', 'noopener');
 }
 
 // 关卡编成限制：数据里没有预先取到的，选中时现场向 Atlas 取，结果存在本机
@@ -106,9 +112,11 @@ export function cachedRestr() {
   try { return JSON.parse(localStorage.getItem(RESTR_KEY) ?? '{}'); } catch { return {}; }
 }
 export async function fetchQuestRestr(id, phase) {
-  const res = await fetch(`${ATLAS}/nice/JP/quest/${id}/${phase}`);
+  const res = await fetch(ATLAS+'/nice/JP/quest/'+id+'/'+phase,{signal:AbortSignal.timeout(12000)});
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const r = summarizeRestrictions(await res.json());
+  const row=await res.json();
+  if(row.id!==id||row.phase!==phase||!Array.isArray(row.restrictions))throw Error('阶段或限制数据不匹配');
+  const r = summarizeRestrictions(row);
   const all = cachedRestr();
   all[`${id}/${phase}`] = r;
   try { localStorage.setItem(RESTR_KEY, JSON.stringify(all)); } catch { /* 忽略 */ }

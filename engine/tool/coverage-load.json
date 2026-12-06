@@ -1,0 +1,5179 @@
+{
+  "check": "parseOnly",
+  "inventorySha256": "d230891241710bcaddaffb2afc8cb5725851865d915e46f7db24178c93d05130",
+  "engineSha256": "c5785c3abd08c06ba2e4230193a957a486dbf61524920dac0e1da18230e91340",
+  "results": [
+    {
+      "phase": "93040101/1",
+      "loaded": true,
+      "questDigest": "b9e58392bad3b867049c06ada9cadf17dc103fe4beeb24887409a003a4b12b6f",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "93040102/1",
+      "loaded": true,
+      "questDigest": "ae0748cd387581b3c4d6171a3c930ed80959097178495fdb7e79a300fa016a3a",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "93040103/1",
+      "loaded": true,
+      "questDigest": "9478e01023aa83eb93c239c695c7df30f904c17ce61b52523053855e84d5d96f",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "93040104/1",
+      "loaded": true,
+      "questDigest": "e36b25343fb1fe25f15f10c4ccededabe7032c797876c0965419da66ee5a4178",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "93040105/1",
+      "loaded": true,
+      "questDigest": "d76e54fd3c3046ee35798382a924f5868ce9db9d3bade41704cfd0c5fd8c3260",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94054309/1",
+      "loaded": true,
+      "questDigest": "599fe289e611b68b98ccb321b0dc0c7f71ce7d934feaef687e71e022597e0f7c",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94054911/1",
+      "loaded": true,
+      "questDigest": "0b22c2422705286002d0f626832866e872387debcee3232e180833671c73e230",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94055418/1",
+      "loaded": true,
+      "questDigest": "2b811f496cb6494fc0b2446b82ae638888b8b3bae81a08e4e93642559d6cbd8b",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94056609/1",
+      "loaded": true,
+      "questDigest": "5ce0fd76f15f161fd3410179631bfcf1546f99f8686f094049c581679d219def",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94058111/1",
+      "loaded": true,
+      "questDigest": "cd0530676c045a4e5da03d50808340a99eff56681aeb4ca7a0ffd9c75730b8ff",
+      "fieldDigest": "68da897bcfb9df650470095ff0b34f9064744d1458cf9656503c3396791f89da",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94059802
+          ],
+          [
+            94059802
+          ],
+          [
+            94059882,
+            94059876,
+            94059802
+          ]
+        ],
+        "eventPointBuffs": true
+      }
+    },
+    {
+      "phase": "94058112/1",
+      "loaded": true,
+      "questDigest": "a530f6a2c3d9c4636b6e9dada0f5ed97bc07640436e08f74a5e1e5aa26386e46",
+      "fieldDigest": "68da897bcfb9df650470095ff0b34f9064744d1458cf9656503c3396791f89da",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94059802
+          ],
+          [
+            94059802
+          ],
+          [
+            94059882,
+            94059876,
+            94059802
+          ]
+        ],
+        "eventPointBuffs": true
+      }
+    },
+    {
+      "phase": "94058113/1",
+      "loaded": true,
+      "questDigest": "cedb70540c707a821f669e5fbc9ef16df46f53e410abe626eb39196d2b22f715",
+      "fieldDigest": "68da897bcfb9df650470095ff0b34f9064744d1458cf9656503c3396791f89da",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94059802
+          ],
+          [
+            94059802
+          ],
+          [
+            94059882,
+            94059876,
+            94059802
+          ]
+        ],
+        "eventPointBuffs": true
+      }
+    },
+    {
+      "phase": "94059429/1",
+      "loaded": true,
+      "questDigest": "627fa879f000d1a5ab31a55d14924930305d6fa465a2c946c35ab9c1f9c552f1",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94059430/1",
+      "loaded": true,
+      "questDigest": "348807c7f03348a626622dce12ab726dbcd287cac9ffee4c0ecb217220d15d3f",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94060050/1",
+      "loaded": true,
+      "questDigest": "b96f35b87234d58c4a0b8dd509cf0cfc19942640bd8379d620dc4b4a8db34642",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94060051/1",
+      "loaded": true,
+      "questDigest": "a3bdb57911c55e7e981327e5691dbebca0fabbb58e03ae14bdfb37addf0a6ce3",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94060052/1",
+      "loaded": true,
+      "questDigest": "bbf71269b75a6613eaa7779178b9751b2bd503cbc09950d93d6a6ec34ee99986",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94060610/1",
+      "loaded": true,
+      "questDigest": "08b085f9293690da0fca93f0c2d2845c81583c5098d7170edc64968c63ea7bf1",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94062608/1",
+      "loaded": true,
+      "questDigest": "e21f765b79bacd92d3016a7d8c8c38769ed7ec97acd7afc161836aa681d2a890",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94063012/1",
+      "loaded": true,
+      "questDigest": "92c9506bd711460d156e7d5f71499da84a066fe7f5b26012c699a0ceee5df306",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94063013/1",
+      "loaded": true,
+      "questDigest": "4b1d51a333019c5a6d9df4ddfeecdd0b440e497fc5e5358ea96a41950b97e0f1",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94063014/1",
+      "loaded": true,
+      "questDigest": "03f4638c38344914b1ef3df0bc521040a1f328adceeeac8d7fd6be4091527719",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94063911/1",
+      "loaded": true,
+      "questDigest": "5bc4d8f0ac35d3cc4598f3a2653204c4fb7a8234429e518c679eeba6f168ac93",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94063912/1",
+      "loaded": true,
+      "questDigest": "a9267ffedf89bdfa00f161295c3458485f509eacf79e22ed1b9368f8adca7b1e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94063913/1",
+      "loaded": true,
+      "questDigest": "db3d4a54f5f55ba06b35d4cfd33073666c4e6ed33bfc0b6e78febc99a8c9526f",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94064409/1",
+      "loaded": true,
+      "questDigest": "d7d6f6c144ce6f9bfb7781d2eab9126df8ba42831a372b73eb7cfeda136b5c38",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94065552/1",
+      "loaded": true,
+      "questDigest": "b2ac99673f5a63527a9e8ac02a7d1f44056534c6e4ed3a20323da51910e7193e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94066509/1",
+      "loaded": true,
+      "questDigest": "3e7eeb102e1a75968dab61e1a5973f0150ba3e5e1a3dc5676d64f879f529c853",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94067109/1",
+      "loaded": true,
+      "questDigest": "d3dead2faeb8b42e1eb46f5106c718e272b019d2ad005c133c12e6055e290203",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94067624/1",
+      "loaded": true,
+      "questDigest": "e32222001e2f7d633c1803569f0f6a94dca49988e8c4bce5adfcf030f746020e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94067634/1",
+      "loaded": true,
+      "questDigest": "c7b222de941ce44f5464d2e8354b9697ca9a0a72ac1897bcfa9ab63560376e0e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94067644/1",
+      "loaded": true,
+      "questDigest": "04ad79b8516f1450b93e27889aab17efadf2dbbd8c321574314763890d673180",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94068911/1",
+      "loaded": true,
+      "questDigest": "14242ea69327754c622922890ea94cde484614f93a8068f196e8e11e3dd08078",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94069712/1",
+      "loaded": true,
+      "questDigest": "d20a39fbe42e9eaa079ce2d9edcec71f6ba3bca1ee18d6e4fd8ce79a999c2612",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94071716/1",
+      "loaded": true,
+      "questDigest": "3ea3d16c995fab946dc8570733c4234d4f03019ee1efb959c8539bfb8bb8dda7",
+      "fieldDigest": "99f221dcc8241d410ca8adb8af91efd5a292ffaf77b9acb81a57fb1c9375ee6c",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94071710,
+            94071731,
+            94071734,
+            94071747
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94072809/1",
+      "loaded": true,
+      "questDigest": "dec29e6d4c81c8b0029742625b3baafcafc070c9f8f50f9d8e2f5c41cf384f7d",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94073810/1",
+      "loaded": true,
+      "questDigest": "09e0eac86d3a3c2f130437b3394434946356b8b3acc4326cc3e3e384c2a3b32a",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94073811/1",
+      "loaded": true,
+      "questDigest": "eb7e2362e52f2879af2afcf3ad7a4936c47876ecc80b919400c544aad4196158",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94074710/1",
+      "loaded": true,
+      "questDigest": "4da42433d7e0fc130997bf84debaa387e6ae579c090d4331c2c8208be1321799",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94074711/1",
+      "loaded": true,
+      "questDigest": "5ea134a0e5cb05746bfa8d8d3cc8fcd33567d637d83861e003a74dfeae48a8be",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94076310/1",
+      "loaded": true,
+      "questDigest": "ec5ea8b0838cba0e584f0d38ec68d4f70822f9bf95e78da25a0ddac7d925437c",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94076311/1",
+      "loaded": true,
+      "questDigest": "246b093274c796767282815992c1bca242c1ed967f7f5d5ad2c6944830dbd1e6",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94077806/1",
+      "loaded": true,
+      "questDigest": "956698f444d09390972ce8c7db9e8d206983480457fc4aaa9e60a9f510096239",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94077807/1",
+      "loaded": true,
+      "questDigest": "6937a672ed4f06541025c1c630891a710f64a565dd26af3ccd88df5280405e58",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94077813/1",
+      "loaded": true,
+      "questDigest": "f655c88fd7052e7897d31a8bee0471cc0a7ce31c5939406f1ee8f405f199a5bf",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94077814/1",
+      "loaded": true,
+      "questDigest": "2f753a38a75b3f06f7b4c15deb7115f54fe8809efba944bed4cd8f08ac3c1c60",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94077820/1",
+      "loaded": true,
+      "questDigest": "5bf9e174a3828f9b0dc31444c4a27c7aa8bac096f1c4cd73c4ed07d45421e613",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94077821/1",
+      "loaded": true,
+      "questDigest": "930b7648638498d65d1571b76eeee5357f44caf334ef0dcacb697d018296dbb2",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94078609/1",
+      "loaded": true,
+      "questDigest": "09fdf3956dfdce59c1b6d2fd346d41f85601f50d862e17d57c13c8633c4184ff",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94078610/1",
+      "loaded": true,
+      "questDigest": "3964be13b41cabad0e1b3ae5b09e7c568fa2fb56ffab45137adf50a9820e83d8",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94080109/1",
+      "loaded": true,
+      "questDigest": "8f217b344985c9508477cd5c8a7cd824e8ef902953fc4af13df27a0f2c411be9",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94080110/1",
+      "loaded": true,
+      "questDigest": "4486414db342c40727def7540ca6f9891bd7ce6a358f5ad0ee9e05c24f08f9ef",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94081909/1",
+      "loaded": true,
+      "questDigest": "588d19d92cc57b2674c6d5db62394926fec40b646b8a84f9918501d963d28ade",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94081910/1",
+      "loaded": true,
+      "questDigest": "54583cb4604bff54b075bd7e1a032ed186a870aed9d9baa2740e436ed1f40036",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94082614/1",
+      "loaded": true,
+      "questDigest": "fc34c8f8d8c099bb651fb22482012df00d1187014f904f7d226fc3d7b599fe39",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94082615/1",
+      "loaded": true,
+      "questDigest": "72740513d933720bc5429fda935214d709ba190e88431cfd2da62d3341f54abf",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94083706/1",
+      "loaded": true,
+      "questDigest": "f2aee837f8bc9835fe50d6aff2d0ae0518db686ba743fb2a0ec3d4b7a0f235c9",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94083707/1",
+      "loaded": true,
+      "questDigest": "567071b92a359246f7e9d35c1c5e15c615b0c6c18bf8012cca6f74d2991ac951",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94083713/1",
+      "loaded": true,
+      "questDigest": "37903c3fc86413967467f036f00baaa5651805a03482ef8cf9dff65362777c03",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94083714/1",
+      "loaded": true,
+      "questDigest": "cc80d4a1cde9742add38bd46c124d9c989e06b5c18a899b632b9a348abc31f61",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94083720/1",
+      "loaded": true,
+      "questDigest": "444454e479f3c34eee12d9c1f29526d4134dedd7e5b2cd414a42bfc5a40c5615",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94083721/1",
+      "loaded": true,
+      "questDigest": "423a7bb9be33167b21e5b226bf14e5d6bb6cd4c6523804bdf6bf2f7adc505ca8",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94086601/1",
+      "loaded": true,
+      "questDigest": "52fa92fd28f83873a5ddab1a83ddf281b1ef044c6195afbace0b0cf7ddce3737",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94086602/1",
+      "loaded": true,
+      "questDigest": "f68d2680ad8df6485718f300880326e4c6cf417e35e9cec56d323b1ad3fcbba9",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94087109/1",
+      "loaded": true,
+      "questDigest": "19fe8bfb2d455ae8c8b88dee3f74f90d01a72f96fb18957ac041369b38c7818d",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94087110/1",
+      "loaded": true,
+      "questDigest": "b9bcfa8c85dc5ab12da430ebba8729326715dcbc049265fab20793f316527a52",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94088110/1",
+      "loaded": true,
+      "questDigest": "abfa68ef6689e4d57cbf98292eef0f789e6d704a3ccb242f0cf8b998248a737a",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": true
+      }
+    },
+    {
+      "phase": "94088111/1",
+      "loaded": true,
+      "questDigest": "396cde0b1debff20ba5481574af6a6cd87076414aef0ae79e2264893369e65c4",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": true
+      }
+    },
+    {
+      "phase": "94088910/1",
+      "loaded": true,
+      "questDigest": "bdea7ccf77bfe4aa74ca8ad0eb42ad626a89a3b5ecb3c913a4358f22fc3c6a16",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94088911/1",
+      "loaded": true,
+      "questDigest": "d379c252ae6cf6618d3e302e123610d15a13342773dbc3601c8272879f5e5f85",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94089601/1",
+      "loaded": true,
+      "questDigest": "9b7aea690219cc528fbc5edbf69f97de2faf104b6dcb4b6627f976900d75ab95",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94089602/1",
+      "loaded": true,
+      "questDigest": "fee308f9252bf34667c0a5b8fded624dcbde8d7603b4b731c2735b3e441092c8",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94090208/1",
+      "loaded": true,
+      "questDigest": "a534172e73decba191e0ae23a7b801b0c67b7391ba9113584a1089317949c23c",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94090209/1",
+      "loaded": true,
+      "questDigest": "a2781428ddce2817a722acadf82c4b1f6ae11e824bbe2074479fafc219b3f1d1",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94090701/1",
+      "loaded": true,
+      "questDigest": "3ec83aa0e9e1bc547d6562d2890b402cf0c631def432ca69775af75f8b2da09d",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94090702/1",
+      "loaded": true,
+      "questDigest": "908696bd67d05e056083d721a800a76363b026d51d30c22607019db35bed3b6d",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091012/1",
+      "loaded": true,
+      "questDigest": "e3509de8755cc265a2ebad934413fa3d42ba74494a6e4c11220b9eb68924289f",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091022/1",
+      "loaded": true,
+      "questDigest": "0874c58d57647a43c57c4208fbb20601fa668ea09f55abb61a2376c108b8d680",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091032/1",
+      "loaded": true,
+      "questDigest": "61e144b1e531943f52c748258d4dd5fa4cae2ead4568179bf53bc7a5820fd62f",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091042/1",
+      "loaded": true,
+      "questDigest": "8b5c9cf427ff8b46c0a69a75f9805b71b12ae55f28be9399f88af95aa2afc562",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091052/1",
+      "loaded": true,
+      "questDigest": "24e9913a6d43769773cc051737556bc7e30c24bec1b85b3e0cd2d3949d4b04ee",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091062/1",
+      "loaded": true,
+      "questDigest": "f80490c80f3c865740b9684e0a5a08683d5b54ac7464a1c1268c3e627e961322",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091072/1",
+      "loaded": true,
+      "questDigest": "c2f3ee83aeb260afe2aeb975b98319382b427322b71167d8eb691d04d27c6d26",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091073/1",
+      "loaded": true,
+      "questDigest": "63c441d0a87513f7869c6c879aa30af1f80e705d31175cf7c74138cb9e708598",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091610/1",
+      "loaded": true,
+      "questDigest": "95ea4c8c345a6a24ad6774f946fd7afea1075ddc67630f387a20d6621ce91ccd",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94091611/1",
+      "loaded": true,
+      "questDigest": "f9e68dcf2b60074ac55d86130dd52f9d159727ab8246814a8510b8e250512170",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94092808/1",
+      "loaded": true,
+      "questDigest": "679e052678c836fad172be12839791be4e0bd8372d3d2a87b9bca062777ca520",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94092809/1",
+      "loaded": true,
+      "questDigest": "4ae3dd7654c2d4beb358a9d1f0a00ec0b70adae03e41d6ef154efa8381e67986",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94093201/1",
+      "loaded": true,
+      "questDigest": "53e7f0fc945f1191c1c892035540a684cc57b27ec352506f0d1fac715eb185c6",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94093202/1",
+      "loaded": true,
+      "questDigest": "70fa239faf1850487d0f9d2bad7a7af7bcf52986770aa7f157efe63dd69d9db8",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94093409/1",
+      "loaded": true,
+      "questDigest": "50a12ca8abaf7954aec2121cc57c18bcf99daf6634dd6473c6f7eaab0e750bb3",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94093410/1",
+      "loaded": true,
+      "questDigest": "75d8e74c5974d078fc56fd02c35881d42d9b46080ff96d50dbf4b3efe55c1a14",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94095301/1",
+      "loaded": true,
+      "questDigest": "3dc547bbbbb78f32f4487cd9b0302994624a224f48859b6f8666b04b19eb36fb",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94095302/1",
+      "loaded": true,
+      "questDigest": "14653d7c0f69dab94f5ca79a375685282a704b8a4ee0e67ea99338f9a3e2c34e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94095710/1",
+      "loaded": true,
+      "questDigest": "844804caf906c64dac4d93cc9c2cc4356c90202bd42ecf408c5268b27c7d7c11",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94095711/1",
+      "loaded": true,
+      "questDigest": "a1535c264a756fae4ddc265cf56ae45f5583d76dbebf4e8f3f4f452beb337639",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94096910/1",
+      "loaded": true,
+      "questDigest": "139d42dabd2c3b1a9f6221053f596c80d9b6000fc59c7a1cea37f0744dab4797",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94096911/1",
+      "loaded": true,
+      "questDigest": "d488dff542bdddf9015c1119f7591d189835759552183c4222d67f53283fd421",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94097714/1",
+      "loaded": true,
+      "questDigest": "b47fda19d96848856c51ea073620cc7bf289b2b0188576b350457c08149b8e4d",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94097715/1",
+      "loaded": true,
+      "questDigest": "33b7a3005dea8659011b51d38767ca62ee66cfb3a0804dd97050730498cd86cd",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94098809/1",
+      "loaded": true,
+      "questDigest": "abef30adb867039387baa1c5cab72eb88722bd6639e20434fdfc6801394e0b5c",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94098810/1",
+      "loaded": true,
+      "questDigest": "6d023e4f5e0152819767fe55ad1a63943ff1bc7b0e361b2da5f1604086361655",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94099811/1",
+      "loaded": true,
+      "questDigest": "d9cb4b47035ae8229fc2b26730e3606e2a3c452b47e85687d10d0b7ea1178ea8",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94099812/1",
+      "loaded": true,
+      "questDigest": "c2e290d4916f412d0e5a9b9fda8a431868963d1767e0ee20b3f1f3e90cf1ac16",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94100501/1",
+      "loaded": true,
+      "questDigest": "b6fda2e2a585026763d35c85a7002d5617474fa694604d7d7ea240aa5b317011",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94100502/1",
+      "loaded": true,
+      "questDigest": "e162c499f26645e532234785d594550200c045416ce40e33611837d06a28f482",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94101309/1",
+      "loaded": true,
+      "questDigest": "57fdff35f011e71c6c4c1dd1793ab6eee6e7ad1f30b236dddf219bc0783c2555",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94101310/1",
+      "loaded": true,
+      "questDigest": "7f4c93adda80a1e63e109fcfde106a02dd62c8cd187a0528d1f001cbe50ad08e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94136713/1",
+      "loaded": true,
+      "questDigest": "549d37d80b5b51f87d9b1ac6a875e69d364d514416ecdda6627a943a41f619ff",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94136714/1",
+      "loaded": true,
+      "questDigest": "c4d69eb9bb29a2f0f05151802701e9cfa2ff9b55ef5c5acf3ecb4fe07720afd1",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94137201/1",
+      "loaded": true,
+      "questDigest": "97b457cff436e41a63239c2232964f8eb2f3d250bfe65d2200b030a4bb6c0402",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94137202/1",
+      "loaded": true,
+      "questDigest": "2c4b7be237b7a26e09c5fe6c278df44886b5c0e932dee56da57ee4876fb038eb",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 2,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94138609/1",
+      "loaded": true,
+      "questDigest": "a74eab73b7f43c14df56b140892d8e2fb866e0a347748132b6f5ac22e9be1828",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94138610/1",
+      "loaded": true,
+      "questDigest": "78191330bd7055a88f70121a294c611bef8777d8941d5a948576e8f4b1c43dd8",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94139008/1",
+      "loaded": true,
+      "questDigest": "7a5a3ae7c8911fe483ba201c194d2e90d9ceba33677488d0430372d400b618ea",
+      "fieldDigest": "2df38e7a944ffc14e2632fc8cf12c062b078148a77b1d2d8702d211269f40b72",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94138900
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94139009/1",
+      "loaded": true,
+      "questDigest": "e8de1edcfb3e09bec4815e4907dbc9ede593c18ab629add6aa69a14316cc2fcb",
+      "fieldDigest": "2df38e7a944ffc14e2632fc8cf12c062b078148a77b1d2d8702d211269f40b72",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94138900
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94139201/1",
+      "loaded": true,
+      "questDigest": "0e6bb066e7725db483daf98be7bcfd639a859e0829ce5bb62db42c781c8218b1",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94139203/1",
+      "loaded": true,
+      "questDigest": "eef7ff352feb5348bf34ee46feb473efc12d11c53d9c6e3c67a69cb3f00b7b7c",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94139205/1",
+      "loaded": true,
+      "questDigest": "f73b675ae51538c041fc46a634e38c77cda72ab64cb3cacf08ed0e53fd0caecd",
+      "fieldDigest": "da158778d34f941b58aebb4aea1e3cf401d32bc38a66509d4b4015bb6b619fd3",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            307690,
+            307520,
+            307525,
+            308000,
+            308010
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94139410/1",
+      "loaded": true,
+      "questDigest": "8a18946526dd86842b0710e175cf73c0a82705d3c0e6efdd8557264149f4d764",
+      "fieldDigest": "9a201b97d78e258bd60b4c0b8ea7a8cfb16391fe725dab683202469bd3d6840b",
+      "fieldReleases": [
+        {
+          "id": 60139301,
+          "conditions": [
+            {
+              "id": 60139301,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139351,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139302,
+          "conditions": [
+            {
+              "id": 60139302,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139352,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139303,
+          "conditions": [
+            {
+              "id": 60139303,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139353,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139304,
+          "conditions": [
+            {
+              "id": 60139304,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139361,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139305,
+          "conditions": [
+            {
+              "id": 60139305,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139362,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139306,
+          "conditions": [
+            {
+              "id": 60139306,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139363,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139316,
+          "conditions": [
+            {
+              "id": 60139316,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139371,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139317,
+          "conditions": [
+            {
+              "id": 60139317,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139372,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139318,
+          "conditions": [
+            {
+              "id": 60139318,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139373,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139328,
+          "conditions": [
+            {
+              "id": 60139328,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139381,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139329,
+          "conditions": [
+            {
+              "id": 60139329,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139382,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139330,
+          "conditions": [
+            {
+              "id": 60139330,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139383,
+              "condNum": 0
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94139800
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94139411/1",
+      "loaded": true,
+      "questDigest": "8cd80556075937916c21a3aa57e2f0a27088589ec254a5a5f3fc1d25c45322d8",
+      "fieldDigest": "9a201b97d78e258bd60b4c0b8ea7a8cfb16391fe725dab683202469bd3d6840b",
+      "fieldReleases": [
+        {
+          "id": 60139301,
+          "conditions": [
+            {
+              "id": 60139301,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139351,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139302,
+          "conditions": [
+            {
+              "id": 60139302,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139352,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139303,
+          "conditions": [
+            {
+              "id": 60139303,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139353,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139304,
+          "conditions": [
+            {
+              "id": 60139304,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139361,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139305,
+          "conditions": [
+            {
+              "id": 60139305,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139362,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139306,
+          "conditions": [
+            {
+              "id": 60139306,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139363,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139316,
+          "conditions": [
+            {
+              "id": 60139316,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139371,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139317,
+          "conditions": [
+            {
+              "id": 60139317,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139372,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139318,
+          "conditions": [
+            {
+              "id": 60139318,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139373,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139328,
+          "conditions": [
+            {
+              "id": 60139328,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139381,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139329,
+          "conditions": [
+            {
+              "id": 60139329,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139382,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 60139330,
+          "conditions": [
+            {
+              "id": 60139330,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94139383,
+              "condNum": 0
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94139800
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94140309/1",
+      "loaded": true,
+      "questDigest": "1eaad1cf5ac5ef3b06cd60709915b1d441026951266775a490c1f6c351f19bcf",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94140310/1",
+      "loaded": true,
+      "questDigest": "628b40de7080a7c43b5d8b14e31cc6d8fdbf3250571efd5a442fec04441ed407",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94141607/1",
+      "loaded": true,
+      "questDigest": "c0a9cb9aa5395ba450b9a2cbff650530e6715d93d3a1d5a310924c2f46574b61",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94141608/1",
+      "loaded": true,
+      "questDigest": "688cb1c1f4a274fa788a25436c1eeb6661b353960815194ff15f74d9166a4798",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94143911/1",
+      "loaded": true,
+      "questDigest": "bcb4d3e920748229ad14fa17ef8cb0bba0495443e56bd853e66d71bec1360384",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94143912/1",
+      "loaded": true,
+      "questDigest": "f1b48cb29dd48699a5abcfabe02797cb44fb6695219302a1dd9f22ddf3e9f9c3",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94143913/1",
+      "loaded": true,
+      "questDigest": "0bcbec330485aad5956b72f75f4a35b99b1dab1982fd37bb41f0e1e47506ec07",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94143917/1",
+      "loaded": true,
+      "questDigest": "51b52700f051ba8720ef8b020c2df11ae32f346a81f4130c50b789238300a2bc",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94144908/1",
+      "loaded": true,
+      "questDigest": "97ece3b00bae5eb640705931c04984904cfc3be959cd655ee3ce7c20c32438c3",
+      "fieldDigest": "776a640209581ac52f337de46962e6d8a467f07bdd3aff83066d9bdf13ec5e98",
+      "fieldReleases": [
+        {
+          "id": 10144704,
+          "conditions": [
+            {
+              "id": 10144704,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144801,
+              "condNum": 0
+            },
+            {
+              "id": 10144704,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144705,
+          "conditions": [
+            {
+              "id": 10144705,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144717,
+          "conditions": [
+            {
+              "id": 10144717,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144851,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144707,
+          "conditions": [
+            {
+              "id": 10144707,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144802,
+              "condNum": 0
+            },
+            {
+              "id": 10144707,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144708,
+          "conditions": [
+            {
+              "id": 10144708,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144718,
+          "conditions": [
+            {
+              "id": 10144718,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144852,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144710,
+          "conditions": [
+            {
+              "id": 10144710,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144803,
+              "condNum": 0
+            },
+            {
+              "id": 10144710,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144806,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144711,
+          "conditions": [
+            {
+              "id": 10144711,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144806,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144719,
+          "conditions": [
+            {
+              "id": 10144719,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144853,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144713,
+          "conditions": [
+            {
+              "id": 10144713,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144804,
+              "condNum": 0
+            },
+            {
+              "id": 10144713,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144808,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144714,
+          "conditions": [
+            {
+              "id": 10144714,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144808,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144720,
+          "conditions": [
+            {
+              "id": 10144720,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144854,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144716,
+          "conditions": [
+            {
+              "id": 10144716,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144807,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144721,
+          "conditions": [
+            {
+              "id": 10144721,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144855,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144722,
+          "conditions": [
+            {
+              "id": 10144722,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540101,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144723,
+          "conditions": [
+            {
+              "id": 10144723,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540102,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144724,
+          "conditions": [
+            {
+              "id": 10144724,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540103,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144725,
+          "conditions": [
+            {
+              "id": 10144725,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540104,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144726,
+          "conditions": [
+            {
+              "id": 10144726,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540105,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144727,
+          "conditions": [
+            {
+              "id": 10144727,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540106,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144728,
+          "conditions": [
+            {
+              "id": 10144728,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540107,
+              "condNum": 1
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94144810
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94144909/1",
+      "loaded": true,
+      "questDigest": "2c350b25897bedf2f9970bbf9faccc6530f89a03d8c74a104ee652564f46218d",
+      "fieldDigest": "776a640209581ac52f337de46962e6d8a467f07bdd3aff83066d9bdf13ec5e98",
+      "fieldReleases": [
+        {
+          "id": 10144704,
+          "conditions": [
+            {
+              "id": 10144704,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144801,
+              "condNum": 0
+            },
+            {
+              "id": 10144704,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144705,
+          "conditions": [
+            {
+              "id": 10144705,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144717,
+          "conditions": [
+            {
+              "id": 10144717,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144851,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144707,
+          "conditions": [
+            {
+              "id": 10144707,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144802,
+              "condNum": 0
+            },
+            {
+              "id": 10144707,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144708,
+          "conditions": [
+            {
+              "id": 10144708,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144805,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144718,
+          "conditions": [
+            {
+              "id": 10144718,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144852,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144710,
+          "conditions": [
+            {
+              "id": 10144710,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144803,
+              "condNum": 0
+            },
+            {
+              "id": 10144710,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144806,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144711,
+          "conditions": [
+            {
+              "id": 10144711,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144806,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144719,
+          "conditions": [
+            {
+              "id": 10144719,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144853,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144713,
+          "conditions": [
+            {
+              "id": 10144713,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144804,
+              "condNum": 0
+            },
+            {
+              "id": 10144713,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questNotClear",
+              "condId": 94144808,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144714,
+          "conditions": [
+            {
+              "id": 10144714,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144808,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144720,
+          "conditions": [
+            {
+              "id": 10144720,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144854,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144716,
+          "conditions": [
+            {
+              "id": 10144716,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144807,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144721,
+          "conditions": [
+            {
+              "id": 10144721,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94144855,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10144722,
+          "conditions": [
+            {
+              "id": 10144722,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540101,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144723,
+          "conditions": [
+            {
+              "id": 10144723,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540102,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144724,
+          "conditions": [
+            {
+              "id": 10144724,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540103,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144725,
+          "conditions": [
+            {
+              "id": 10144725,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540104,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144726,
+          "conditions": [
+            {
+              "id": 10144726,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540105,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144727,
+          "conditions": [
+            {
+              "id": 10144727,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540106,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10144728,
+          "conditions": [
+            {
+              "id": 10144728,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "purchaseShop",
+              "condId": 80540107,
+              "condNum": 1
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94144810
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94145407/1",
+      "loaded": true,
+      "questDigest": "6b53ba5ab5d074eb192634d39cfee6fd8160c4f06b3e884d087694b4bc7bf3c8",
+      "fieldDigest": "1a3c09a87b574f466e81b7dd7b1f408df823567fb490f708ca7112bc8a288122",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94145400,
+            94145474
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94145437/1",
+      "loaded": true,
+      "questDigest": "4733b8859f96932e65a9e9256b027f05aeb4cf42583fdd0aaa815cb7e0137bfd",
+      "fieldDigest": "1a3c09a87b574f466e81b7dd7b1f408df823567fb490f708ca7112bc8a288122",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94145400,
+            94145474
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94145907/1",
+      "loaded": true,
+      "questDigest": "8278b9d6f5a2a2729d64e029301037a0b9e0f8a9f39581af77ab06381c21e2b6",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94145908/1",
+      "loaded": true,
+      "questDigest": "08b997c2d38136ab6f999d101e1c73f748af1d610b462e7f893f971963c50696",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94146507/1",
+      "loaded": true,
+      "questDigest": "dc166eba5a171cd24742c7f5ec9514e4ba70fc3d43c37029d97eb983f3365e1e",
+      "fieldDigest": "f1cbdca631ece0e4b05e472b661a14e83632a0138fdf3b9cf59cb1c01312f207",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94146500
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94146537/1",
+      "loaded": true,
+      "questDigest": "475dc333444eded9591840be2adefb497cd571a122b52bce1e1ea529cb440640",
+      "fieldDigest": "f1cbdca631ece0e4b05e472b661a14e83632a0138fdf3b9cf59cb1c01312f207",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94146500
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94146807/1",
+      "loaded": true,
+      "questDigest": "063a40ba3c8fe710fb859d0d78b39835cc627f6b834c376f79b47423586d2a8b",
+      "fieldDigest": "83bc34e54488efc8b8b13d15c3ecbea170ab01dc62d204ceacdd9acb794a26c0",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94146800,
+            94146806,
+            94146815
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94146837/1",
+      "loaded": true,
+      "questDigest": "b668ead9407672d8c3684eb95ed68a6a4f76faf47a90cca29f7562b9a4a88e19",
+      "fieldDigest": "83bc34e54488efc8b8b13d15c3ecbea170ab01dc62d204ceacdd9acb794a26c0",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94146800,
+            94146806,
+            94146815
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94147310/1",
+      "loaded": true,
+      "questDigest": "0b6d6d9c11d701a6beebbcbbfed5376434a09ff33f4bb8cc03b208ea73a1636e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94147311/1",
+      "loaded": true,
+      "questDigest": "90d2843c01a2e4fbfc78c9fa0740459daf823285445207e8ec68191ff4625457",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94148907/1",
+      "loaded": true,
+      "questDigest": "9e1a847245ec3c0fa82f4d1ecc066a9e534c500369a736499d810dfa406d631d",
+      "fieldDigest": "2d8d70b1127586a9c63d8c2d26369c3ff66f617f01b47bdde416adde7c86aca8",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148903
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94148917/1",
+      "loaded": true,
+      "questDigest": "2bfc2f4f01086a159cc8e0f6d77ab86202ef9359990b86c40a1ad5166d4d036c",
+      "fieldDigest": "2d8d70b1127586a9c63d8c2d26369c3ff66f617f01b47bdde416adde7c86aca8",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148903
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94148937/1",
+      "loaded": true,
+      "questDigest": "d59cd3acdc9b96328a34c329c4583de986d39f531febf64f239b5963e58409d1",
+      "fieldDigest": "2d8d70b1127586a9c63d8c2d26369c3ff66f617f01b47bdde416adde7c86aca8",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148903
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94148947/1",
+      "loaded": true,
+      "questDigest": "1999836c7fc9c9827e11f4304ee9084070f79c07c1c041ed05e473a74b31f312",
+      "fieldDigest": "2d8d70b1127586a9c63d8c2d26369c3ff66f617f01b47bdde416adde7c86aca8",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148903
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149007/1",
+      "loaded": true,
+      "questDigest": "f6b4fb8b52445a9bda716f15fba1252b99126a0e10fc9a85902d764fc406c132",
+      "fieldDigest": "6b9d9bf406759fe506a0232877e088b9717d6eb5345ff33072c4c8e9b3f92f0d",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148906
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149017/1",
+      "loaded": true,
+      "questDigest": "0c3cdb3576af916eeaca80162e83fd800a13ec9185a9f9e046c41d1f5e474976",
+      "fieldDigest": "6b9d9bf406759fe506a0232877e088b9717d6eb5345ff33072c4c8e9b3f92f0d",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148906
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149037/1",
+      "loaded": true,
+      "questDigest": "3c5a6a6bc66c2665baf72b17067f2193ab92244deeebcf56f5611b8c15ce387f",
+      "fieldDigest": "6b9d9bf406759fe506a0232877e088b9717d6eb5345ff33072c4c8e9b3f92f0d",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148906
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149047/1",
+      "loaded": true,
+      "questDigest": "54f316e86f6cc22157ff5afd153c4b893380816f0b44405e23b1b6d2448f9aeb",
+      "fieldDigest": "6b9d9bf406759fe506a0232877e088b9717d6eb5345ff33072c4c8e9b3f92f0d",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94148906
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149409/1",
+      "loaded": true,
+      "questDigest": "43445ebc7dae324d0c921bf1adf4638e348bb31623263f180c80dfce487ce100",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149410/1",
+      "loaded": true,
+      "questDigest": "dd1a9c8c56021b2bb1d6c6072a179a8ff2d716102eeec7e71b46582063e0d0e6",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149807/1",
+      "loaded": true,
+      "questDigest": "aa56e3e559388a2d8a2d67864638f06d99da84e42ed9324e988653b6eb62ef9b",
+      "fieldDigest": "bf4d376a066ec4c6f214245979968baeed3a4bab5b60019accd4859321bd5ef2",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94149800,
+            94149815
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94149837/1",
+      "loaded": true,
+      "questDigest": "f409f6452014122f2f480c61c0a76f7effcd819b3aa769b1a79650da8ac06ba9",
+      "fieldDigest": "bf4d376a066ec4c6f214245979968baeed3a4bab5b60019accd4859321bd5ef2",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94149800,
+            94149815
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94150108/1",
+      "loaded": true,
+      "questDigest": "a455a50e621ff2482d4c1c130d3650942cb27259ff0f1c8bfacb062f7752dc4a",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94150109/1",
+      "loaded": true,
+      "questDigest": "2f5c6a9dd43131e9277e8a187dfadea359ce28902ac54d3aeb182e9b4fc9a90b",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94150507/1",
+      "loaded": true,
+      "questDigest": "ec5228d7a8c487dec3bb61f769e991d47b0d4a88386290cd9a06642f89e6a84d",
+      "fieldDigest": "858b1514b5b3dd6028ec6b5db5401570c3322168682db8c375b1bfc83beeb967",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94150500
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94150537/1",
+      "loaded": true,
+      "questDigest": "5a33fa9b0611ec05927e8ce2629ffb26bc14261e6a2d96acfe3fbe84ccba8fb3",
+      "fieldDigest": "858b1514b5b3dd6028ec6b5db5401570c3322168682db8c375b1bfc83beeb967",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94150500
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94150807/1",
+      "loaded": true,
+      "questDigest": "f19bb4d2781005f9c63452912cef86d9cc0b9a07dd9a6baf5f3b3aa9ed88487d",
+      "fieldDigest": "4fd8d00dcaace68684698f143771bb9f29a7d34e25345f92e74927002efc29c7",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94150800,
+            94150810
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94150817/1",
+      "loaded": true,
+      "questDigest": "7e365ca471b5b62b35145f220b1464477e41ae059222b560e4f7c265844bcf15",
+      "fieldDigest": "4fd8d00dcaace68684698f143771bb9f29a7d34e25345f92e74927002efc29c7",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94150800,
+            94150810
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94150847/1",
+      "loaded": true,
+      "questDigest": "c810140ef868e92095f6685d649132be83e42ea8f4a99a98ac99eedf6b455309",
+      "fieldDigest": "4fd8d00dcaace68684698f143771bb9f29a7d34e25345f92e74927002efc29c7",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94150800,
+            94150810
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94151104/1",
+      "loaded": true,
+      "questDigest": "ddbf4678b87264a0dcd8425ec1395aaa35bf545658b0a75cce1d0d31b59801db",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94151105/1",
+      "loaded": true,
+      "questDigest": "4a7f4fa33630fb45ae51912883d21f1f9d3edfdce43d4d9a892ccca9cf15d821",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94151207/1",
+      "loaded": true,
+      "questDigest": "f81f12c6b2cbb9b5a3072b3908cf972600acf680b233b808b4ad725eda4d8c76",
+      "fieldDigest": "299e78b8a4f94d62384e82cdef249572d12e12e2319e9e5fb5f69cd46bcfdb46",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94151200
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94151217/1",
+      "loaded": true,
+      "questDigest": "88832c94378089bbc761d66e5cbe3cebc6f8a5659d49106726c255def0ce4690",
+      "fieldDigest": "299e78b8a4f94d62384e82cdef249572d12e12e2319e9e5fb5f69cd46bcfdb46",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94151200
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94151247/1",
+      "loaded": true,
+      "questDigest": "492e507a324cbf9702d5611f4eb238d3a100ddabd285991aaf5632b53f3d1556",
+      "fieldDigest": "299e78b8a4f94d62384e82cdef249572d12e12e2319e9e5fb5f69cd46bcfdb46",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 1,
+        "simpleAi": true,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94151200
+          ]
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94152909/1",
+      "loaded": true,
+      "questDigest": "693ff4c9115f2a7f6a5ef6b1156eb9ad3cb3e3fee9a45762e4c6abda7ddd5025",
+      "fieldDigest": "e98ae6193f1c1e18a16a5b3bcadc60d7d39eba62a3b2491f23e2b8fc12a94605",
+      "fieldReleases": [
+        {
+          "id": 10152810,
+          "conditions": [
+            {
+              "id": 10152810,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152851,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152811,
+          "conditions": [
+            {
+              "id": 10152811,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152852,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152812,
+          "conditions": [
+            {
+              "id": 10152812,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152853,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152813,
+          "conditions": [
+            {
+              "id": 10152813,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152854,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152814,
+          "conditions": [
+            {
+              "id": 10152814,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152855,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152815,
+          "conditions": [
+            {
+              "id": 10152815,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152856,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152816,
+          "conditions": [
+            {
+              "id": 10152816,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152857,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152817,
+          "conditions": [
+            {
+              "id": 10152817,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152858,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152818,
+          "conditions": [
+            {
+              "id": 10152818,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152859,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152819,
+          "conditions": [
+            {
+              "id": 10152819,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152860,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152820,
+          "conditions": [
+            {
+              "id": 10152820,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152861,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152821,
+          "conditions": [
+            {
+              "id": 10152821,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152862,
+              "condNum": 0
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94152962
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94152910/1",
+      "loaded": true,
+      "questDigest": "93a7b6004d3b5e10307d88b3d05a0aa87a5e3a7c1a5bb31c7099383d984903bf",
+      "fieldDigest": "e98ae6193f1c1e18a16a5b3bcadc60d7d39eba62a3b2491f23e2b8fc12a94605",
+      "fieldReleases": [
+        {
+          "id": 10152810,
+          "conditions": [
+            {
+              "id": 10152810,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152851,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152811,
+          "conditions": [
+            {
+              "id": 10152811,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152852,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152812,
+          "conditions": [
+            {
+              "id": 10152812,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152853,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152813,
+          "conditions": [
+            {
+              "id": 10152813,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152854,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152814,
+          "conditions": [
+            {
+              "id": 10152814,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152855,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152815,
+          "conditions": [
+            {
+              "id": 10152815,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152856,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152816,
+          "conditions": [
+            {
+              "id": 10152816,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152857,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152817,
+          "conditions": [
+            {
+              "id": 10152817,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152858,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152818,
+          "conditions": [
+            {
+              "id": 10152818,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152859,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152819,
+          "conditions": [
+            {
+              "id": 10152819,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152860,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152820,
+          "conditions": [
+            {
+              "id": 10152820,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152861,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10152821,
+          "conditions": [
+            {
+              "id": 10152821,
+              "priority": 0,
+              "condGroup": 1,
+              "condType": "questClear",
+              "condId": 94152862,
+              "condNum": 0
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94152962
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94154008/1",
+      "loaded": true,
+      "questDigest": "50ce05a2cc1f6a25057a11a1befaddb693e16385bb0dba2587eaab4e05ce0f65",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94154009/1",
+      "loaded": true,
+      "questDigest": "2f8627c6da8773b97159b8af8ccb18a70ea8febaaf17fa1853049fad74534d29",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94155011/1",
+      "loaded": true,
+      "questDigest": "d8b2aac09ac464092e8e5e40f401e93ec16b11b0362fec4308b27b9e4a275bf9",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94155013/1",
+      "loaded": true,
+      "questDigest": "caea55f5dc43570a9669ea088fcacc83271cabbff3f864095cd78a774d191dc1",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94155807/1",
+      "loaded": true,
+      "questDigest": "e43a7ea9ac8cbb75fab7223d9bb4380acf505e6859a00cee3e25bcc72c0cb137",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94155853/1",
+      "loaded": true,
+      "questDigest": "50b0f3dabb52a2cf33ef410948613b2cefcd6ebab7a514937aef59af9be9e003",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94155854/1",
+      "loaded": true,
+      "questDigest": "4f1aab6ae65ea94b806974869a6957e7e3fe6b79979386a1ff891254d3ec7e99",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94155855/1",
+      "loaded": true,
+      "questDigest": "defb5601571bd5c96180486f74e2fe45702747fc2f4a84ed89a61eab2ba85e35",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94157611/1",
+      "loaded": true,
+      "questDigest": "49f9f937aa3ef2e40220fa9867aff1ba18294b0373be0c1d2a32e6f301941ab9",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94157612/1",
+      "loaded": true,
+      "questDigest": "995df14ae683483d29067c38384a13f6d66daf4724843944d21b6c1989a0f14c",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94158204/1",
+      "loaded": true,
+      "questDigest": "cb768ff70b4eb0061af5f665c15b25ba16bdd57e89081136421f5de82e8f1e57",
+      "fieldDigest": "ed69bf4010906420253f2d3be0aa855d9827c6166f5ab9c6bbc7dd5c88497320",
+      "fieldReleases": [
+        {
+          "id": 10158101,
+          "conditions": [
+            {
+              "id": 10158101,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClearPhase",
+              "condId": 94158002,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10158102,
+          "conditions": [
+            {
+              "id": 10158102,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClearPhase",
+              "condId": 94158003,
+              "condNum": 2
+            }
+          ]
+        },
+        {
+          "id": 10158103,
+          "conditions": [
+            {
+              "id": 10158103,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158100,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158104,
+          "conditions": [
+            {
+              "id": 10158104,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158101,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158105,
+          "conditions": [
+            {
+              "id": 10158105,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158102,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158106,
+          "conditions": [
+            {
+              "id": 10158106,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158103,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158107,
+          "conditions": [
+            {
+              "id": 10158107,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158104,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158108,
+          "conditions": [
+            {
+              "id": 10158108,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158105,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158109,
+          "conditions": [
+            {
+              "id": 10158109,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158106,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158110,
+          "conditions": [
+            {
+              "id": 10158110,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158107,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158111,
+          "conditions": [
+            {
+              "id": 10158111,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158108,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158112,
+          "conditions": [
+            {
+              "id": 10158112,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158109,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158113,
+          "conditions": [
+            {
+              "id": 10158113,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158110,
+              "condNum": 0
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94158105
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94158212/1",
+      "loaded": true,
+      "questDigest": "fc250d970a56930707a8d1ba57e734373931015fa2b3933cd39a6b2252ef687a",
+      "fieldDigest": "ed69bf4010906420253f2d3be0aa855d9827c6166f5ab9c6bbc7dd5c88497320",
+      "fieldReleases": [
+        {
+          "id": 10158101,
+          "conditions": [
+            {
+              "id": 10158101,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClearPhase",
+              "condId": 94158002,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10158102,
+          "conditions": [
+            {
+              "id": 10158102,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClearPhase",
+              "condId": 94158003,
+              "condNum": 2
+            }
+          ]
+        },
+        {
+          "id": 10158103,
+          "conditions": [
+            {
+              "id": 10158103,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158100,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158104,
+          "conditions": [
+            {
+              "id": 10158104,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158101,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158105,
+          "conditions": [
+            {
+              "id": 10158105,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158102,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158106,
+          "conditions": [
+            {
+              "id": 10158106,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158103,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158107,
+          "conditions": [
+            {
+              "id": 10158107,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158104,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158108,
+          "conditions": [
+            {
+              "id": 10158108,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158105,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158109,
+          "conditions": [
+            {
+              "id": 10158109,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158106,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158110,
+          "conditions": [
+            {
+              "id": 10158110,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158107,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158111,
+          "conditions": [
+            {
+              "id": 10158111,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158108,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158112,
+          "conditions": [
+            {
+              "id": 10158112,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158109,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158113,
+          "conditions": [
+            {
+              "id": 10158113,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158110,
+              "condNum": 0
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94158105
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94158213/1",
+      "loaded": true,
+      "questDigest": "8334fb855d6d1c09c944824b0c2212fad18c358531a6621e2abdea0022b47021",
+      "fieldDigest": "ed69bf4010906420253f2d3be0aa855d9827c6166f5ab9c6bbc7dd5c88497320",
+      "fieldReleases": [
+        {
+          "id": 10158101,
+          "conditions": [
+            {
+              "id": 10158101,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClearPhase",
+              "condId": 94158002,
+              "condNum": 1
+            }
+          ]
+        },
+        {
+          "id": 10158102,
+          "conditions": [
+            {
+              "id": 10158102,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClearPhase",
+              "condId": 94158003,
+              "condNum": 2
+            }
+          ]
+        },
+        {
+          "id": 10158103,
+          "conditions": [
+            {
+              "id": 10158103,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158100,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158104,
+          "conditions": [
+            {
+              "id": 10158104,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158101,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158105,
+          "conditions": [
+            {
+              "id": 10158105,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158102,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158106,
+          "conditions": [
+            {
+              "id": 10158106,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158103,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158107,
+          "conditions": [
+            {
+              "id": 10158107,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158104,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158108,
+          "conditions": [
+            {
+              "id": 10158108,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158105,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158109,
+          "conditions": [
+            {
+              "id": 10158109,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158106,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158110,
+          "conditions": [
+            {
+              "id": 10158110,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158107,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158111,
+          "conditions": [
+            {
+              "id": 10158111,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158108,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158112,
+          "conditions": [
+            {
+              "id": 10158112,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158109,
+              "condNum": 0
+            }
+          ]
+        },
+        {
+          "id": 10158113,
+          "conditions": [
+            {
+              "id": 10158113,
+              "priority": 0,
+              "condGroup": 0,
+              "condType": "questClear",
+              "condId": 94158110,
+              "condNum": 0
+            }
+          ]
+        }
+      ],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": true,
+        "fieldAiIds": [
+          [
+            94158105
+          ],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94159308/1",
+      "loaded": true,
+      "questDigest": "b8bf204d504d8164d678e900b73a7e139dbef08a6bd8ff80d1d36091be8840a2",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94159309/1",
+      "loaded": true,
+      "questDigest": "da0e6f5b9c4a413b68ef3ee7802be593f2e33bf3e04b15c14f1325bad9810b82",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94161107/1",
+      "loaded": true,
+      "questDigest": "a27459352885a36eb7650c6be4defa9fd892006cd93d5ccfb30d32342b2e1bba",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94161108/1",
+      "loaded": true,
+      "questDigest": "ba7e289f4e779a60288273280bf66c39ee2f7b408d523c0465fb048cf22446b7",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94162810/1",
+      "loaded": true,
+      "questDigest": "020755a37fd06143a8ec12dc0277b141ae22f8454db10af155a97354bfe5967e",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94162811/1",
+      "loaded": true,
+      "questDigest": "0d500658244f0a0d448eabc5c4e67c589c47db8a1f657db9e8c60c6a8f9c594f",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94164107/1",
+      "loaded": true,
+      "questDigest": "40df140672a9eafea26ab08b61bfc5b35dac76db30ce86bc10981f756396ba04",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    },
+    {
+      "phase": "94164108/1",
+      "loaded": true,
+      "questDigest": "385747cc1606c7053799dae229f996b9af695a781aa6632d0d4f8f20f65f9a57",
+      "fieldDigest": "643d5437104296e21d906ecb15b2c96ad278f20cfc4af53b12bb6069bd853726",
+      "fieldReleases": [],
+      "mechanics": {
+        "waves": 3,
+        "simpleAi": false,
+        "fieldAi": false,
+        "fieldAiIds": [
+          [],
+          [],
+          []
+        ],
+        "eventPointBuffs": false
+      }
+    }
+  ]
+}

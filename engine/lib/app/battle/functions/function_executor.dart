@@ -99,7 +99,8 @@ class FunctionExecutor {
       }
       int? selectedActSet;
       if (actSets.isNotEmpty) {
-        if (battleData.delegate?.actWeight != null) {
+        if (!battleData.mounted && battleData.delegate?.actWeight == null) battleData.unobservedDecision = true;
+      if (battleData.delegate?.actWeight != null) {
           selectedActSet = await battleData.delegate!.actWeight!(activator);
         } else if (battleData.mounted) {
           selectedActSet = await FuncActSetSelector.show(battleData, actSets);
@@ -560,6 +561,11 @@ class FunctionExecutor {
         case FuncType.setNpExecutedState:
         case FuncType.hideOverGauge:
         case FuncType.generateBattleSkillDrop:
+          if (!const {FuncType.changeBg, FuncType.quickChangeBg, FuncType.changeBgmCostume,
+              FuncType.hideOverGauge, FuncType.generateBattleSkillDrop, FuncType.lossCommandSpell,
+              FuncType.gainCommandSpell}.contains(function.funcType)) {
+            battleData.unsupportedBattleFunction ??= '${function.funcType.name} (#${function.funcId})';
+          }
           battleData.battleLogger.debug(
             '${S.current.not_implemented}: ${function.funcType}, '
             'Function ID: ${function.funcId}, '
@@ -738,6 +744,7 @@ class FunctionExecutor {
       defaultToPlayer: defaultToPlayer,
     ).toList();
     if (funcTargetType == FuncTargetType.ptRandom) {
+      if (!battleData.mounted && battleData.delegate?.ptRandom == null) battleData.unobservedDecision = true;
       if (battleData.delegate?.ptRandom != null) {
         final selected = await battleData.delegate!.ptRandom!.call(aliveAllies);
         if (selected != null) {
@@ -1258,6 +1265,11 @@ class FunctionExecutor {
   }) async {
     final commonReleaseId = dataVals.CommonReleaseId;
     if (commonReleaseId == null || commonReleaseId == 0) return true;
+    if (battleData.applyingFieldAi) {
+      final ok = battleData.options.fieldReleases[commonReleaseId];
+      if (ok == null) battleData.unsupportedBattleFunction ??= '场地效果缺少历史解锁条件 $commonReleaseId';
+      return ok ?? false;
+    }
 
     final releases = await battleData.fetchResource(
       'Common Release',

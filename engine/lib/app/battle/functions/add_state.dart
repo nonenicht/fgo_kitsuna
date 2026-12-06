@@ -268,6 +268,7 @@ class AddState {
       if (excludeTypes != null && excludeTypes.isNotEmpty) {
         validCardIndex.removeWhere((e) => excludeTypes.contains(e));
       }
+      if (!battleData.mounted && battleData.delegate?.tdTypeChange == null) battleData.unobservedDecision = true;
       if (battleData.delegate?.tdTypeChange != null) {
         targetTdIndex = await battleData.delegate!.tdTypeChange!(svt, validCardIndex);
       } else if (battleData.mounted) {

@@ -11,7 +11,7 @@ export function ServantSettings({ data, s, update }) {
   const allIds = data.servants.map((x) => x.id);
   return (
     <div>
-      <p class="muted small">默认拥有全部从者。绊15：标记“已到上限”的从者自己不再获得羁绊，但给全队 +25%；“仍可获得”的正常获得羁绊，同时给全队 +25%。</p>
+      <p class="muted small">登录后按账号持有。访客的旧默认是全持有。绊15：标记“已到上限”的从者自己不再获得羁绊，但给全队 +25%；“仍可获得”的正常获得羁绊，同时给全队 +25%。</p>
       <div class="row gap wrap">
         <button onClick={() => update({ ownedSvt: {} })}>全部设为拥有</button>
         <button onClick={() => update({ ownedSvt: Object.fromEntries(allIds.map((id) => [id, false])) })}>全部设为没有</button>
@@ -47,7 +47,7 @@ export function CESettings({ data, s, update }) {
   const friend = new Set(s.friendCEs);
   return (
     <div>
-      <p class="muted small">程序从数据里自动识别羁绊礼装（排除活动限定效果）。默认全部持有、全部满破；每种礼装只算 1 张。</p>
+      <p class="muted small">程序从数据里自动识别羁绊礼装（排除活动限定效果）。登录后按账号持有。此页切换代表礼装的满破状态，取消满破会清除该种所有满破标记。不同副本请到账号页逐张编辑。</p>
       <div class="row gap wrap">
         <label>助战礼装来源
           <select value={s.supportMode} onChange={(e) => update({ supportMode: e.currentTarget.value })}>

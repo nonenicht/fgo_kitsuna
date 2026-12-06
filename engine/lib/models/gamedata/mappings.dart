@@ -456,7 +456,10 @@ class M {
   const M._();
 
   static T of<T>({T? jp, T? cn, T? tw, T? na, T? kr, T? k}) {
-    return MappingBase(jp: jp, cn: cn, tw: tw, na: na, kr: kr).l ?? k!;
+    // Headless settings prefer only JP. Some log labels have no JP entry.
+    // Keep the explicit fallback first, then use an available translation.
+    final mapping = MappingBase<T>(jp: jp, cn: cn, tw: tw, na: na, kr: kr);
+    return mapping.l ?? k ?? mapping.valuesNotNull.first;
   }
 }
 
@@ -734,7 +737,7 @@ class EnumMapping {
 }
 
 class _SpecialTransl {
-  String not() => M.of(jp: null, cn: '非', tw: null, na: 'Not', kr: null);
+  String not() => M.of(jp: '非', cn: '非', tw: null, na: 'Not', kr: null);
 
   String funcValChance(String v) => M.of(jp: '$v確率', cn: '$v概率', tw: '$v概率', na: '$v Chance', kr: '$v 확률');
   String funcValActChance(String v) => M.of(jp: '$v確率発動', cn: '$v概率发动', tw: '$v概率發動', na: '$v Act Chance', kr: null);

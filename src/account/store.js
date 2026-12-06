@@ -1,5 +1,4 @@
-// 账号快照保存在本机（IndexedDB，和数据缓存同一个库）。快照可能有几百 KB，不放 localStorage。
-// 以后做“可迁移本地账号”（需求 v7 第 5.4 节）时，在这里扩展成多账号。
+// 仅供预览和迁移旧版未绑定的快照。当前账号由 storage.js 统一管理。
 import { idbDelete, idbGet, idbSet } from '../data.js';
 
 const KEY = 'fgo-kitsuna:account';

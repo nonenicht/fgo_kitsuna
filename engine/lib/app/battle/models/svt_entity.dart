@@ -539,7 +539,10 @@ class BattleServantData {
       for (final skill in extraPassives) {
         if (playerSvtData!.disabledExtraSkills.contains(skill.id)) continue;
         final skillInfo = BattleSkillInfoData(skill, type: SkillInfoType.svtOtherPassive);
-        await skillInfo.activate(battleData, activator: this);
+        final event = battleData.niceQuest?.war?.eventId ?? 0;
+        await skillInfo.activate(battleData, activator: this,
+          skipEventPower: playerSvtData!.kitsunaManualEvent && event != 0 &&
+              skill.extraPassive.any((e) => e.getValidEventIds().contains(event)));
       }
       for (final skillId in playerSvtData!.allowedExtraSkills) {
         final skill = await battleData.loadSkill(skillId, showLoading: false);

@@ -38,7 +38,7 @@ export function QuestPicker({ data, value, phase, onChange }) {
             const qs = grand.filter((x) => x.group === g);
             return (
               <optgroup label={`冠位研鑽戦 · ${grandLabel(g)}`}>
-                {qs.map((x) => <option value={x.id}>{shortGrandName(x)} · Lv{x.lv}（基础羁绊 {x.bond}）</option>)}
+                {qs.map((x) => <option value={x.id}>{shortGrandName(x)} · Lv{x.lv}（基础羁绊 {x.bond}）{x.needsItem?' · 消耗道具':''} · #{x.id}</option>)}
               </optgroup>
             );
           })}
@@ -50,7 +50,7 @@ export function QuestPicker({ data, value, phase, onChange }) {
       </div>
       {q && (
         <div class="muted small">
-          {q.cn ?? q.jp}{q.cn && `（${q.jp}）`} · {warName(data, q.w)}{spotName(data, q.s) && ` · ${spotName(data, q.s)}`}
+          #{q.id} · {q.cn ?? q.jp}{q.cn && `（${q.jp}）`} · {warName(data, q.w)}{spotName(data, q.s) && ` · ${spotName(data, q.s)}`}
           {' · '}基础羁绊 <b>{ph[1]}</b>{q.ap ? ` · ${q.ap} AP` : ''} · <span class={st.open ? '' : 'warn'}>{st.text}</span>
           {q.kind === 'grand' && ' · 冠位戴冠戦：己方冠位从者多一个报酬提升位'}
           {q.ph.length > 1 && (
@@ -86,7 +86,7 @@ export function grandKeys(data) {
 
 // ---------------------------------------------------------------- 6 格编队
 
-export function TeamGrid({ data, s, update, quest, restr }) {
+export function TeamGrid({ data, s, update, quest, restr, account }) {
   const [picker, setPicker] = useState(null); // {type:'svt'|'ce', cell, slot}
   const grandQuest = quest?.kind === 'grand';
   const grandId = grandQuest ? activeGrand(s, quest) : null;
@@ -96,6 +96,32 @@ export function TeamGrid({ data, s, update, quest, restr }) {
   const hasSupport = cells.some((c) => c?.kind === 'support');
   const supSlots = grandQuest && s.grandSupport2 ? 2 : 1;
   const eligible = data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!quest || svtAllowed(quest, sv, restr)) && !cells.some((c) => c?.kind === 'own' && c.id === sv.id));
+
+  function copyPicker(c,i,k){
+    const id=c.ces?.[k],copies=account?.ces?.[id]?.copies;
+    if(!copies?.length || (copies.length===1 && c.copyIndex?.[k]==null))return null;
+    const value=c.copyIndex?.[k]??'';
+    const reserved=new Set();
+    cells.forEach((other,j)=>{
+      if(other?.kind!=='own')return;
+      other.ces?.forEach((ce,t)=>{
+        if((i===j&&k===t)||ce!==id||other.copyIndex?.[t]==null)return;
+        if(t===0||(grandQuest&&other.id===grandId))reserved.add(other.copyIndex[t]);
+      });
+    });
+    return <label class="small">实战副本
+      <select style={{maxWidth:'100%'}} value={value} onChange={e=>{
+        const index=e.currentTarget.value,copyIndex=[...(c.copyIndex??[])];
+        copyIndex[k]=index===''?null:+index;
+        setCell(i,{...c,copyIndex});
+      }}>
+        <option value="">按库存分配</option>
+        {value!==''&&!copies[value]&&<option value={value}>原副本已不存在，请重选</option>}
+        {copies.map((x,n)=><option value={n} disabled={reserved.has(n)}>第 {n+1} 张 · Lv.{x.lv} · 突破 {x.limitCount}{reserved.has(n)?' · 已锁定':''}</option>)}
+      </select>
+      {reserved.has(value)&&<span class="warn">这张已被其他位置锁定，请重选</span>}
+    </label>;
+  }
 
   const renderCell = (c, i) => {
     const mode = c ? c.kind : 'empty';
@@ -130,17 +156,19 @@ export function TeamGrid({ data, s, update, quest, restr }) {
                 </select>
               </label>
             )}
-            <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 0 })}>礼装：{ceLabel(data, c.ces?.[0] ?? 'auto')}</button>
+            <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 0 })}>礼装：{ceLabel(data, c.ces?.[0])}</button>
+            {copyPicker(c,i,0)}
             {grandQuest && sv.id === grandId && (
-              <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 1 })}>报酬提升位：{ceLabel(data, c.ces?.[1] ?? 'auto')}</button>
+              <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 1 })}>报酬提升位：{ceLabel(data, c.ces?.[1])}</button>
             )}
+            {grandQuest && sv.id===grandId && copyPicker(c,i,1)}
           </div>
         )}
         {mode === 'support' && (
           <div class="cell-body">
             <div class="muted small">好友助战（本人不获得羁绊）</div>
             {Array.from({ length: supSlots }, (_, k) => (
-              <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: k, support: true })}>助战礼装{supSlots > 1 ? k + 1 : ''}：{ceLabel(data, c.ces?.[k] ?? 'auto')}</button>
+              <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: k, support: true })}>助战礼装{supSlots > 1 ? k + 1 : ''}：{ceLabel(data, c.ces?.[k])}</button>
             ))}
           </div>
         )}
@@ -167,7 +195,12 @@ export function TeamGrid({ data, s, update, quest, restr }) {
       )}
       {picker?.type === 'ce' && (
         <CEPickerModal data={data} title={picker.support ? '助战礼装' : picker.slot === 1 ? '报酬提升位礼装' : '礼装'}
-          onPick={(v) => { const c = cells[picker.cell]; const ces = (c.ces ?? ['auto', 'auto']).slice(); ces[picker.slot] = v; setCell(picker.cell, { ...c, ces }); }}
+          onPick={v=>{
+            const c=cells[picker.cell],ces=[...(c.ces??['auto','auto'])],copyIndex=[...(c.copyIndex??[])];
+            if(ces[picker.slot]!==v)copyIndex[picker.slot]=null;
+            ces[picker.slot]=v;
+            setCell(picker.cell,{...c,ces,...(c.kind==='own'?{copyIndex}:{})});
+          }}
           onClose={() => setPicker(null)} />
       )}
     </div>

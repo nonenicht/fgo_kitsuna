@@ -28,6 +28,7 @@ export const questName = (q) => q.cn ?? q.jp;
 export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
   const [text, setText] = useState(initialQuery);
   const [cat, setCat] = useState('all');
+  const [level,setLevel]=useState("");
   const [openOnly, setOpenOnly] = useState(false);
   const [expanded, setExpanded] = useState({});
   const inputRef = useRef(null);
@@ -37,11 +38,12 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
   // 每个关卡一份归一化过的搜索文本：关卡名（日/中）、章节名、地点名、编号
   const index = useMemo(() => data.quests.map((q) => {
     const w = data.wars[q.w] ?? {}, sp = data.spots[q.s] ?? {};
-    return { q, cat: questCat(q, data), text: norm([q.jp, q.cn, w.jp, w.cn, sp.jp, sp.cn, q.id].filter(Boolean).join('|')) };
+    return { q, cat: questCat(q, data), text: norm([q.jp, q.cn, w.jp, w.cn, sp.jp, sp.cn, q.lv, q.id].filter(Boolean).join('|')) };
   }), [data, norm]);
 
   const words = text.trim().split(/\s+/).map(norm).filter(Boolean);
-  const list = index.filter((x) => (cat === 'all' || x.cat === cat)
+  const list = index.filter((x) => (cat === 'all' || x.cat === cat || (cat==='event' && data.wars[x.q.w]?.cat==='event'))
+    && (!level || String(x.q.lv)===level)
     && (!openOnly || questStatus(x.q, now).open)
     && (!words.length || matchAll(x.text, words)));
 
@@ -68,6 +70,7 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
         <div class="row gap wrap">
           <input type="search" ref={inputRef} placeholder="关键词：关卡名、章节、活动、地点（日文或中文都可以），空格分开多个词"
             value={text} onInput={(e) => setText(e.currentTarget.value)} style={{ flex: 1, minWidth: '280px' }} />
+          <label>推荐等级 <select value={level} onChange={e=>setLevel(e.currentTarget.value)}><option value="">全部</option>{[...new Set(data.quests.filter(q=>q.lv).map(q=>String(q.lv)))].sort((a,b)=>a.localeCompare(b,'ja',{numeric:true})).map(v=><option value={v}>{v}</option>)}</select></label>
           <label class="small"><input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.currentTarget.checked)} /> 只看现在能打的</label>
         </div>
         <div class="chips">
@@ -103,7 +106,7 @@ function QuestRow({ data, q, now, onPick, showWar }) {
   return (
     <div class={'quest-row' + (st.open ? '' : ' closed')}>
       <div class="qname">
-        <b>{questName(q)}</b>
+        <b>{questName(q)}</b> <small>#{q.id}{q.needsItem?' · 消耗道具':''}</small>
         {q.cn && <small>{q.jp}</small>}
       </div>
       <div class="muted small">

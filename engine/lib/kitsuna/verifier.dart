@@ -22,10 +22,21 @@
 //   - 同一面里技能组合得到完全相同的状态，只试一次；已证明打不过的状态记下来，再遇到直接跳过。
 // 结果：pass / notFound（搜索范围内没有，不等于证明无解，见 assumption）/ timeout / error。
 // 失败时给出最接近的一次（打到第几面、敌人还剩多少 HP）和一个过不去的手牌，方便判断是不是输入或程序有问题。
+import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import 'package:chaldea/app/battle/models/battle.dart';
+import 'package:chaldea/app/battle/interactions/_delegate.dart' show BattleDelegate;
+import 'package:chaldea/app/battle/utils/buff_utils.dart' show collectBuffsPerAction;
+import 'package:chaldea/app/battle/utils/battle_logger.dart' show BattleAttackRecord, BattleErrorMessageRecord, BattleLogType;
 import 'package:chaldea/models/models.dart';
+
+part 'np_proof.dart';
+part 'hands.dart';
+part 'trace.dart';
+part 'wave_search.dart';
 
 const _kAssumption = '剪枝假设：多开一个技能不会让本回合打得更差';
 
@@ -39,11 +50,16 @@ class _Slot {
 class _Move {
   final _Slot slot;
   final int? target;
-  _Move(this.slot, this.target);
+  final int? enemyTarget;
+  final int? choice, tdChoice;
+  _Move(this.slot,this.target,[this.enemyTarget,this.choice,this.tdChoice]);
   Map<String, dynamic> toJson() => {
     if (slot.svt != null) 'svt': slot.svt else 'mc': slot.skill,
     if (slot.svt != null) 'skill': slot.skill,
+    if(choice!=null)'choice':choice,
+    if(tdChoice!=null)'tdChoice':tdChoice,
     if (target != null) 'target': target,
+    if (enemyTarget != null) 'enemyTarget': enemyTarget,
   };
 }
 
@@ -109,7 +125,14 @@ class TeamVerifier {
   int _deepestWave = 0;
   int? _leastHpLeft;
 
-  TeamVerifier(this.battle, {this.budget = const Duration(minutes: 2), this.coverage = true, this.screen = false});
+  final Future<BattleData> Function() freshBattle;
+  TeamVerifier(
+    this.battle, {
+    required this.freshBattle,
+    this.budget = const Duration(minutes: 2),
+    this.coverage = true,
+    this.screen = false,
+  });
 
   late final int _waves = battle.niceQuest?.stages.map((e) => e.wave).fold<int>(0, (a, b) => a > b ? a : b) ?? 0;
 
@@ -118,23 +141,67 @@ class TeamVerifier {
     return _timedOut;
   }
 
-  Future<Map<String, dynamic>> run() async {
+  Future<Map<String, dynamic>> run({Object? hintPlan, bool hintOnly = false, bool quick = false, bool fastTrial = false}) async {
     _clock.start();
-    final out = <String, dynamic>{};
+    final out = <String, dynamic>{'hintHit': false, 'replayVerified': false};
     String status;
     try {
       // 第一步：只用宝具
       final np = _NpOnly(this);
-      final plan = await np.solve();
+      // 提示只提供操作。始终从本次输入重新开局，忽略旧的伤害及通关结果。
+      if (fastTrial && _waves != 1) {
+        return {
+          'status': 'notFound',
+          'kind': 'fastTrial',
+          'note': '快速尝试仅用于一面战，尚未验证',
+          ...out,
+          'waves': _waves,
+          'simulations': 0,
+          'skillActivations': 0,
+          'ms': _clock.elapsedMilliseconds,
+        };
+      }
+      var plan = _WavePlan.parse(hintPlan);
+      List<Map<String, dynamic>>? verified;
+      if (plan != null && !_outOfTime) {
+        try {
+          verified = await np.verifyFresh(plan);
+        } catch (_) {
+          // 换队、换礼装或换技能版本后，旧打法可能已不适用。
+          // 提示在独立战斗中执行，失败不会污染正常搜索。
+        }
+        if (verified == null) plan = null;
+      } else {
+        plan = null;
+      }
+      final hintHit = verified != null;
+      if (!hintOnly) plan ??= fastTrial ? await np.fastTrial() : await np.solve();
       if (plan != null) {
+        if (!hintOnly && !quick && !fastTrial) {
+          final shorter = await np.minimize(plan);
+          verified = await np.verifyFresh(shorter) ?? verified;
+        }
+        verified ??= await np.verifyFresh(plan);
+        if (verified == null) {
+          throw StateError('宝具打法未通过完整重放：${np.lastReplayFailure}');
+        }
         status = 'pass';
         out['kind'] = 'npOnly';
         out['handIndependent'] = true;
-        out['plan'] = await np.minimize(plan);
-        if ((out['plan'] as List).isEmpty) out['replayFailure'] = np.lastReplayFailure;
+        out['plan'] = verified;
+        out['replayVerified'] = true;
+        out['hintHit'] = hintHit;
         out['note'] = '每面都在指令卡打出前用宝具清掉，和手牌无关；第三张卡任选（连锁加成没有算进去，只会更好）';
       } else if (_timedOut) {
         status = 'timeout';
+      } else if (hintOnly) {
+        status = 'notFound';
+        out['kind'] = 'replayOnly';
+        out['note'] = '只复核指定操作，未验证其他打法';
+      } else if (fastTrial) {
+        status = 'notFound';
+        out['kind'] = 'fastTrial';
+        out['note'] = '少量候选打法未命中，仍需正常验证';
       } else if (screen) {
         status = 'notFound';
         out['kind'] = 'screenOnly';
@@ -157,7 +224,15 @@ class TeamVerifier {
       ...out,
       if (status == 'notFound' && _usedBound) 'assumption': _kAssumption,
       if (status != 'pass')
-        'closest': {'wave': _deepestWave, if (_leastHpLeft != null) 'enemyHpLeft': _leastHpLeft},
+        'closest': {
+          'wave': _deepestWave,
+          if (_leastHpLeft != null) 'enemyHpLeft': _leastHpLeft,
+          if (fastTrial && _deepestWave == 0) ...{
+            'wave': 1,
+            'noAttack': true,
+            'enemyHpLeft': battle.nonnullEnemies.fold<int>(0, (n, e) => n + max(0, e.hp)),
+          },
+        },
       'waves': _waves,
       'simulations': simulations,
       'skillActivations': skillActivations,
@@ -200,13 +275,18 @@ class TeamVerifier {
     return sb.toString();
   }
 
-  List<_Slot> availableSlots() {
+  List<_Slot> availableSlots({bool allTargets = false, bool actualDeparture = false}) {
     final alive = [
       for (int i = 0; i < battle.onFieldAllyServants.length; i++)
         if (battle.onFieldAllyServants[i]?.canAttack() == true) i,
     ];
-    final damagers = [for (final i in alive) if (_dealsDamage(battle.onFieldAllyServants[i]!.getCurrentNP())) i];
-    final targets = damagers.isNotEmpty ? damagers : alive;
+    final damagers = [
+      for (final i in alive)
+        if (_dealsDamage(battle.onFieldAllyServants[i]!.getCurrentNP())) i,
+    ];
+    final targets = allTargets
+        ? [for (int i = 0; i < battle.onFieldAllyServants.length; i++) if (battle.onFieldAllyServants[i] != null) i]
+        : damagers.isNotEmpty ? damagers : alive;
     List<int?> targetsFor(BaseSkill skill) =>
         skill.functions.any((f) => f.funcTargetType.needNormalOneTarget) ? targets : [null];
 
@@ -218,8 +298,9 @@ class TeamVerifier {
         final info = svt.skillInfoList[j];
         final skill = info.skill;
         if (skill == null || info.chargeTurn > 0) continue;
-        if (!battle.canUseSvtSkillIgnoreCoolDown(i, j)) continue;
-        if (_killsOwnSide(skill.functions)) continue;
+        // 原版选技能界面另检查单槽禁用，技能编号从 1 开始。
+        if (!battle.canUseSvtSkillIgnoreCoolDown(i, j) || svt.isDonotSkillSelect(j + 1)) continue;
+        if (!actualDeparture && _killsOwnSide(skill.functions)) continue;
         if (skill.functions.any((f) => f.funcType == FuncType.replaceMember)) continue;
         slots.add(_Slot(i, j, targetsFor(skill)));
       }
@@ -230,7 +311,7 @@ class TeamVerifier {
       if (skill == null || info.chargeTurn > 0) continue;
       if (!battle.canUseMysticCodeSkillIgnoreCoolDown(k)) continue;
       if (skill.functions.any((f) => f.funcType == FuncType.replaceMember)) continue;
-      if (_killsOwnSide(skill.functions)) continue;
+      if (!actualDeparture && _killsOwnSide(skill.functions)) continue;
       slots.add(_Slot(null, k, targetsFor(skill)));
     }
     return slots;
@@ -252,23 +333,15 @@ class TeamVerifier {
     }
   }
 
-  /// 能不能开这个技能（重放时用）
-  bool canUse(_Move m) {
-    if (m.slot.svt != null) {
-      final svt = battle.onFieldAllyServants[m.slot.svt!];
-      final info = svt?.skillInfoList[m.slot.skill];
-      return svt != null &&
-          svt.canAttack() &&
-          info != null &&
-          info.chargeTurn == 0 &&
-          battle.canUseSvtSkillIgnoreCoolDown(m.slot.svt!, m.slot.skill);
-    }
-    final info = battle.masterSkillInfo[m.slot.skill];
-    return info.chargeTurn == 0 && battle.canUseMysticCodeSkillIgnoreCoolDown(m.slot.skill);
-  }
+  // 逐步按当前战斗重新判断技能、冷却、目标及禁用动作，不能信任旧队伍的槽位。
+  bool canUse(_Move m,{bool actualDeparture=false}) =>
+      (m.enemyTarget == null || aliveEnemies().contains(m.enemyTarget)) && availableSlots(allTargets: true,actualDeparture:actualDeparture).any(
+    (slot) => slot.svt == m.slot.svt && slot.skill == m.slot.skill && slot.targets.contains(m.target),
+  );
 
   Future<void> apply(_Move m) async {
     skillActivations++;
+    if (m.enemyTarget != null) battle.enemyTargetIndex = m.enemyTarget!;
     if (m.target != null) battle.playerTargetIndex = m.target!;
     if (m.slot.svt != null) {
       await battle.activateSvtSkill(m.slot.svt!, m.slot.skill);
@@ -278,21 +351,22 @@ class TeamVerifier {
   }
 
   /// 能放的宝具（满 NP、没被封、不会让己方死亡）
-  List<int> readyNps() => [
+  List<int> readyNps({bool actualDeparture=false}) => [
     for (int i = 0; i < battle.onFieldAllyServants.length; i++)
       if (battle.onFieldAllyServants[i] case final svt?
-          when svt.canSelectNP(battle) && !_killsOwnSide(svt.getCurrentNP()?.functions ?? const []))
+          when svt.canSelectNP(battle) && (actualDeparture || !_killsOwnSide(svt.getCurrentNP()?.functions ?? const [])))
         i,
   ];
 
   List<int> aliveEnemies() => [
-    for (int i = 0; i < battle.onFieldEnemies.length; i++) if (battle.onFieldEnemies[i] != null) i,
+    for (int i = 0; i < battle.onFieldEnemies.length; i++)
+      if (battle.onFieldEnemies[i] != null) i,
   ];
 
   /// 出卡后记录诊断信息，返回是否清面
   bool afterAttack(int wave) {
     simulations++;
-    final cleared = battle.waveCount > wave || battle.isBattleWin;
+    final cleared = battle.clearedBeforeEnemyTurn && !battle.allyDeparted && (battle.waveCount > wave || battle.isBattleWin);
     if (!cleared) {
       final left = battle.onFieldEnemies.fold<int>(0, (a, e) => a + (e == null ? 0 : max(e.hp, 0)));
       if (wave > _deepestWave || (wave == _deepestWave && (_leastHpLeft == null || left < _leastHpLeft!))) {
@@ -367,6 +441,95 @@ class _NpOnly {
     return _found;
   }
 
+  // 只构造一面战的少量候选。失败没有排除力，成功仍须从输入重新开局验证。
+  // 共同的无目标技能只执行一次，分支仅改变单体技能目标和宝具顺序。
+  Future<List<_WavePlan>?> fastTrial() async {
+    final prefix = <_Move>[];
+    final used = <(int?, int)>{};
+    final root = v.save();
+    try {
+      // 每次重新查询当前可用技能。技能可能解除封印或改变后续目标。
+      while (!v._outOfTime) {
+        final next = v
+            .availableSlots()
+            .where((s) => s.targets.contains(null) && !used.contains((s.svt, s.skill)))
+            .firstOrNull;
+        if (next == null) break;
+        used.add((next.svt, next.skill));
+        final move = _Move(next, null);
+        final depth = battle.snapshots.length;
+        await v.apply(move);
+        if (battle.snapshots.length > depth) prefix.add(move);
+      }
+      bool damage(int i) => _dealsDamage(battle.onFieldAllyServants[i]?.getCurrentNP());
+      int charge(int i) => battle.onFieldAllyServants[i]!.np;
+      final leads =
+          [
+            for (int i = 0; i < battle.onFieldAllyServants.length; i++)
+              if (damage(i)) i,
+          ]..sort((a, b) {
+            final ready = (charge(b) >= 10000 ? 1 : 0) - (charge(a) >= 10000 ? 1 : 0);
+            return ready != 0
+                ? ready
+                : battle.onFieldAllyServants[b]!.atk.compareTo(battle.onFieldAllyServants[a]!.atk);
+          });
+      final attempted = <String>{};
+      for (final lead in leads) {
+        if (v._outOfTime) break;
+        final saved = v.save();
+        try {
+          final moves = List.of(prefix);
+          final tried = {...used};
+          while (!v._outOfTime) {
+            final slot = v.availableSlots().where((s) => !tried.contains((s.svt, s.skill))).firstOrNull;
+            if (slot == null) break;
+            tried.add((slot.svt, slot.skill));
+            int? target;
+            if (!slot.targets.contains(null)) {
+              target = slot.targets.contains(lead) ? lead : slot.targets.first;
+              final info = slot.svt == null
+                  ? battle.masterSkillInfo[slot.skill]
+                  : battle.onFieldAllyServants[slot.svt!]!.skillInfoList[slot.skill];
+              final charges = info.skill!.functions.any(
+                (f) => f.funcTargetType.needNormalOneTarget && f.funcType.name.startsWith('gainNp'),
+              );
+              // 主输出已蓄满时，把单体充能交给离满槽最近的另一名输出。
+              if (charges && charge(target!) >= 10000) {
+                final others = slot.targets.whereType<int>().where((i) => damage(i) && charge(i) < 10000).toList()
+                  ..sort((a, b) => charge(b).compareTo(charge(a)));
+                if (others.isNotEmpty) target = others.first;
+              }
+            }
+            final move = _Move(slot, target);
+            final depth = battle.snapshots.length;
+            await v.apply(move);
+            if (battle.snapshots.length > depth) moves.add(move);
+          }
+          final ready = v.readyNps();
+          final hits = ready.where(damage).toList();
+          if (hits.isEmpty) continue;
+          if (hits.remove(lead)) hits.add(lead);
+          final support = ready.where((i) => !damage(i)).toList();
+          final orders = [
+            [...support, ...hits],
+            [...support, ...hits.reversed],
+            hits,
+          ];
+          for (final order in orders) {
+            if (!attempted.add('${moves.map((m) => m.toJson()).toList()}|$order')) continue;
+            if (await _tryOrder(moves, order, recurse: true)) return _found;
+            if (v._outOfTime) return null;
+          }
+        } finally {
+          v.restore(saved);
+        }
+      }
+      return null;
+    } finally {
+      v.restore(root);
+    }
+  }
+
   Future<bool> _solveWave() async {
     if (v._outOfTime) return false;
     final sig = v.signature();
@@ -404,47 +567,56 @@ class _NpOnly {
     if (!ready.any((i) => _dealsDamage(battle.onFieldAllyServants[i]!.getCurrentNP()))) return false;
     final orders = <List<int>>[];
     for (int mask = (1 << ready.length) - 1; mask > 0; mask--) {
-      final subset = [for (int b = 0; b < ready.length; b++) if (mask & (1 << b) != 0) ready[b]];
+      final subset = [
+        for (int b = 0; b < ready.length; b++)
+          if (mask & (1 << b) != 0) ready[b],
+      ];
       if (!subset.any((i) => _dealsDamage(battle.onFieldAllyServants[i]!.getCurrentNP()))) continue;
       orders.addAll(TeamVerifier.permutations(subset));
     }
     orders.sort((a, b) => b.length - a.length); // 先试放得多的
     for (final order in orders) {
-      final singleTarget = order.any(
-        (i) => battle.onFieldAllyServants[i]!.getCurrentNP()!.functions.any(
-          (f) => f.funcTargetType == FuncTargetType.enemy && f.funcType.name.startsWith('damageNp'),
-        ),
-      );
-      for (final target in singleTarget ? v.aliveEnemies() : [battle.enemyTargetIndex]) {
-        if (v._outOfTime) return false;
-        final wave = battle.waveCount;
-        final saved1 = v.save();
-        battle.enemyTargetIndex = target;
-        await battle.playerTurn([
-          for (final i in order)
-            CombatAction(battle.onFieldAllyServants[i]!, battle.onFieldAllyServants[i]!.getNPCard()!),
-        ]);
-        final cleared = v.afterAttack(wave);
-        bool ok = false;
-        if (cleared) {
-          if (!recurse) {
-            ok = true;
-          } else {
-            _plan.add(_WavePlan(wave, List.of(skills), order, singleTarget ? target : null));
-            ok = battle.isBattleWin || await _solveWave();
-            if (ok) _found ??= List.of(_plan);
-            _plan.removeLast();
-          }
+      if (await _tryOrder(skills, order, recurse: recurse)) return true;
+      if (v._timedOut) return false;
+    }
+    return false;
+  }
+
+  Future<bool> _tryOrder(List<_Move> skills, List<int> order, {required bool recurse}) async {
+    final singleTarget = order.any(
+      (i) => battle.onFieldAllyServants[i]!.getCurrentNP()!.functions.any(
+        (f) => f.funcTargetType == FuncTargetType.enemy && f.funcType.name.startsWith('damageNp'),
+      ),
+    );
+    for (final target in singleTarget ? v.aliveEnemies() : [battle.enemyTargetIndex]) {
+      if (v._outOfTime) return false;
+      final wave = battle.waveCount;
+      final saved1 = v.save();
+      battle.enemyTargetIndex = target;
+      await battle.playerTurn([
+        for (final i in order)
+          CombatAction(battle.onFieldAllyServants[i]!, battle.onFieldAllyServants[i]!.getNPCard()!),
+      ]);
+      final cleared = v.afterAttack(wave);
+      bool ok = false;
+      if (cleared) {
+        if (!recurse) {
+          ok = true;
+        } else {
+          _plan.add(_WavePlan(wave, List.of(skills), order, singleTarget ? target : null));
+          ok = battle.isBattleWin || await _solveWave();
+          if (ok) _found ??= List.of(_plan);
+          _plan.removeLast();
         }
-        v.restore(saved1);
-        if (ok) return true;
       }
+      v.restore(saved1);
+      if (ok) return true;
     }
     return false;
   }
 
   /// 逐个去掉用不着的技能（从后往前），每去掉一个都从开局重放整套打法，仍然每面都清得掉才保留。
-  Future<List<Map<String, dynamic>>> minimize(List<_WavePlan> plan) async {
+  Future<List<_WavePlan>> minimize(List<_WavePlan> plan) async {
     var cur = [for (final w in plan) w.copy()];
     for (int wi = cur.length - 1; wi >= 0; wi--) {
       for (int si = cur[wi].skills.length - 1; si >= 0; si--) {
@@ -454,9 +626,22 @@ class _NpOnly {
         if (await _replay(trial, null)) cur = trial;
       }
     }
+    return cur;
+  }
+
+  // 搜索和精简会反复撤销。最终证据必须来自独立开局，失败时丢弃整个前缀。
+  Future<List<Map<String, dynamic>>?> verifyFresh(List<_WavePlan> plan) async {
+    final clean = TeamVerifier(await v.freshBattle(), freshBattle: v.freshBattle);
+    final replay = _NpOnly(clean);
     final out = <Map<String, dynamic>>[];
-    await _replay(cur, out);
-    return out;
+    try {
+      if (await replay._replay(plan, out) && out.length == v._waves) return out;
+      lastReplayFailure = replay.lastReplayFailure;
+      return null;
+    } finally {
+      v.simulations += clean.simulations;
+      v.skillActivations += clean.skillActivations;
+    }
   }
 
   String? lastReplayFailure;
@@ -467,23 +652,35 @@ class _NpOnly {
 
   /// 从当前状态（开局）重放；out 不为空时记下每面打完的 NP 和星
   Future<bool> _replay(List<_WavePlan> plan, List<Map<String, dynamic>>? out) async {
+    if (plan.isEmpty || plan.length != v._waves) return _fail('面数不符');
     final saved2 = v.save();
     try {
       for (final w in plan) {
+        if (battle.isBattleFinished || battle.totalTurnCount != w.wave) return _fail('未按每回合一面执行');
         if (battle.waveCount != w.wave) return _fail("wave ${battle.waveCount} != ${w.wave}");
         for (final m in w.skills) {
           if (!v.canUse(m)) return _fail("canUse ${m.toJson()}");
+          final depth = battle.snapshots.length;
           await v.apply(m);
+          if (battle.snapshots.length <= depth) return _fail('技能取消或未执行');
+        }
+        if (w.nps.isEmpty || w.nps.length > 3 || w.nps.toSet().length != w.nps.length) {
+          return _fail('宝具数量或顺序无效');
         }
         final ready = v.readyNps();
         if (!w.nps.every(ready.contains)) return _fail("nps ${w.nps} ready $ready");
         if (w.enemyTarget != null) {
-          if (battle.onFieldEnemies.elementAtOrNull(w.enemyTarget!) == null) return false;
+          if (!v.aliveEnemies().contains(w.enemyTarget)) return _fail('敌方目标无效');
           battle.enemyTargetIndex = w.enemyTarget!;
         }
-        await battle.playerTurn([
-          for (final i in w.nps) CombatAction(battle.onFieldAllyServants[i]!, battle.onFieldAllyServants[i]!.getNPCard()!),
-        ]);
+        final actions = [
+          for (final i in w.nps)
+            CombatAction(battle.onFieldAllyServants[i]!, battle.onFieldAllyServants[i]!.getNPCard()!),
+        ];
+        if (!actions.every((a) => a.isValid(battle))) return _fail('宝具不可用');
+        await battle.playerTurn(actions);
+        final error = battle.recorder.records.whereType<BattleErrorMessageRecord>().firstOrNull;
+        if (error != null) return _fail('战斗错误：${error.message}');
         if (!v.afterAttack(w.wave)) return _fail("not cleared");
         out?.add({
           ...w.toJson(),
@@ -506,6 +703,36 @@ class _WavePlan {
   final List<int> nps;
   final int? enemyTarget;
   _WavePlan(this.wave, this.skills, this.nps, this.enemyTarget);
+  // 只接受引擎输出的操作格式。after 等观测值一律重新计算。
+  static List<_WavePlan>? parse(Object? raw) {
+    if (raw is! List || raw.isEmpty) return null;
+    final plan = <_WavePlan>[];
+    for (final w in raw) {
+      if (w is! Map ||
+          w['wave'] is! int ||
+          w['wave'] != plan.length + 1 ||
+          w['skills'] is! List ||
+          w['nps'] is! List ||
+          (w['enemyTarget'] != null && w['enemyTarget'] is! int))
+        return null;
+      final moves = <_Move>[];
+      for (final m in w['skills']) {
+        if (m is! Map || (m['target'] != null && m['target'] is! int)) return null;
+        if (m['enemyTarget'] != null && m['enemyTarget'] is! int) return null;
+        final mc = m.containsKey('mc');
+        if (mc
+            ? (m['mc'] is! int || m.containsKey('svt') || m.containsKey('skill'))
+            : (m['svt'] is! int || m['skill'] is! int))
+          return null;
+        moves.add(_Move(_Slot(m['svt'], mc ? m['mc'] : m['skill'], const []), m['target'], m['enemyTarget'],m['choice'],m['tdChoice']));
+      }
+      final nps = w['nps'] as List;
+      if (nps.any((i) => i is! int)) return null;
+      plan.add(_WavePlan(w['wave'], moves, nps.cast<int>(), w['enemyTarget']));
+    }
+    return plan;
+  }
+
   _WavePlan copy() => _WavePlan(wave, List.of(skills), nps, enemyTarget);
   Map<String, dynamic> toJson() => {
     'wave': wave,
@@ -795,7 +1022,10 @@ class _ByHand {
             final svt = battle.onFieldAllyServants[p.np!]!;
             actions.add(CombatAction(svt, svt.getNPCard()!));
           } else {
-            final ids = [for (final id in hand) if (_byId[id]!.cls == p.cls) id];
+            final ids = [
+              for (final id in hand)
+                if (_byId[id]!.cls == p.cls) id,
+            ];
             final c = _byId[ids[used[p.cls!] ?? 0]]!;
             used[p.cls!] = (used[p.cls!] ?? 0) + 1;
             final svt = battle.onFieldAllyServants[c.svt]!;
@@ -813,7 +1043,12 @@ class _ByHand {
             ok = true;
           } else {
             // 发出的 5 张都移走；Laplace 在一轮发完后会重新洗牌（cardDealt 回到 5）
-            final next = battle.cardDealt == 5 ? _fullDeck : [for (final id in deck) if (!hand.contains(id)) id];
+            final next = battle.cardDealt == 5
+                ? _fullDeck
+                : [
+                    for (final id in deck)
+                      if (!hand.contains(id)) id,
+                  ];
             ok = await _solveTurn(next, top: false);
           }
         }
@@ -827,10 +1062,7 @@ class _ByHand {
   Map<String, dynamic> _describe(List<_Pick> seq, int target, List<int> hand) => {
     'cards': [
       for (final p in seq)
-        if (p.np != null)
-          {'np': p.np}
-        else
-          {'card': _byId[hand.firstWhere((id) => _byId[id]!.cls == p.cls)]!.name},
+        if (p.np != null) {'np': p.np} else {'card': _byId[hand.firstWhere((id) => _byId[id]!.cls == p.cls)]!.name},
     ],
     'enemyTarget': target,
   };

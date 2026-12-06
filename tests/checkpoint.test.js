@@ -1,0 +1,20 @@
+import {it,expect} from 'vitest';
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {openCheckpoint} from '../src/solver/checkpoint.js';
+it('关闭进程后恢复见证、已结案输入和未完成游标，拒绝跨账号混用',async()=>{
+  const config={root:mkdtempSync(join(tmpdir(),'kitsuna-test-')),id:randomUUID(),identity:{profile:'one',quest:1}};
+  const a=openCheckpoint(config),first={request:async q=>q.team===1?{status:'pending',cursor:{i:24}}:{status:'exhausted'}};
+  a.wrap(first);
+  const request={mode:'proveHands',team:1,budgetSeconds:1};
+  await first.request(request);await first.request({...request,team:2});
+  a.win({f:{P:[1],v:0},item:{layout:[]},tier:'current',team:1});
+  expect(()=>openCheckpoint({...config,resume:true,identity:{profile:'two',quest:1}})).toThrow();
+  const b=openCheckpoint({...config,resume:true}),second={request:async q=>q.cursor};
+  b.wrap(second);
+  expect([...b.wins()]).toHaveLength(1);
+  expect(await second.request({...request,budgetSeconds:4})).toEqual({i:24});
+  expect(await second.request({...request,team:2})).toEqual({status:'exhausted'});
+});

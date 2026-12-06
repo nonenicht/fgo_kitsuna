@@ -1,5 +1,7 @@
 # 每天从 Atlas Academy / Chaldea 重新生成数据，并把网页版发布到 GitHub Pages。
-# 网页版和 Windows 客户端都从这里取最新数据（public/data/data.json、version.json）。
+# 网页版和桌面版都从这里取最新数据：
+#   data/data.json、version.json   网页数据
+#   data/engine/                   引擎数据（和网页数据用的是同一份 Chaldea 数据，桌面版的战斗引擎用）
 name: 数据更新 + 发布网页版
 
 on:
@@ -28,14 +30,20 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: 生成数据
+      - name: 下载引擎数据（Chaldea）
+        run: node scripts/fetch-engine-data.mjs .cache/engine-data
+      - name: 生成网页数据（用同一份 Chaldea 数据）
         run: npm run data
+        env:
+          KITSUNA_DATA: .cache/engine-data
       - name: 对拍测试
         run: npm test
       - name: 构建网页
         run: npm run build
         env:
           VITE_GITHUB_REPO: ${{ github.repository }}
+      - name: 放进引擎数据
+        run: cp -r .cache/engine-data dist/data/engine
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -14,7 +14,7 @@
 - 优化器求的是**精确最优**：上界必须真的是上界，剪枝和去重不能丢掉最优解。
 - 用户实测数据（结算截图）和程序不一致时，先用实测数据反推（逐骑反算百分比和固定值），找到数据或规则上的原因再改，并把依据写进 SPEC。
 - 界面、注释、文档都用简体中文，句子要短、直白。
-- 不要提交 `.claude/`、`public/data/`、`.cache/`（`.gitignore` 已经排除）。提交、推送、发版要用户同意。
+- 不要提交 `.claude/`、`public/data/`、`.cache/`、`release/`（`.gitignore` 已经排除）。提交、推送、发版要用户同意。
 
 ## 常用命令
 
@@ -25,9 +25,10 @@ npm run dev                 本地开发（http://localhost:5173）
 npm test                    测试
 node scripts/bench.mjs      真实数据测速度
 npx vite build              构建网页版
+node scripts/build-client.mjs   打包桌面版到 release/Kitsuna/（网页数据目录用 KITSUNA_SITE_DATA_DIR，见 ARCHITECTURE 第 20 节）
 ```
 
-发版：见 docs/ARCHITECTURE.md 第 12 节（改 package.json / Cargo.toml 版本 → 更新 CHANGELOG → 推送 → 打 `v` 标签）。
+发版：见 docs/ARCHITECTURE.md 第 12 节（改 package.json 版本 → 更新 CHANGELOG → 推送 → 打 `v` 标签）。
 
 ## 容易踩的坑
 
@@ -47,3 +48,9 @@ npx vite build              构建网页版
   - mitmproxy 插件的日志只能写英文：在 Windows 上往 mitmproxy 日志里写中文，请求会卡住没有响应。
   - `capture.ps1` 要保存成带 BOM 的 UTF-8（Windows PowerShell 5.1 才能读对中文）；PowerShell 变量名不分大小写，别用和参数同名的变量（`$check` 就是 `-Check`）。
   - 抓到的账号文件在 `tools/capture/captures/`，是个人数据，已在 .gitignore 里，不要提交。
+- 桌面版（`scripts/client/`，见 ARCHITECTURE 第 20 节）：
+  - 改了 `data.json` 的结构（增删或改动前端、求解器要用的字段），要把 `src/dataFormat.js` 的 `DATA_FORMAT` 加 1。否则旧客户端会下载到读不懂的新数据。
+  - 打包后源文件不在了。新加“用 `import.meta.url` 读源码文件”的地方，要像 `checkpoint.js` 的 `codeDigest()` 那样，打包时先算好再用 `define` 写进去。
+  - `Kitsuna.exe` 被 `fork` 时会重新执行自己的入口，不管传了什么脚本；子进程只能靠环境变量 `KITSUNA_ROLE` 区分角色（`bootstrap.cjs`）。`app/` 里的代码是被 `require` 载入的 ES 模块，不能有顶层 await。
+  - 手动测客户端时一定要设 `KITSUNA_HOME` 指向临时目录，别碰用户真实的 `%LOCALAPPDATA%\FGO_Kitsuna`（账号、断点都在里面）。`KITSUNA_NO_WINDOW=1` 不开窗口，`KITSUNA_UPDATE_BASE` 指向假的 Pages 测更新。
+  - Git Bash 的 `sed -i` 会把 CRLF 文件整个改成 LF；这个仓库的很多文件是 CRLF，改文件用编辑工具。

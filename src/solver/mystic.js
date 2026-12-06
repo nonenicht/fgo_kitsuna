@@ -19,7 +19,7 @@ const IRRELEVANT_BUFFS = new Set(['upDefence', 'avoidance', 'invincible', 'upHat
 /**
  * @param {string} dataDir Chaldea 的 dist 目录
  * @param {object} owned { 魔术礼装id: 等级 }（账号里的）
- * @returns {{ id, level, name, score, effects }[]} 没被盖过的，进攻价值高的在前；dominated 里是被去掉的
+ * @returns 按启发式排序的全部可用衣服 all，以及原来的分组 kept、dominated
  */
 export function mysticCodeOptions(dataDir, owned) {
   const mcs = loadJson(dataDir, 'mysticCodes.json');
@@ -64,5 +64,7 @@ export function mysticCodeOptions(dataDir, owned) {
     else kept.push(a);
   }
   kept.sort((x, y) => y.score - x.score || x.id - y.id);
-  return { kept, dominated };
+  // 效果覆盖只用于排序。解除弱化、独立技能目标等差异可能影响可行性。
+  const byId = new Map(list.map(m => [m.id,m]));
+  return { kept, dominated, all:[...kept,...dominated.map(m => byId.get(m.id))] };
 }

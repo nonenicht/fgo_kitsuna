@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { ProfilePanel } from './ui/profile.jsx';
+import { effective, settingsPatch } from './account/profile.js';
+import './profile.css';
 import { useSettings } from './store.js';
 import { buildInput } from './core/input.js';
-import { checkAppUpdate, checkDataUpdate, IS_TAURI, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
+import { checkAppUpdate, checkClientUpdate, IS_CLIENT, FULL, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
 import { phaseOf } from './core/quest.js';
 import { QuestPicker, TeamGrid } from './ui/team.jsx';
 import { ServantSettings, CESettings, GrandSettings, CandidateSettings, BackupSettings } from './ui/settings.jsx';
 import { Results } from './ui/results.jsx';
+import { JointPanel } from './ui/joint.jsx';
 import { AccountSettings } from './ui/account.jsx';
 import { ServantPickerModal, Face, svtName } from './ui/common.jsx';
 import { isOwnedSvt, svtAllowed, grandCandidates, activeGrand } from './core/input.js';
@@ -22,16 +26,47 @@ const TABS = [
 
 export function App({ initialData }) {
   const [data, setData] = useState(initialData);
-  const [s, update] = useSettings();
-  const [tab, setTab] = useState('calc');
+  const [guest, updateGuest] = useSettings();
+  const [session, setSession] = useState(null);
+  const [revision, bump] = useState(0);
+  const [all, setAll] = useState(false);
+  const [generation, reset] = useState(0);
+  const resetView=()=>{setAll(false);reset(x=>x+1);};
+  const [status, notify] = useState('');
+  const view = useMemo(() => session ? effective(session.value,data,all) : null, [session,revision,data,all]);
+  const account = useMemo(() => view ? {...view.a,profileId:session.entry.id,profileName:session.entry.name} : null,[view]);
+  const s = view?.s ?? guest;
+  const update = session ? patch => session.edit(old=>({...settingsPatch(old,data,all,patch),dataVersion:data.generatedAt})) : updateGuest;
+  const changed = () => bump(n=>n+1);
+  const login = next => {setAll(false);setSession(next);notify('已保存');setTab('account');};
+  const logout = async (remove,discard) => {if(discard)session.discard();else await session.close(remove);setSession(null);setAll(false);setNotice(null);setTab('account');};
+  const consumeAll = () => setAll(false);
+  const onFavorite = session ? value => {
+    const name=prompt('收藏名称','阵容 '+(session.value.favorites.length+1));
+    if(name===null)return;
+    session.edit(old=>({...old,favorites:[...old.favorites,{name,at:new Date().toISOString(),value:structuredClone(value)}]}));
+    setNotice('已加入账号收藏');
+  } : undefined;
+  useEffect(()=>{
+    if(!session)return;
+    const warn=e=>{if(session.dirty()||session.busy){e.preventDefault();e.returnValue='';}};
+    const flush=()=>{if(document.hidden)session.flush().catch(()=>{});};
+    window.addEventListener('beforeunload',warn);
+    document.addEventListener('visibilitychange',flush);
+    return ()=>{window.removeEventListener('beforeunload',warn);document.removeEventListener('visibilitychange',flush);};
+  },[session]);
+  const [tab, setTab] = useState(initialData.unavailable?'account':'calc');
   const [notice, setNotice] = useState(null);
   const [appUpdate, setAppUpdate] = useState(null);
 
-  // Tauri 客户端：启动时检查新数据和新版本
+  // 桌面版：取本机服务启动时下载新数据的结果；检查程序新版本
   useEffect(() => {
-    if (!IS_TAURI) return;
-    checkDataUpdate(initialData).then((d) => { if (d) { setData(d); setNotice(`数据已自动更新（${d.generatedAt.slice(0, 10)}）`); } })
-      .catch((e) => setNotice(`检查数据更新失败：${e.message}（继续使用本地数据）`));
+    if (!IS_CLIENT || initialData.unavailable) return;
+    checkClientUpdate(initialData).then(({ data: d, notes }) => {
+      if (d) setData(d);
+      const msg = [d && `数据已自动更新（${d.generatedAt.slice(0, 10)}）`, ...notes].filter(Boolean).join('；');
+      if (msg) setNotice(msg);
+    }).catch((e) => setNotice(`检查数据更新失败：${e.message}（继续使用本地数据）`));
     checkAppUpdate().then(setAppUpdate).catch(() => {});
   }, []);
 
@@ -41,21 +76,34 @@ export function App({ initialData }) {
     <div class="app">
       <header>
         <h1>FGO 羁绊配队计算器 <small>日服</small></h1>
-        <nav>{TABS.map(([k, label]) => <button class={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{label}</button>)}</nav>
+        <nav>{TABS.filter(([k])=>!data.unavailable||k==='account'||k==='backup').map(([k, label]) => <button class={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{label}</button>)}</nav>
         <span class="muted small">数据 {data.generatedAt.slice(0, 10)} · v{__APP_VERSION__}</span>
       </header>
       {appUpdate && (
         <div class="banner">程序有新版本 v{appUpdate.version}。<button class="link" onClick={() => openExternal(appUpdate.url)}>前往下载</button></div>
       )}
       {notice && <div class="banner info" onClick={() => setNotice(null)}>{notice}</div>}
-      <main>
-        {tab === 'calc' && <CalcPage data={data} s={s} update={update} quest={quest} goTab={setTab} />}
-        {tab === 'account' && <AccountSettings data={data} s={s} update={update} />}
+      <div class="banner info row gap wrap">
+        {session?<><b>{account.profileName} · {all?'全图鉴假设':'账号持有'} · {Object.keys(account.servants).length} 骑</b>
+          <span>快照 {account.capturedAt?.slice(0,10)??'日期未知'} · {status}</span>
+          {!data.unavailable&&<label><input type="checkbox" checked={all} onChange={e=>setAll(e.currentTarget.checked)}/> 本次改用全图鉴</label>}
+        </>:<span>访客 · 仅羁绊工具沿用旧设置。请登录或注册本地账号后导入、手动建档或明确启用全图鉴。</span>}
+        <button onClick={()=>setTab('account')}>管理账号</button>
+      </div>
+      <main key={session?.entry.id??'guest'}>
+        {data.unavailable&&<p class="warn">公共数据缺失，仍可登录、备份和读取个人资料。补齐 data/data.json 后重新打开。</p>}
+        {data.unavailable&&session&&<details><summary>读取个人资料</summary><pre class="profile-scroll">{JSON.stringify(session.value,null,1)}</pre></details>}
+        {(tab==='account'||tab==='backup')&&<ProfilePanel dataVersion={data.unavailable?null:data.generatedAt} {...{session,login,logout,notify,changed,status,resetView}}/>}
+        {/* 本机计算可能持续数分钟。切换到设置页时保留本次任务和结果。 */}
+        {!data.unavailable && (FULL || tab === 'calc') && <div hidden={tab !== 'calc'}>
+          <CalcPage key={generation} {...{account,consumeAll,onFavorite}} data={data} s={s} update={update} quest={quest} goTab={setTab} />
+        </div>}
+        {tab === 'account' && session && !data.unavailable && <AccountSettings {...{data,account,session,all,setAll}} />}
         {tab === 'svt' && <ServantSettings data={data} s={s} update={update} />}
         {tab === 'ce' && <CESettings data={data} s={s} update={update} />}
         {tab === 'grand' && <GrandSettings data={data} s={s} update={update} />}
         {tab === 'cand' && <CandidateSettings data={data} s={s} update={update} quest={quest} />}
-        {tab === 'backup' && <BackupSettings s={s} update={update} />}
+        {tab === 'backup' && !session && <BackupSettings s={s} update={update} />}
       </main>
       <footer class="muted small">
         数据来源：Atlas Academy（游戏数据）、Chaldea / Mooncell（中文名）。羁绊公式与部分规则尚待实测，见 README。
@@ -64,13 +112,14 @@ export function App({ initialData }) {
   );
 }
 
-function CalcPage({ data, s, update, quest, goTab }) {
+function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite }) {
   const [run, setRun] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const [pickTarget, setPickTarget] = useState(false);
   const workerRef = useRef(null);
+  useEffect(()=>()=>workerRef.current?.terminate(),[]);
   const grandQuest = quest?.kind === 'grand';
   const grandCands = grandQuest ? grandCandidates(s, quest).map((id) => data.servants.find((x) => x.id === id)).filter(Boolean) : [];
   const grandUse = grandQuest ? activeGrand(s, quest) : null;
@@ -102,11 +151,17 @@ function CalcPage({ data, s, update, quest, goTab }) {
 
   const calc = () => {
     setErr('');
+    const grandId=quest?.kind==='grand'?activeGrand(s,quest):null;
+    const ownCEs=s.cells.flatMap(c=>c?.kind==='own'?(c.ces??[]).slice(0,c.id===grandId?2:1):[]).filter(Number.isInteger);
+    if(new Set(ownCEs).size!==ownCEs.length){
+      setErr('仅羁绊计算每种己方礼装最多一张。如要分别使用多个副本，请运行实战搜索。');return;
+    }
     const b = buildInput(data, s, restr);
     if (b.error) { setErr(b.error); return; }
     workerRef.current?.terminate();
     const w = new Worker(new URL('./core/worker.js', import.meta.url), { type: 'module' });
     workerRef.current = w;
+    consumeAll();
     setBusy(true); setElapsed(0);
     w.onmessage = (ev) => {
       setBusy(false);
@@ -146,7 +201,7 @@ function CalcPage({ data, s, update, quest, goTab }) {
 
       <section class="card">
         <h2>2. 编队（前排 3 格 + 后排 3 格）</h2>
-        <TeamGrid data={data} s={s} update={update} quest={quest} restr={restr} />
+        <TeamGrid account={FULL?account:null} data={data} s={s} update={update} quest={quest} restr={restr} />
       </section>
 
       <section class="card">
@@ -174,13 +229,18 @@ function CalcPage({ data, s, update, quest, goTab }) {
           </label>
         </div>
         <div class="row gap">
-          {busy ? <button onClick={stop}>停止（{elapsed.toFixed(1)} 秒）</button> : <button class="primary" onClick={calc}>计算</button>}
+          {busy ? <button onClick={stop}>停止（{elapsed.toFixed(1)} 秒）</button> : <button class="primary" onClick={calc}>{FULL ? '只算羁绊' : '计算'}</button>}
           {busy && <span class="muted">计算中…</span>}
           {err && <span class="warn">{err}</span>}
         </div>
       </section>
 
+      {FULL &&
+        <JointPanel {...{account,consumeAll,onFavorite}} data={data} s={s} update={update} quest={quest} restr={restr} goTab={goTab} />}
+
       <section>
+        {run && FULL && <h2>仅羁绊结果 · 未验证通关</h2>}
+        {run&&onFavorite&&<button onClick={()=>onFavorite(run)}>收藏本次羁绊结果</button>}
         <Results data={data} run={run} />
       </section>
 

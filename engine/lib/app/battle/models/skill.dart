@@ -149,6 +149,7 @@ class BattleSkillInfoData {
     CommandCardData? card,
     bool defaultToPlayer = true,
     BattleSkillParams? param,
+    bool skipEventPower = false,
     bool isTransform = false,
     BattleServantData? preferredEnemy,
   }) async {
@@ -218,6 +219,12 @@ class BattleSkillInfoData {
       }
     }
 
+    // 只在从者的活动限定额外被动中替换直接威力加成。不要改共享技能数据。
+    if (skipEventPower) {
+      resultFunctions = resultFunctions.where((f) => !f.buffs.any((b) =>
+          const {'upDamage', 'upDamageSpecial', 'upDamageSpecialIndividuality'}
+              .contains(b.type.name))).toList();
+    }
     for (final func in resultFunctions) {
       if (!FunctionExecutor.validateFunctionTargetTeam(func, activator?.isPlayer ?? defaultToPlayer)) continue;
 
@@ -238,8 +245,15 @@ class BattleSkillInfoData {
 
     int? selectedActionIndex;
     if (skillScript != null && skillScript!.SelectAddInfo != null && skillScript!.SelectAddInfo!.isNotEmpty) {
+      if (!battleData.mounted && battleData.delegate?.skillActSelect == null) battleData.unobservedDecision = true;
       if (battleData.delegate?.skillActSelect != null) {
-        selectedActionIndex = await battleData.delegate!.skillActSelect!(activator);
+        final previous = battleData.buttonSource;
+        battleData.buttonSource = this;
+        try {
+          selectedActionIndex = await battleData.delegate!.skillActSelect!(activator);
+        } finally {
+          battleData.buttonSource = previous;
+        }
       } else if (battleData.mounted) {
         selectedActionIndex = await SkillActSelectDialog.show(battleData, activator, curSkill, skillLv);
         battleData.replayDataRecord.skillActSelectSelections.add(selectedActionIndex);

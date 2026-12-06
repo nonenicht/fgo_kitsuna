@@ -33,6 +33,8 @@ class MoveToLastSubMember {
       } else if (onFieldIndex >= 0) {
         onFieldList[onFieldIndex] = null;
       }
+      // 即使本回合内随后又回到原位，固定前排证明也不能依赖这次换人。
+      if(target.isPlayer && onFieldIndex>=0) battleData.allyDeparted = true;
       backupList.add(target);
       battleData.setFuncResult(target.uniqueId, true);
     }

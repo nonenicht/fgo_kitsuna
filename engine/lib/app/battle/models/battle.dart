@@ -3,8 +3,6 @@ import 'dart:collection';
 
 import 'package:chaldea/kitsuna/headless.dart';
 
-import 'package:chaldea/kitsuna/headless.dart';
-
 import 'package:chaldea/app/api/atlas.dart';
 import 'package:chaldea/app/battle/functions/damage.dart';
 import 'package:chaldea/app/battle/functions/gain_np.dart';
@@ -429,7 +427,19 @@ class BattleData {
     }
   }
 
+  // 无界面验证需要识别实际发生的重发牌，包括由间接效果引发的洗牌。
+  int deckRevision = 0;
+  // 重发时记录真实候选牌。一次性的选牌限制可能在本次发牌后立即消失。
+  List<int>? restrictedDeck;
+  // 跳过敌方行动时也必须在敌方回合开始前清场，不能借用其回合末的持续伤害。
+  bool clearedBeforeEnemyTurn = false;
+  // 若有敌人在场时轮到普通卡，就不能用“宝具前缀已清面”合并补牌。
+  bool reachedNormalCard = false;
+  BattleChainType selectedChain(List<CombatAction> actions) => _decideChainType(actions);
+  bool allyDeparted = false;
+
   void refillCardDeck() {
+    deckRevision++;
     cardDealt = 0;
     currentCards.clear();
     remainingCards.clear();
@@ -444,6 +454,7 @@ class BattleData {
     }
     cardDealt = 5;
     currentCards.addAll(remainingCards);
+    restrictedDeck = hasDoNotSelect ? List.unmodifiable(currentCards) : null;
     if (hasDoNotSelect) {
       remainingCards.clear();
     }
@@ -457,7 +468,17 @@ class BattleData {
     return currentCards.contains(cardDeckIndex(svt, card));
   }
 
+  // 手牌策略按约定忽略锁牌带来的留牌，但该技能的其他效果照常结算。
+  // 选择回调可能来自技能触发的另一个技能。只在回调期间指向实际来源。
+  BattleSkillInfoData? buttonSource;
+  // 已经执行到、但 Laplace 无法结算的战斗函数。分支回滚时一起恢复。
+  String? fieldDigest;
+  bool applyingFieldAi = false;
+  String? unsupportedBattleFunction;
+  bool unobservedDecision = false;
+  bool ignoreHandLock = false;
   bool fixCommandCard() {
+    if (ignoreHandLock) return false;
     for (final svt in nonnullPlayers) {
       if (svt.hasBuffNoProbabilityCheck(BuffAction.fixCommandcard)) {
         return true;
@@ -481,6 +502,7 @@ class BattleData {
 
     if (isWaveCleared) {
       addTurn = await _nextWave();
+      if(addTurn) await fieldAi.actTurnStart(this);
     }
     if (addTurn) {
       turnCount += 1;
@@ -561,6 +583,7 @@ class BattleData {
     for (final enemy in nonnullEnemies) {
       await enemy.enterField(this);
     }
+    await fieldAi.actWaveStartAnimation(this);
 
     for (final actor in nonnullActors) {
       await actor.activateBuff(this, BuffAction.functionWavestart);
@@ -670,7 +693,8 @@ class BattleData {
     } else {
       fieldAi = FieldAiManager();
     }
-    if (options.simulateAi) {
+    // 场地脚本属于关卡本身。敌方简单行动开关不控制场地加载。
+    if (fieldAi.aiIds.isNotEmpty) {
       await fieldAi.fetchAiData(this);
     }
   }
@@ -1036,6 +1060,7 @@ class BattleData {
       save: true,
       action: 'play_turn-${actions.length} cards',
       task: () async {
+        reachedNormalCard = false;
         recorder.initiateAttacks(this, actions);
         criticalStars = 0;
 
@@ -1075,6 +1100,7 @@ class BattleData {
           await withAction(() async {
             if (nonnullEnemies.isNotEmpty) {
               final action = actions[i];
+              if (!action.cardData.isTD) reachedNormalCard = true;
               final actor = action.actor;
 
               // need to sync card data because the actor might have transformed
@@ -1125,6 +1151,7 @@ class BattleData {
 
         // end player turn
         await _endPlayerTurn();
+        clearedBeforeEnemyTurn = isWaveCleared;
 
         await _startEnemyTurn();
         if (!options.simulateEnemy || nonnullEnemies.isEmpty) {
@@ -1339,6 +1366,7 @@ class BattleData {
         backupEnemies.clear();
 
         await _endPlayerTurn();
+        clearedBeforeEnemyTurn = isWaveCleared;
 
         await _startEnemyTurn();
         await _endEnemyTurn();
@@ -1581,6 +1609,7 @@ class BattleData {
 
       bool hasGuts = await actor.activateGuts(this);
       if (!hasGuts) {
+        if (!actor.isEnemy) allyDeparted = true;
         await actor.death(this);
 
         if (actor.lastHitBy != null) {
@@ -1842,6 +1871,15 @@ class BattleData {
       ..totalTurnCount = totalTurnCount
       ..criticalStars = criticalStars
       .._uniqueIndex = _uniqueIndex
+      ..reachedNormalCard = reachedNormalCard
+      ..clearedBeforeEnemyTurn = clearedBeforeEnemyTurn
+      ..allyDeparted = allyDeparted
+      ..fieldDigest = fieldDigest
+      ..unsupportedBattleFunction = unsupportedBattleFunction
+      ..unobservedDecision = unobservedDecision
+      ..ignoreHandLock = ignoreHandLock
+      ..restrictedDeck = restrictedDeck
+      ..deckRevision = deckRevision
       ..cardDealt = cardDealt
       ..currentCards = currentCards.toSet()
       ..remainingCards = remainingCards.toSet()
@@ -1882,6 +1920,15 @@ class BattleData {
       ..totalTurnCount = copy.totalTurnCount
       ..criticalStars = copy.criticalStars
       .._uniqueIndex = copy._uniqueIndex
+      ..reachedNormalCard = copy.reachedNormalCard
+      ..clearedBeforeEnemyTurn = copy.clearedBeforeEnemyTurn
+      ..allyDeparted = copy.allyDeparted
+      ..fieldDigest = copy.fieldDigest
+      ..unsupportedBattleFunction = copy.unsupportedBattleFunction
+      ..unobservedDecision = copy.unobservedDecision
+      ..ignoreHandLock = copy.ignoreHandLock
+      ..restrictedDeck = copy.restrictedDeck
+      ..deckRevision = copy.deckRevision
       ..cardDealt = copy.cardDealt
       ..currentCards = copy.currentCards
       ..remainingCards = copy.remainingCards

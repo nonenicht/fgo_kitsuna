@@ -1,10 +1,18 @@
 # FGO 羁绊配队计算器（日服）
 
+Windows 桌面版：解压后双击 `Kitsuna.exe`（见下面“桌面版”）。开发时运行 `npm run dev`。参见 [逐项实现和边界](docs/V7-implementation.md)、[V7 用户验收清单及缺失关卡](docs/V7-acceptance.md)、[培养和精细降配](docs/training.md)、[活动点数](docs/event-points.md) 与 [JP 数据范围](engine/tool/coverage.md)。历史测速针对当时的候选范围。
+
+本机通关配队请看[手牌求解、活动加成和证明范围](docs/solver-hands.md)。用 `npm run dev` 打开原羁绊计算器，可在同一套六格配置上进行战斗验证。
+
+本机搜索会持续更新尚可能达到的最高羁绊。达到 10%、5%、1% 时分别提示，可随时停止并保存结果。查看[本轮多面关卡实测](docs/wave-results.md)和[历史对照及数据更正](docs/solver-hands-benchmark.md)。
+
+
 给定关卡和 cost 上限，算出羁绊收益最高的编队：上哪几骑从者、各带什么羁绊礼装、谁站前排、助战带什么礼装。
 需求和全部规则见 [SPEC.md](SPEC.md)；程序结构和算法见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；每个版本的改动见 [CHANGELOG.md](CHANGELOG.md)；接手开发（人或 AI）先看 [AGENTS.md](AGENTS.md)。
 
 - **网页版**：GitHub Pages，打开就是最新数据（每天自动更新一次）。
-- **Windows 客户端**：免安装的单个 exe，启动时自动到 GitHub Pages 检查并下载新数据；程序本身有新版本时只提示，不自动更新。
+- **网页版只做羁绊计算**（加账号管理），不能运行战斗引擎。
+- **Windows 桌面版**：免安装的文件夹（zip），双击 `Kitsuna.exe`，用 Windows 自带的 Edge 开一个单独的窗口。有实战计算（本机战斗引擎）。每次启动自动到 GitHub Pages 检查并下载新数据（网页数据和引擎数据），没有网络时用自带的数据；程序本身有新版本时只提示，不自动更新。账号、断点和日志在 `%LOCALAPPDATA%\FGO_Kitsuna\`。
 
 ## 使用
 
@@ -17,7 +25,7 @@
 
 然后在“配队计算”里选关卡（必选）、按需锁定格子（指定从者、礼装或助战位）、选模式。
 
-**选关卡**：白纸化地球和冠位战在下拉框里；其他关卡（数据里的全部关卡，包括主线、Free、活动、幕间，一次性的和已经关闭的也在）点“🔍 搜索全部关卡”输入关键词（日文、中文都可以，关卡名、章节/活动名、地点名、编号都能搜），或者点“浏览全部关卡”按章节找。多阶段的关卡可以选阶段。
+**选关卡**：白纸化地球和冠位战在下拉框里；其他有可信羁绊数据的关卡（包括主线、Free、活动、幕间，一次性的和已经关闭的也在）点“🔍 搜索全部关卡”输入关键词（日文、中文都可以，关卡名、章节/活动名、地点名、编号都能搜），或者点“浏览全部关卡”按章节找。多阶段的关卡可以选阶段。
 
 **编成限制**：关卡的规矩（只能编入某些职阶/特性、某骑必须首发、助战必须在前排或只能选 NPC、己方从者最多几骑、必须编入冠位从者等）会先满足，再在剩下的空间里算羁绊；程序替你做的安排显示在结果上方。没见过的规矩会原样显示游戏里的说明，请自己注意。
 
@@ -47,20 +55,31 @@
 多骑绊15的 +25% 是否直接相加、助战前排 +4% 的算法、
 午茶助战 ×3、冠位报酬位能否放所有羁绊礼装、大流士肖像是否只对自己生效、仍可获得羁绊的绊15从者是否也给自己 +25%。
 
-### 算法
+### 纯羁绊算法
 
 精确求解，不是近似：先把效果相同的礼装、对羁绊等价的从者合并成类，再用分支定界搜索（拉格朗日松弛估上界、按绊15人数分情况、去掉被严格支配的从者），叶子上精确枚举礼装分配和站位。
 `tests/` 里用暴力穷举对拍：随机小规模用例上，最优值必须和穷举一致，每套结果都要能被独立的求值器复算出同样的分数，列出的每骑等价从者换上去分数也必须不变。
 
 ## 数据
 
+**旧榜单请重新计算。** 旧版使用的 Atlas 批量阶段结果可能把御主经验当成羁绊。历史活动 94139009 的每骑基础值应为 1,318。按历史对照所用的账号重算，全队纯上限为 16,285。更新数据、刷新页面并重新搜索，才能反映取整和排名变化。两个冠位测试关卡的基础值经核对仍为 4,748。
+
 - 游戏数据：[Atlas Academy](https://atlasacademy.io/)（日服 export + 关卡 API）。羁绊礼装从礼装效果自动识别，并和 SPEC 第 5 节的清单核对。礼装卡面图片也来自 Atlas Academy。
-- 关卡：全部关卡的基础羁绊用 Atlas 的关卡阶段搜索接口一次取完；编成限制只预先取现在能反复打的关卡，其余在界面里选中时现场向 Atlas 取。
+- 每阶段基础羁绊取 Chaldea `questPhaseDetails`，由 Atlas nice 阶段详情交叉核对或补全。数据缺失时暂不列出该关。编成限制优先读取已有详情，其他关卡可在选中时查询。
 - 中文名：[Chaldea](https://github.com/chaldea-center/chaldea) 的数据（从者名优先用 Mooncell 的条目名）。
 - 关卡搜索的日文汉字 → 简体字对照：[OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）的字表。
 - 生成脚本：`scripts/build-data.mjs`，输出 `public/data/data.json` 和 `version.json`（不进仓库，CI 每次重新生成）。
 
 ## 本地开发
+
+已有原始缓存及 Chaldea 数据时，可离线重建。请按本机位置调整路径。
+
+```powershell
+$env:KITSUNA_DATA = 'D:\dev\chaldea-data\dist'
+npm run data -- --offline
+```
+
+该命令复用 `.cache` 和现有阶段分片。缺失的阶段会列在 `missingBondPhases`。需要改回在线构建时，在未设置 `KITSUNA_DATA` 的终端执行下方数据命令。
 
 需要 Node.js 20 以上。
 
@@ -80,7 +99,23 @@ npm run dev
 - `npm test`：对拍测试（默认 300 个随机用例，`$env:SEEDS=3000; npm test` 可以跑更多）。
 - `node scripts/bench.mjs`：用真实数据测速度。
 
-Windows 客户端（`src-tauri/`，Tauri v2）只在 GitHub Actions 里构建，本地不需要装 Rust。
+### 桌面版
+
+桌面版只用现有的语言：后台和启动器是 JavaScript（Node.js 打包成 `Kitsuna.exe`），战斗引擎是编好的 Dart 程序，窗口用 Edge 的应用模式。不需要 Rust 或 C++。结构和原理见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 第 20 节。
+
+本机打包（需要 Node 26、编好的引擎 `D:\dev\kitsuna-engine.exe` 和 Chaldea 数据 `D:\dev\chaldea-data\dist`）。先生成新格式的网页数据，放在单独的目录，不动开发用的 `public/data`：
+
+```powershell
+$env:KITSUNA_DATA = 'D:\dev\chaldea-data\dist'; $env:KITSUNA_DATA_OUT = 'D:\fgo_kitsuna\.cache\client\site-data'; node scripts/build-data.mjs --cache
+```
+
+再打包，结果在 `release\Kitsuna\`（加 `--zip` 另外压缩成 zip）：
+
+```powershell
+$env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scripts/build-client.mjs
+```
+
+测试打包结果时先设 `$env:KITSUNA_HOME` 指向一个临时目录，免得动到自己真实的账号。正式发布的 zip 由 GitHub Actions 构建（`release.yml`）。
 
 Python 版还没有做，规划见 [docs/python-plan.md](docs/python-plan.md)。
 
@@ -103,8 +138,8 @@ Python 版还没有做，规划见 [docs/python-plan.md](docs/python-plan.md)。
    ```
 
 3. 工作流：
-   - `.github/workflows/pages.yml`：推送到 main、每天北京时间 04:00、或手动运行时，重新生成数据、跑测试、发布网页版。网址是 `https://<用户名>.github.io/fgo_kitsuna/`。
-   - `.github/workflows/release.yml`：推送 `v` 开头的标签时构建 Windows exe 并发布到 Releases。发版前先把 `package.json` 的 `version` 改成和标签一致（客户端靠它判断有没有新版本）：
+   - `.github/workflows/pages.yml`：推送到 main、每天北京时间 04:00、或手动运行时，下载引擎数据（Chaldea）、用同一份数据生成网页数据、跑测试、发布网页版和引擎数据。网址是 `https://<用户名>.github.io/fgo_kitsuna/`。
+   - `.github/workflows/release.yml`：推送 `v` 开头的标签时构建 Windows 桌面版 zip 并发布到 Releases。发版前先把 `package.json` 的 `version` 改成和标签一致（客户端靠它判断有没有新版本）：
 
      ```powershell
      git tag v0.1.0; git push origin v0.1.0
@@ -112,4 +147,4 @@ Python 版还没有做，规划见 [docs/python-plan.md](docs/python-plan.md)。
 
 注意：
 - 仓库 60 天没有任何提交时，GitHub 会自动停用定时任务，需要到 Actions 页面重新启用。
-- exe 需要 WebView2（Windows 11 自带；Windows 10 一般也已装好）。
+- 桌面版用 Windows 自带的 Edge 开窗口（Windows 10、11 都自带）。没有 Edge 时用默认浏览器打开。

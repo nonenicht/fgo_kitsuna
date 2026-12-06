@@ -200,7 +200,8 @@ class Damage {
           card: currentCard,
         )
         ..attackBuff = await activator.getBuffValue(battleData, BuffAction.atk, opponent: target, card: currentCard)
-        ..damageBuff = await getSpecificDamage(battleData, activator, target, currentCard)
+        ..damageBuff = (await getSpecificDamage(battleData, activator, target, currentCard)) +
+            (activator.playerSvtData?.kitsunaEventPower ?? 0)
         ..criticalDamageBuff = currentCard.critical
             ? await activator.getBuffValue(battleData, BuffAction.criticalDamage, opponent: target, card: currentCard)
             : 0
@@ -222,6 +223,24 @@ class Damage {
         ..random = battleData.options.random
         ..damageFunction = damageFunction;
 
+      // 额外常驻数值直接进对应乘区，与实际活动效果叠加。按变色后的卡计算。
+      // 只模拟数值，不伪造敌方弱体状态或特性。宝具特攻填相对原倍率增加的百分点。
+      final extra = activator.playerSvtData?.kitsunaBuffs;
+      var cardBonus = 0;
+      if (extra != null && extra.isNotEmpty) {
+        final t = currentCard.cardType;
+        final color = CardType.isBuster(t) ? 'buster' : CardType.isArts(t) ? 'arts' :
+            CardType.isQuick(t) ? 'quick' : null;
+        cardBonus = (extra['card'] ?? 0) + (extra[color] ?? 0);
+        damageParameters.attackBuff += extra['atk'] ?? 0;
+        damageParameters.cardBuff += cardBonus;
+        damageParameters.damageBuff += extra['power'] ?? 0;
+        if (currentCard.critical) damageParameters.criticalDamageBuff += extra['crit'] ?? 0;
+        if (currentCard.isTD) {
+          damageParameters.npDamageBuff += extra['np'] ?? 0;
+          damageParameters.npSpecificAttackRate += extra['npSpecial'] ?? 0;
+        }
+      }
       final atkNpParameters = AttackNpGainParameters();
       final defNpParameters = DefendNpGainParameters();
       final starParameters = StarParameters();
@@ -274,6 +293,8 @@ class Damage {
             card: currentCard,
             isAttack: true,
           );
+        atkNpParameters.cardBuff += cardBonus;
+        starParameters.cardBuff += cardBonus;
       } else {
         defNpParameters
           ..defenderNpGainRate = target.defenceNpGain

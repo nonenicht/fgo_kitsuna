@@ -1,16 +1,23 @@
 // 从 Atlas Academy（日服）和 Chaldea 拉数据，生成 public/data/data.json 和 version.json。
 // 用法：node scripts/build-data.mjs        （下载最新数据）
 //       node scripts/build-data.mjs --cache （优先用 .cache/ 里已下载的原始文件，开发时省流量）
+//       KITSUNA_DATA 指向已有 Chaldea dist 时，Chaldea 的文件全部从这里读（和桌面版的引擎数据是同一份），
+//       --offline 只读本地缓存。
+import { phaseBonds, mergeNice, checkedPhases } from './phase-bonds.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { summarizeRestrictions } from '../src/core/quest.js';
+import { DATA_FORMAT } from '../src/dataFormat.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE_DIR = path.join(ROOT, '.cache');
-const OUT_DIR = path.join(ROOT, 'public', 'data');
-const USE_CACHE = process.argv.includes('--cache');
+const ENGINE_CACHE = process.env.KITSUNA_CACHE || (process.platform==='win32' ? 'D:/dev/engine-cache' : null);
+const QUEST_CACHE = process.env.KITSUNA_QUEST_CACHE || path.join(CACHE_DIR,'quest');
+const OUT_DIR = process.env.KITSUNA_DATA_OUT || path.join(ROOT, 'public', 'data');
+const OFFLINE = process.argv.includes('--offline');
+const USE_CACHE = OFFLINE || process.argv.includes('--cache');
 const ATLAS = 'https://api.atlasacademy.io';
 const CHALDEA = 'https://data.chaldea.center';
 
@@ -20,6 +27,7 @@ const warn = (msg) => { warnings.push(msg); console.warn('⚠ ' + msg); };
 async function fetchJson(url, cacheName, tries = 4) {
   const cacheFile = cacheName && path.join(CACHE_DIR, cacheName);
   if (USE_CACHE && cacheFile && fs.existsSync(cacheFile)) return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  if (OFFLINE) throw Error('离线缓存缺失 '+cacheName);
   for (let i = 1; ; i++) {
     try {
       const res = await fetch(url, { headers: { 'User-Agent': 'fgo-kitsuna-data-builder' } });
@@ -156,8 +164,11 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
     for (const f of forms) {
       const rel = [...new Set(f.traits.filter((x) => relevant.has(x)))].sort((a, b) => a - b);
       const key = rel.join(',');
-      if (!groups.has(key)) groups.set(key, { t: rel, labels: [] });
-      groups.get(key).labels.push(f.label);
+      if (!groups.has(key)) groups.set(key, { t: rel, labels: [], appearances: [] });
+      const group = groups.get(key);
+      group.labels.push(f.label);
+      // 羁绊等价的外观在战斗中仍可能有差异。灵衣用 Atlas battleCharaId。
+      group.appearances.push(f.lc != null ? { lc: f.lc } : { costume: f.costume });
     }
     const allTraits = new Set([...base, ...addAll, ...forms.flatMap((f) => f.traits)]); // 编成限制要用到任意特性
     const w = wikiByNo.get(s.collectionNo);
@@ -169,7 +180,7 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       align: base.filter((x) => x >= 300 && x < 320),
       gender: base.includes(1) ? 'm' : base.includes(2) ? 'f' : 'o',
       traits: [...allTraits].sort((a, b) => a - b),
-      forms: [...groups.values()].map((g) => ({ label: compressLabels(g.labels), t: g.t })),
+      forms: [...groups.values()].map((g) => ({ label: compressLabels(g.labels), t: g.t, appearances: g.appearances })),
       face: s.extraAssets?.faces?.ascension?.['1'] ?? null,
       ...(evTraits.size ? { evTraits: [...evTraits].sort((a, b) => a - b) } : {}),
     };
@@ -198,10 +209,9 @@ function compressLabels(labels) {
 
 // ---------- 关卡 ----------
 // 全部关卡（用户 2026-12-06：数据里的全部，包括一次性的和已经关闭的）。
-// 每个阶段的基础羁绊：Atlas 的关卡阶段搜索接口按类型一次取完；搜索漏掉的阶段单独取。
-// 编成限制只能一个个阶段取：生成数据时只取“现在开放、可以反复打”的关卡和白纸化地球、冠位战，
+// 每个阶段的基础羁绊：先读 Chaldea 阶段详情，缺失时取 Atlas nice，已有两份时交叉核对。
+// 编成限制预先收录活动周回 90+/90++、正在开放的周回、白纸化地球和冠位战，
 // 其余的由界面在用户选中时现场取（Atlas 允许跨域）。
-const QUEST_TYPES = ['main', 'free', 'event', 'friendship', 'warBoard', 'autoExecute'];
 const GRAND_WARS = (w) => /^冠位戴冠戦/.test(w.name) && w.id >= 8396 && w.id <= 8412;
 
 function warCategory(w) {
@@ -210,15 +220,17 @@ function warCategory(w) {
   return 'event';
 }
 
-async function buildQuests(wars, names) {
+async function buildQuests(wars, names, phaseDetails) {
   const { questNames, warNames, spotNames, eventNames } = names;
   const now = Date.now() / 1000;
   // 1. 各阶段的基础羁绊
-  const bondOf = new Map();
-  for (const t of QUEST_TYPES) {
-    const list = await fetchJson(`${ATLAS}/basic/JP/quest/phase/search?type=${t}&limit=100000`, `phases/${t}.json`);
-    for (const p of list) bondOf.set(`${p.id}/${p.phase}`, p.bond);
-  }
+  const bondOf = phaseBonds(phaseDetails);
+  const missing = new Set();
+  const cachedNice = new Set(USE_CACHE && fs.existsSync(path.join(CACHE_DIR,'quest'))
+    ? fs.readdirSync(path.join(CACHE_DIR,'quest')) : []);
+  const engineFiles = new Set(ENGINE_CACHE && fs.existsSync(ENGINE_CACHE) ? fs.readdirSync(ENGINE_CACHE) : []);
+  const sharedFiles = new Set(fs.existsSync(QUEST_CACHE) ? fs.readdirSync(QUEST_CACHE) : []);
+  const engineName = key=>crypto.createHash('sha1').update(ATLAS+'/nice/JP/quest/'+key).digest('hex');
   // 2. 需要取详细数据（编成限制）的阶段
   const need = new Map(); // "id/phase" → { q, phase }
   const special = new Map(); // quest id → 'ordeal' | 'grand'
@@ -232,7 +244,12 @@ async function buildQuests(wars, names) {
     const openNow = q.openedAt <= now && now < q.closedAt;
     const repeatable = q.afterClear === 'repeatLast' || q.afterClear === 'resetInterval';
     if (kind || (openNow && repeatable)) need.set(`${q.id}/${last}`, { q, phase: last });
-    for (const p of q.phases) if (!bondOf.has(`${q.id}/${p}`)) need.set(`${q.id}/${p}`, { q, phase: p });
+    const history=repeatable && (w.eventId || warCategory(w)==='event') && ['90+','90++'].includes(q.recommendLv);
+    for(const p of q.phases){
+      const k=q.id+'/'+p, name=q.id+'_'+p+'.json';
+      if(history || !bondOf.has(k) || cachedNice.has(name) || sharedFiles.has(name) || engineFiles.has(engineName(k)))
+        need.set(k,{q,phase:p});
+    }
   }
   console.log(`  阶段羁绊 ${bondOf.size} 条；逐个取详细数据 ${need.size} 个阶段…`);
   const keys = [...need.keys()];
@@ -240,25 +257,38 @@ async function buildQuests(wars, names) {
   let done = 0;
   await mapLimit(keys, 4, async (k) => {
     const { q, phase } = need.get(k);
+    // Full engine responses already contain JP restrictions. Reuse their raw
+    // payload locally, including during a regular build, without a second copy.
+    const hash=engineName(k),name=q.id+'_'+phase+'.json';
+    if(engineFiles.has(hash)||sharedFiles.has(name)){
+      const file=engineFiles.has(hash)?path.join(ENGINE_CACHE,hash):path.join(QUEST_CACHE,name);
+      const row=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+      mergeNice(bondOf,k,row);
+      details.set(k,row);
+      return;
+    }
+    if (OFFLINE && !cachedNice.has(name)) return;
     try {
       details.set(k, await fetchJson(`${ATLAS}/nice/JP/quest/${q.id}/${phase}`, `quest/${q.id}_${phase}.json`));
     } catch (e) {
+      if (OFFLINE) throw e;
       warn(`关卡 ${q.id} 第 ${phase} 阶段取不到：${e.message}`);
     }
     if (++done % 200 === 0) console.log(`  … ${done}/${keys.length}`);
   });
-  for (const [k, d] of details) if (!bondOf.has(k)) bondOf.set(k, d.bond ?? 0);
+  for (const [k,d] of details) mergeNice(bondOf,k,d);
+  console.log('  已核对或补充 Atlas nice 阶段详情 '+details.size+' 条');
 
   // 3. 组装
   const cnOf = (map, jp) => { const v = map[jp] ?? map[jp?.trim()]; return v?.CN && v.CN !== jp ? v.CN : undefined; };
   const warsOut = {}, spotsOut = {};
   const out = [];
-  const seenSpecial = new Map(); // 冠位战里 AP 版和消耗道具版等重复关卡合并
   let skipped = 0;
   for (const w of wars) {
     const warLabel = w.longName.split('\n').at(-1);
     for (const sp of w.spots) for (const q of sp.quests) {
-      const ph = q.phases.map((p) => [p, bondOf.get(`${q.id}/${p}`) ?? 0]).filter(([, b]) => b > 0);
+      const ph = checkedPhases(q,bondOf,missing);
+      if (ph===null) continue;
       if (!ph.length) { skipped++; continue; }
       const last = ph.at(-1);
       const qq = {
@@ -273,23 +303,17 @@ async function buildQuests(wars, names) {
       }
       const kind = special.get(q.id);
       if (kind) {
-        const rs = qq.r?.[last[0]] ?? {};
+        const rs = qq.r?.[last[0]];
+        if (!rs) throw Error('特殊关卡缺少编成详情 '+q.id+'/'+last[0]);
         const allow = rs.allow?.[0] ?? null;
-        const key = [kind, q.name, last[1], JSON.stringify(allow), JSON.stringify(rs.grand ?? null)].join('|');
-        if (seenSpecial.has(key)) {
-          const m = seenSpecial.get(key);
-          m.alt.push(q.id);
-          m.o = Math.min(m.o, q.openedAt); m.c = Math.max(m.c, q.closedAt); // 合并的几个版本里有一个开着就算开着
-          continue;
-        }
+        // 同名关卡可能对应不同的敌人、开放时段或道具消耗。按原 ID 单独展示。
         Object.assign(qq, {
-          kind, alt: [],
+          kind, alt: [], ...(q.consumeItem?.length ? {needsItem:true} : {}),
           group: kind === 'grand' ? warLabel : (cnOf(spotNames, q.spotName) ?? q.spotName),
           groupJp: kind === 'grand' ? warLabel : q.spotName,
         });
         if (allow) qq.allow = allow;
         if (rs.grand) qq.grand = { key: rs.grand.slice().sort((x, y) => x - y).join(','), label: warLabel };
-        seenSpecial.set(key, qq);
       }
       out.push(qq);
       if (!spotsOut[sp.id]) { spotsOut[sp.id] = { jp: sp.name }; const c = cnOf(spotNames, sp.name); if (c) spotsOut[sp.id].cn = c; }
@@ -300,7 +324,9 @@ async function buildQuests(wars, names) {
     if (wcn) warsOut[w.id].cn = wcn.replace(/\n/g, ' ');
   }
   console.log(`  关卡 ${out.length} 个（没有羁绊的 ${skipped} 个不收）`);
-  return { quests: out, wars: warsOut, spots: spotsOut };
+  const missingBondPhases=[...missing].sort();
+  if (missing.size) warn('缺少可信羁绊的阶段 '+missing.size+' 个，已跳过所属关卡，详见 missingBondPhases');
+  return { quests: out, wars: warsOut, spots: spotsOut, missingBondPhases };
 }
 
 // ---------- 搜索用：日文汉字 → 简体字 ----------
@@ -310,6 +336,7 @@ const OPENCC = 'https://raw.githubusercontent.com/BYVoid/OpenCC/master/data/dict
 async function fetchText(url, cacheName) {
   const file = path.join(CACHE_DIR, cacheName);
   if (USE_CACHE && fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
+  if (OFFLINE) throw Error('离线缓存缺失 '+cacheName);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`下载失败 ${url}: HTTP ${res.status}`);
   const text = await res.text();
@@ -345,20 +372,32 @@ async function buildCharMap(texts) {
 
 // ---------- 主流程 ----------
 async function main() {
-  console.log('下载 Atlas Academy 数据…');
+  console.log('读取 Atlas Academy 数据…');
   const [nice, basic, equips, wars] = await Promise.all([
     fetchJson(`${ATLAS}/export/JP/nice_servant.json`, 'nice_servant.json'),
     fetchJson(`${ATLAS}/export/JP/basic_servant.json`, 'basic_servant.json'),
     fetchJson(`${ATLAS}/export/JP/nice_equip.json`, 'nice_equip.json'),
     fetchJson(`${ATLAS}/export/JP/nice_war.json`, 'nice_war.json'),
   ]);
-  console.log('下载 Chaldea 中文名数据…');
-  const ver = await fetchJson(`${CHALDEA}/version.json`, 'chaldea_version.json');
+  console.log('读取 Chaldea 数据…');
+  const LOCAL = process.env.KITSUNA_DATA;
+  const ver = LOCAL ? JSON.parse(fs.readFileSync(path.join(LOCAL, 'version.json'), 'utf8'))
+    : await fetchJson(`${CHALDEA}/version.json`, 'chaldea_version.json');
   const files = Object.keys(ver.files);
   const load = async (prefix) => {
     const re = new RegExp(`^${prefix.replace(/\./g, '\\.')}(\\.\\d+)?\\.json$`);
     const parts = files.filter((f) => re.test(f));
-    const arrs = await Promise.all(parts.map((f) => fetchJson(`${CHALDEA}/${f}`, `chaldea/${f}`)));
+    const arrs = await Promise.all(parts.map((f) => {
+      if (LOCAL) return JSON.parse(fs.readFileSync(path.join(LOCAL,f),'utf8'));
+      return fetchJson(CHALDEA+'/'+f,'chaldea/'+f);
+    }));
+    // 本地 dist 可能带缩进和 CRLF。按精简 JSON 核对版本清单。
+    if (prefix==='questPhaseDetails') arrs.forEach((rows,i)=>{
+      const manifest = ver.files[parts[i]];
+      const digest = crypto.createHash('md5').update(JSON.stringify(rows)).digest('hex');
+      if (manifest.minHash && !digest.startsWith(manifest.minHash))
+        throw Error('Chaldea 阶段详情与版本清单不符，请使用相同版本的分片和清单 '+parts[i]);
+    });
     return arrs;
   };
   const mappingParts = await load('mappingData');
@@ -369,10 +408,10 @@ async function main() {
   const relevant = new Set();
   for (const c of ces) for (const e of [c.bond?.base, c.bond?.mlb]) for (const g of e?.cond ?? []) g.forEach((t) => relevant.add(t));
   const servants = buildServants(nice, basic, wikiSvts, mapping.svt_names ?? {}, mapping.costume_names ?? {}, mapping.enums?.svt_class ?? {}, relevant);
-  console.log('下载关卡详情…');
-  const { quests, wars: warInfo, spots } = await buildQuests(wars, {
+  console.log('读取关卡详情…');
+  const { quests, wars: warInfo, spots, missingBondPhases } = await buildQuests(wars, {
     questNames: mapping.quest_names ?? {}, warNames: mapping.war_names ?? {}, spotNames: mapping.spot_names ?? {}, eventNames: mapping.event_names ?? {},
-  });
+  }, (await load('questPhaseDetails')).flat());
 
   const classNames = {};
   for (const [id, v] of Object.entries(mapping.enums?.svt_class ?? {})) classNames[id] = { cn: v.CN ?? v.JP, name: v.name };
@@ -401,13 +440,18 @@ async function main() {
   for (const b of (await load('classBoards')).flat()) classBoards[b.id] = (b.classes ?? []).map((c) => c.classId);
 
   const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
-  const body = { servants, ces, quests, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, charMap };
+  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, charMap };
   const version = crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 12);
-  const data = { version, generatedAt: new Date().toISOString(), server: 'JP', warnings, ...body };
+  // format：格式版本；chaldea：用到的 Chaldea 数据版本（桌面版的引擎数据要和它一致）
+  const chaldea = { timestamp: ver.timestamp, minimalApp: ver.minimalApp };
+  const data = { version, generatedAt: new Date().toISOString(), server: 'JP', format: DATA_FORMAT, chaldea, warnings, ...body };
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  fs.writeFileSync(path.join(OUT_DIR, 'data.json'), JSON.stringify(data));
-  fs.writeFileSync(path.join(OUT_DIR, 'version.json'), JSON.stringify({ version, generatedAt: data.generatedAt }));
+  const text = JSON.stringify(data);
+  fs.writeFileSync(path.join(OUT_DIR, 'data.json'), text);
+  // sha256：桌面版下载 data.json 后用它核对
+  const sha256 = crypto.createHash('sha256').update(text).digest('hex');
+  fs.writeFileSync(path.join(OUT_DIR, 'version.json'), JSON.stringify({ version, generatedAt: data.generatedAt, format: DATA_FORMAT, chaldea, sha256 }));
   const nSvt = servants.length, nCe = ces.filter((c) => c.bond).length;
   console.log(`完成：从者 ${nSvt}，羁绊礼装 ${nCe}，关卡 ${quests.length}，版本 ${version}`);
   if (warnings.length) console.log(`警告 ${warnings.length} 条`);

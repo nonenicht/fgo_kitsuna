@@ -1,5 +1,13 @@
 # 开发者文档：程序结构与逻辑
 
+## 本机实战与当前适用范围
+
+`src/account` 将导入快照、手动覆盖和培养限制投影到两页。Windows 通过本地服务保存加密档案。静态网页使用浏览器存储。实战依赖本地 worker，发布版静态页面不运行 Dart。
+
+`scripts/local-solver-worker.mjs` 固定本次输入。搜索过程见 [实战说明](solver-hands.md)。`inventory.js` 为己方礼装实体分配内部编号，助战独立。`projectLayouts.js` 逐步固定成员、装备和羁绊形态，对剩余分支重求放宽上界。`appearances.js` 按战斗外观继续展开。`training.js` 与 `refineTraining.js` 分别处理培养候选和单条降配。完整六槽传至引擎。后排影响不能仅靠扫描技能名排除。
+
+`checkpoint.js` 用本机密钥和 AES-GCM 保存见证及战斗游标，恢复时校验范围、重建外层队列。`requestTiming.js` 仅按实际派发记录并行请求耗时。关卡数据来源及未知处理见 [覆盖说明](../engine/tool/coverage.md)。旧版算法和测速文档仅描述对应版本。
+
 这份文档写给接手这个项目的人或 AI：读完应该能知道每个文件做什么、数据从哪来、算法为什么是对的、要改东西从哪里下手。
 
 - 用户怎么用：[README.md](../README.md)
@@ -12,7 +20,7 @@
 
 ## 1. 一句话
 
-日服 FGO 羁绊配队计算器：给定关卡、cost 上限和用户的持有情况，**精确**求出羁绊收益最高的前 N 套编队（谁上场、谁站前排、每骑带什么羁绊礼装、助战带什么礼装）。网页版（GitHub Pages）和 Windows 免安装客户端（Tauri）共用同一套前端代码和同一份每天自动更新的数据。
+日服 FGO 羁绊配队计算器：给定关卡、cost 上限和用户的持有情况，**精确**求出羁绊收益最高的前 N 套编队（谁上场、谁站前排、每骑带什么羁绊礼装、助战带什么礼装）。网页版（GitHub Pages）和 Windows 桌面版（第 20 节）共用同一套前端代码和同一份每天自动更新的数据。网页版只做羁绊计算；桌面版另有实战计算。
 
 ## 2. 目录
 
@@ -35,14 +43,17 @@ src/ui/                    界面组件
   quests.jsx               全部关卡的浏览/搜索窗口
   results.jsx              结果：每套方案、等价从者自由替换、礼装替代
   settings.jsx             从者·绊15、礼装、冠位从者、候选从者、备份
-src-tauri/                 Windows 客户端外壳（Tauri v2），只显示前端页面
+scripts/client/            Windows 桌面版：启动器、本机服务、数据自动更新（第 20 节）
+scripts/build-client.mjs   生成桌面版文件夹 release/Kitsuna/
+scripts/fetch-engine-data.mjs  下载完整 Chaldea 数据（引擎数据）
+src/dataFormat.js          data.json 的格式版本 DATA_FORMAT
 tests/                     vitest：暴力穷举对拍
-.github/workflows/         pages.yml（每天更新数据并发布网页版）、release.yml（打标签构建 exe）
+.github/workflows/         pages.yml（每天更新数据并发布网页版和引擎数据）、release.yml（打标签构建桌面版 zip）
 docs/                      本文档、Python 规划
 SPEC.md                    需求与全部决定
 ```
 
-不进仓库的：`node_modules/`、`dist/`、`.cache/`（下载的原始数据）、`public/data/`（生成的数据，CI 每次重新生成）、`src-tauri/target/`、`.claude/`（Claude 本机调试配置）。
+不进仓库的：`node_modules/`、`dist/`、`release/`（打包出的桌面版）、`.cache/`（下载的原始数据）、`public/data/`（生成的数据，CI 每次重新生成）、`.claude/`（Claude 本机调试配置）。
 
 ## 3. 数据流总览
 
@@ -69,8 +80,8 @@ OpenCC（日文汉字→简体字表）            ┘            （GitHub Acti
 | 内容 | 来源 |
 | --- | --- |
 | 从者、礼装、战争（章节/活动）和关卡列表 | Atlas `export/JP/nice_servant.json`、`basic_servant.json`、`nice_equip.json`、`nice_war.json` |
-| 每个关卡阶段的基础羁绊 | Atlas `/basic/JP/quest/phase/search?type=<类型>&limit=100000`，6 种类型各一次，约 21000 个阶段 |
-| 编成限制、搜索漏掉的阶段 | Atlas `/nice/JP/quest/{id}/{phase}`，一个阶段一次（约 750 个） |
+| 每个关卡阶段的基础羁绊 | Chaldea `questPhaseDetails.*.json`，按 `questId` 和 `phase` 匹配 |
+| 编成限制、补缺及核对羁绊 | Atlas `/nice/JP/quest/{id}/{phase}` 的阶段详情 |
 | 特性的英文名（中文名缺的时候用） | Atlas `export/JP/nice_trait.json` |
 | 中文名 | Chaldea `data.chaldea.center` 的 `mappingData.*.json`（从者、礼装、关卡、章节、地点、活动、特性）和 `wiki.servants.*.json`（Mooncell 条目名） |
 | 日文汉字→简体字 | OpenCC `JPShinjitaiCharacters.txt`（新字体→繁体）+ `TSCharacters.txt`（繁体→简体） |
@@ -99,11 +110,15 @@ OpenCC（日文汉字→简体字表）            ┘            （GitHub Acti
 
 ### 4.4 关卡（`buildQuests`）
 
-1. 6 次阶段搜索拿到每个阶段的基础羁绊。
-2. 需要单独取详细数据的阶段：白纸化地球（war 401，40 AP，可重复）、冠位研鑽戦（war 8396–8412）、**现在开放且可反复打的关卡**的最后一个阶段、阶段搜索漏掉的阶段。详细数据里取编成限制，用 `src/core/quest.js` 的 `summarizeRestrictions` 整理成简表放进 `q.r[阶段]`。
+1. `scripts/phase-bonds.mjs` 读取阶段详情。Chaldea 已有记录省略 `bond` 表示零。整条记录缺失时用 Atlas nice 详情补全。两份数值冲突或编号错位时停止构建。Atlas basic 批量结果曾把 `exp` 复制到 `bond`，禁止用它补缺。
+2. 需要单独取详细数据的阶段：白纸化地球（war 401，40 AP，可重复）、冠位研鑽戦（war 8396–8412）、活动 90+ 与 90++ 周回的各阶段、**现在开放且可反复打的关卡**的最后一个阶段、Chaldea 缺失的阶段。脚本可直接复用 `KITSUNA_CACHE` 引擎目录和 `KITSUNA_QUEST_CACHE` 阶段目录。使用缓存时也核对已缓存的其他详情。详细数据里取编成限制，用 `src/core/quest.js` 的 `summarizeRestrictions` 整理成简表放进 `q.r[阶段]`。
 3. 每个关卡只收羁绊大于 0 的阶段（`ph: [[阶段, 羁绊], …]`），一个都没有的关卡不收（约 1400 个）。
-4. 白纸化地球、冠位研鑽戦标上 `kind`（`'ordeal'` / `'grand'`），保留原来的分组和 `allow`、`grand` 字段；冠位战里同名、同羁绊、同限制的重复关卡（AP 版和消耗道具版）合并成一项，`alt` 记下其他编号，开放/关闭时间取并集。
+4. 白纸化地球、冠位研鑽戦标上 `kind`（`'ordeal'` / `'grand'`），保留原来的分组和 `allow`、`grand` 字段；同名关卡也按原始 ID 单独收录，保留各自的开放时间、道具要求和阶段。
 5. 章节（war）、地点（spot）的日文名和中文名单独成表。
+
+离线构建使用 `node scripts/build-data.mjs --offline`。可设置 `KITSUNA_DATA` 指向已有 dist。分片按精简 JSON 对照版本清单的 `minHash`。`KITSUNA_DATA_OUT` 可指定独立输出目录。整条阶段记录缺失且没有可信补充时，把编号写入 `missingBondPhases` 并跳过该关，避免错误地把早期阶段当作最终阶段。
+
+本地版本 `1c5b680d52df` 收录 13,919 关，比历史版本 `283e098f4c25` 多出 91 个此前合并的独立编号。21,586 个阶段中有 20,713 条 Chaldea 记录，910 份构建用 Atlas nice 详情均与其一致。缺少的 873 个阶段属于 779 个已关闭的旧日常关卡。此计数只适用于该离线快照。
 
 ### 4.5 其他
 
@@ -115,7 +130,7 @@ OpenCC（日文汉字→简体字表）            ┘            （GitHub Acti
 
 ```js
 {
-  version, generatedAt, server: 'JP', warnings: [文字],
+  version, generatedAt, server: 'JP', warnings: [文字], missingBondPhases: ['关卡ID/阶段'],
   servants: [{
     id, no /*图鉴号*/, jp, cn?, mc? /*Mooncell 条目名，显示名优先用*/,
     cls /*职阶 id*/, clsName, r /*稀有度*/, cost, attr, align: [阵营特性], gender: 'm'|'f'|'o',
@@ -279,11 +294,11 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 
 ## 12. 客户端与发布
 
-- `src/data.js`：网页版直接读 `./data/data.json`。客户端（Tauri）启动时先用 IndexedDB 里缓存的数据或 exe 自带的数据（取较新的），然后到 `https://<owner>.github.io/<repo>/data/version.json` 比 `version`，不同就下载新数据存进 IndexedDB 并切换；同时查 GitHub Releases 最新版本，比 `package.json` 的版本新就提示下载（不自动更新）。
-- `src-tauri/`：Tauri v2 外壳，`tauri.conf.json` 里 `frontendDist: ../dist`、`withGlobalTauri`，版本号读 `../package.json`；`capabilities/default.json` 只开 `core:default` 和 `opener:default`（用默认浏览器打开下载页）。本地不需要 Rust。
-- `.github/workflows/pages.yml`：推送到 main、每天北京时间 04:00、手动 → `npm ci` → `npm run data` → `npm test` → `vite build`（注入 `VITE_GITHUB_REPO`）→ 发布 Pages。
-- `.github/workflows/release.yml`：推送 `v*` 标签 → Windows 上 `npm run data` → 检查标签和 `package.json` 版本一致 → `tauri build --no-bundle` → exe 上传到 Releases。手动运行时只上传成构建产物。
-- **发版步骤**：改 `package.json`（和 `package-lock.json`，用 `npm version x.y.z --no-git-tag-version`）、`src-tauri/Cargo.toml` 的版本号 → 更新 `CHANGELOG.md` → 提交推送 → `git tag vx.y.z` → `git push origin vx.y.z`。
+- `src/data.js`：网页版直接读 `./data/data.json`。桌面版也读 `./data/data.json`，但这个文件由本机服务给出，是自带的和自动更新下载的两份里较新的那份。页面打开后问 `/__client/update` 有没有换新，有就重新读并切换（第 20 节）。旧的 Tauri 外壳和它的缓存逻辑已删除。
+- 程序新版本：桌面版查 GitHub Releases 的最新标签，比 `package.json` 的版本新就提示下载，不自动更新。仓库名构建时由 `VITE_GITHUB_REPO` 注入。
+- `.github/workflows/pages.yml`：推送到 main、每天北京时间 04:00、手动 → `npm ci` → `node scripts/fetch-engine-data.mjs .cache/engine-data`（下载完整 Chaldea 数据，生成 `manifest.json`）→ 带 `KITSUNA_DATA=.cache/engine-data` 跑 `npm run data`（网页数据和引擎数据用同一份 Chaldea 快照）→ `npm test` → `vite build` → 把 `.cache/engine-data` 复制到 `dist/data/engine` → 发布 Pages。
+- `.github/workflows/release.yml`：推送 `v*` 标签 → Windows 上装 Node 26（生成 exe 要用 `node --build-sea`）和 Dart 3.14 → `dart pub get` → 检查标签和 `package.json` 版本一致 → 下载引擎数据、生成网页数据 → `node scripts/build-client.mjs --zip`（引擎用 dart 现编）→ zip 上传到 Releases。手动运行时只上传成构建产物。
+- **发版步骤**：改 `package.json`（和 `package-lock.json`，用 `npm version x.y.z --no-git-tag-version`）的版本号 → 更新 `CHANGELOG.md` → 提交推送 → `git tag vx.y.z` → `git push origin vx.y.z`。不再需要改 `src-tauri/Cargo.toml`。
 
 ## 13. 测试
 
@@ -321,13 +336,35 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 - Git 的 `core.autocrlf` 是 true，提交时会转成 LF，提示 “LF will be replaced by CRLF” 可以忽略。
 - GitHub CLI 装在 `C:\Program Files\GitHub CLI\gh.exe`。
 
+## 当前本机实战入口（2026-12-06）
+
+以下早期记录保留开发沿革。当前规则以 [手牌求解说明](solver-hands.md) 为准。页面由 Vite 本机服务连接 Node worker，再调用常驻 Dart 引擎。切换引擎后重启服务并新建计算。
+
+- `src/solver/search.js` 维护各榜可行下界、未展开上界与受限模型证明。历史字段 npUpper 等在 proveHands 模式表示手牌上界。projectLayouts.js 拆分前排礼装，adaptive.js 调度，bondObjective.js 区分展示羁绊与字典序排序。
+- `engine/lib/kitsuna/hands.dart` 负责发牌、精确概率、操作、时间片和重放。math_bound.dart 只提供必要条件。api.dart 构建满盘和额外参数。战斗 damage.dart 按实际卡色写入伤害、回收与出星公式。
+- `engine/tool/boards-regress.mjs` 核对两树及活动加成，参数为引擎路径、数据目录、关卡缓存目录。hands-regress.mjs 和 hands-rules.dart 检查手牌。scripts/audit-grand.mjs 重新核对保存的榜单。
+
+### 上界与调度
+
+`initialUpper` 是同榜第 1 名纯羁绊上限，固定作提示分母。`rankBounds[k].upper` 是一般上界，`npUpper` 在手牌模式计入额外排除证据。两者都须覆盖仍可能出现的新前排。未展开节点可能贡献多个名次，因此保守地给各名次保留其上界。已展开前排只按同一排名身份计一次，取已知可行分和未决分的较高值。
+
+`projectLayouts.js` 按分数非增顺序拆分首发礼装，后排每次重新最优补全。当前档位仍可能改善的分数由未生成部分的上限、队列、正在运行的输入和不能判定的输入共同决定。进入后一档时仍须考虑前档未决输入。只为请求的榜、培养档和名次应用这部分收紧。指定从者模式按本人分和其余成员之和作字典序比较。显示分差为零时检查 `npProven`，同分次目标可能仍待证明。
+
+`adaptive.js` 先按进程占用时间调节份额。有限等待后，`proof.priority` 在本次搜索内保持开启。优先给完整任务分配进程，同时给已排队的候选验证续算机会。快搜仍可借用空闲容量。分配比例、快搜候选数量和时间片长度都不构成排除证据。
+
+`waveTeams.js` 依据逐敌试伤和充能预算提出各面分工。`engine/lib/kitsuna/wave_search.dart` 用有限宽度试跑，产出待验证的技能与宝具顺序。`certifyHands` 补齐出牌并核对覆盖率，`proveHands` 在模型内搜索更一般的应对。`damage_subsets.dart` 对首面敌人子集计算必要伤害上界，单体攻击不能把一次伤害同时计给每个目标。只有能证明达不到整场覆盖门槛时才能排除对应输入。通过必要条件检查后仍需验证。详见[保证条件](solver-hands.md)和[本轮实测](wave-results.md)。
+
+## 早期实现记录
+
+下列第 17 至 19 节描述初版。站位、手牌、上界和停止条件以本节和现行实现为准。
+
 ## 17. 实战求解引擎：`engine/`（进行中，需求见 `docs/FGO_Kitsuna_Solver_Spec_v7.md`）
 
 - **是什么**：把 Chaldea 的战斗模拟器 Laplace 的源码（AGPL-3.0，提交 a05e5b0）抽成不依赖 Flutter 的纯 Dart 包（包名仍叫 `chaldea`，这样原来的 `package:chaldea/...` 引用不用改）。界面相关的部分换成 `lib/kitsuna/headless.dart` 里的空壳，所有改动都标了 `// Kitsuna 修改` / `// Kitsuna 删除`。
 - **数据**：Chaldea 的 `chaldea-data/dist`（`GameDataLoader.loadFromDir`），关卡阶段和 AI 从 Atlas 取，缓存在磁盘（`lib/app/api/cache.dart`）。
 - **接口**（`lib/kitsuna/api.dart`）：JSON 描述关卡、队伍、魔术礼装、每回合操作。冠位战要传 `classBoard` / `grandBoard` / `grandStats` / `bondCe` / `equip3`。`startBattle` 按 Chaldea 的名单自动开简单 AI；`inputWarnings` 列出可能缺的输入。
 - **命令行**（`bin/kitsuna_engine.dart`）：读一个 JSON 请求，输出 JSON。`mode` 为空时按 `turns` 逐回合执行（`"detail": true` 带上全部状态和每次攻击的伤害参数）；`verify` 验证一套队伍；`verifyBatch` 同一关卡验证多套（数据只载入一次）。可用 `dart compile exe bin/kitsuna_engine.dart -o kitsuna-engine.exe` 编成 exe（后台运行时标准输入要接空设备 `< /dev/null`，否则会无声退出）。
-- **单队验证器**（`lib/kitsuna/verifier.dart`）：先找只用宝具、和手牌无关的打法（找到后去掉用不着的技能）；找不到再逐手牌验证（凑满三张卡、50 星暴击规则、最后一面同一出卡顺序只模拟一次、弱的手牌先试）。失败时给出最接近的一次和一个过不去的手牌。回溯用 `save()` / `restore()`（Laplace 自己也会压撤销栈，见 AGENTS.md）。
+- **单队验证器**（`lib/kitsuna/verifier.dart`）：先找只用宝具、和手牌无关的打法（联合快筛保留完整打法，单队默认尝试精简，均独立开局重放）；找不到再逐手牌验证（凑满三张卡、50 星暴击规则、最后一面同一出卡顺序只模拟一次、弱的手牌先试）。失败时给出最接近的一次和一个过不去的手牌。回溯用 `save()` / `restore()`（Laplace 自己也会压撤销栈，见 AGENTS.md）。
 - **测试**：`bin/probe.dart`（Chaldea 原有的 4 个战斗测试，确认抽出来的引擎和原版一致）；`node tool/regress.mjs`（`test/cases/` 里的固定用例）。
 - **还没做**：联合组队搜索（按羁绊上界从高到低取候选、用验证器判断能不能过、找到后只看更好的）、账户、界面接入、打包进客户端。
 
@@ -349,11 +386,96 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 
 - **分工**：只有前排三骑（含助战）、他们的礼装和魔术礼装参与战斗；后排只影响羁绊，交给原来的羁绊优化器（`src/core/optimizer.js`）补全。战斗验证交给引擎的常驻进程（`engine.js` 的 `EnginePool`，`kitsuna-engine --serve`）。
 - **羁绊上界**（`search.js` 的 `bondOf`）：把前排的一部分固定（`cells` 里锁定，礼装 `auto`），其余交给优化器，得到的最高羁绊就是所有补全方式的上界；前排全部固定时是精确值。按上界做最大堆的分支定界，子节点先借父节点的上界，轮到它时才算（懒计算）。冠位战前排至少一骑冠位：助战在前排就满足（冠位战的助战按冠位从者算），否则前排三骑里必须有己方冠位。
-- **第二个队列**（v7 11.2“先找可行队建立下界”）：每骑己方从者单独估伤害（引擎 `probe`），前排按“最高 + 第二高的四分之一”排序（只用伤害最高的 40 骑组合）。还没找到能过的队伍时四次里取三次，之后和羁绊队列一半一半。这个队列的前排试得宽一些（`likelyLimits`）。只影响先后，不影响正确性。
-- **羁绊优化放后台线程**（`bondPool.js` / `bondWorker.js`，Node 的 worker_threads）：展开节点时子节点的羁绊就开始在后台算，引擎验证时主线程不被卡住。测试里不开线程（同一套代码在主线程算）。
-- **魔术礼装排序**：用“伤害最高的己方从者 + 伤害最高的助战”逐件试（引擎 `probe`），按伤害乘以（1 + 充能量）排序。最初只按增益数值相加排序，决战用迦勒底制服排到第 16，第 1 轮试不到，所以改成实测。
-- **一个前排的验证**（`checkFront`）：组合 = 助战（按单独估的伤害排序）× 魔术礼装（`mystic.js`：账号里有的，去掉被完全盖过的，按进攻价值排序）× 冠位羁绊礼装格（原效果 / 开局 NP 50%）。先按最高档验证（一批同时发给各引擎），过了再逐档往下找最低能过的档。第 1 轮每个前排只试前几个助战和魔术礼装；没试完的记为“未验证完”，第 2 轮按羁绊从高到低补试；已经上榜的前排一定试完，保证“最低档”准确。第一版只用“只用宝具”的快速验证（`screen`）。
-- **培养档**（`tiers.js`）：只升不降，宝具等级不动；按各档常规值验证。助战练度：普通满级、冠位满配（SPEC 第 27 条）。
-- **停止和证明**：各档前 N 名都满、且剩下分支的上界都不超过第 N 名时停止；结果里分别写“羁绊名次是否已证明”、还没展开的分支的上界、只用宝具没找到打法的更高羁绊前排。
-- **测试**：`tests/joint.test.js` 用规则已知的假引擎，和暴力穷举（全部前排 × 助战 × 魔术礼装 × 选项 × 档）对拍各档前 N 名的羁绊和最低档。
-- **已知限制（第一版）**：后排被动不进战斗；不换人；纹章不重新配；没有逐手牌验证（要补刀的队伍记为未验证）；同一前排礼装放在谁身上由羁绊优化器决定；助战礼装的战斗效果按优化器选的羁绊礼装算；战斗礼装清单（v7 第 6 节）还没接入。
+- **当前实现和实测**见 [联合搜索更新](solver-joint-v2.md)。前排按羁绊上界、伤害估计和已通过队的邻近组合交错取出。羁绊计算放后台线程，战斗进程按空闲情况领取任务。
+- **培养档**累积开放。实际输入完全相同的档位可共用验证。更高预设失败不会排除低档。榜单保留原样通过的配置和培养差额。
+- **证明**按档按名次合并已知分数、未展开上界和已展开但未验证完的前排。宝具快筛失败、超时和截止时仍在运行的任务保留为未决。相同分数不保证列全。
+- **分段证明**由引擎握手声明支持。第二阶段的 `proveNp` 调用 `engine/lib/kitsuna/np_proof.dart`，按路径恢复固定队伍的深度优先遍历。只有覆盖相关配置的穷尽结果才会降低 `npUpper`。一般上界不使用这种排除。进度提示由 `milestones.js` 按榜、档、目标名次去重。默认不限时，达到目标、无更多任务或用户停止时返回榜单。
+- **复核**用 `scripts/audit-grand.mjs` 重新组装冠位战输入并检查输出动作和羁绊。修改引擎后重新编译，运行 `engine/tool/regress.mjs` 和 `engine/tool/replay-regress.mjs`。修改联合搜索后运行 `tests/joint.test.js`。
+- **输入**由 `locks.js` 合并六格，`supportConfig.js` 解析助战练度，`supportLayouts.js` 按突破状态和指定候选拆分礼装分支。每个分支都可参与两个站位的竞争。实际技能与宝具按编队顺序重放。
+- **本机入口**由 Vite 开发服务器的 `scripts/local-solver.mjs` 接收同源回环请求。一次计算使用独立进程，结束或断开连接时清理。命令行与页面共用 `jointSearch`。切勿把该开发服务器暴露到公网。
+- **已知限制**包括后排被动、换人、逐手牌验证和自动枚举己方战斗礼装。可手动指定战斗礼装。参见联合搜索更新。
+
+## 20. 桌面版客户端：`scripts/client/`
+
+用户决定（SPEC 第 10 节 2026-12-07）：用现有语言做，不装 Rust / C++。后台和启动器用 JavaScript（Node.js 打包成 exe），战斗引擎用编好的 Dart exe，窗口用 Windows 自带 Edge 的应用模式。网页版继续只做羁绊计算；桌面版每次启动自动检查新数据。
+
+### 20.1 客户端文件夹
+
+`node scripts/build-client.mjs` 生成 `release/Kitsuna/`：
+
+```
+Kitsuna.exe                 Node.js 单文件程序（SEA），只装了 scripts/client/bootstrap.cjs
+app/main.js                 启动器 + 本机服务（scripts/client/main.mjs 打包后）
+app/solver-worker.js        实战计算子进程（scripts/local-solver-worker.mjs 打包后）
+app/bondWorker.js           羁绊优化线程（src/solver/bondWorker.js 打包后）
+app/package.json            {"type":"module"}，app/ 里的 .js 按 ES 模块载入
+app/client.json             版本号、仓库名、更新地址、引擎对应的 Chaldea 版本、DATA_FORMAT
+app/web/                    网页产物（dist/），web/data/ 换成打包用的网页数据
+engine/kitsuna-engine.exe   战斗引擎，engine/LICENSE.txt 是 AGPL 许可证
+data/engine/                自带的引擎数据：Chaldea dist + 我们自己的 manifest.json
+使用说明.txt
+```
+
+- `bootstrap.cjs` 按环境变量 `KITSUNA_ROLE` 分角色：平时载入 `app/main.js`；`KITSUNA_ROLE=solver` 时载入 `app/solver-worker.js`。原因：SEA 程序被 `fork` 时会重新执行自己的入口，不管传了什么脚本路径，所以子进程只能靠环境变量区分。代码放在 exe 外面，改代码不用重新生成 exe。
+- 载入用 `createRequire(...)(文件)`，即 `require` 一个 ES 模块（Node 22.12 以后支持）。所以 `app/` 里的代码**不能有顶层 await**。
+- exe 的 PE 头 Subsystem 改成 2（窗口程序），双击时不弹黑色控制台。没有控制台，所以一切输出写日志 `%LOCALAPPDATA%\FGO_Kitsuna\logs\client.log`（带 BOM；超过 2 MB 改名成 `.old`）。计算子进程的标准错误也接到这个文件。
+- 战斗引擎是控制台程序，`EnginePool` 启动时带 `windowsHide: true`，否则会弹黑窗口。
+
+### 20.2 启动器：`scripts/client/main.mjs`
+
+1. **只开一个实例**：命名管道 `\\.\pipe\kitsuna-client-<本机目录的哈希>`。管道已被占用，说明已经有一个在运行：发 `show` 过去让它再开一个窗口，自己退出。
+2. **选数据**：`data-store.mjs` 在自带的和下载的数据里各取较新的一份（20.4），顺手删掉不用的旧目录。
+3. **起本机服务**：只监听 127.0.0.1。端口固定，依次试 47615–47619。端口固定是因为页面的本地设置按网址（含端口）保存。
+4. **开窗口**：找 `msedge.exe`，以 `--app=<地址> --user-data-dir=%LOCALAPPDATA%\FGO_Kitsuna\EdgeProfile` 启动。Edge 进程退出（窗口关了）就退出整个程序。Edge 进程 8 秒内就退出，说明窗口交给了已经开着的 Edge 进程，这时改看页面心跳。没有 Edge 时用默认浏览器打开。
+5. **后台检查数据更新**（20.4），页面打开后来取结果。
+6. **心跳**：页面每 20 秒 POST `/__client/alive`。5 分钟没有心跳、也没有实战计算在跑，就退出。
+7. **实战计算子进程**：`fork(app/solver-worker.js)`，环境变量带上 `KITSUNA_ROLE=solver`、`KITSUNA_ENGINE`、`KITSUNA_DATA`（当前引擎数据目录）、`KITSUNA_CACHE`（`%LOCALAPPDATA%\FGO_Kitsuna\EngineCache`）、`KITSUNA_SITE_DATA`（当前网页数据的 data.json）。每次计算都按当时在用的数据目录启动。
+
+本机目录默认 `%LOCALAPPDATA%\FGO_Kitsuna`，可用 `KITSUNA_HOME` 改。账号（`Accounts/`）、断点（`Search/`）、引擎缓存、下载的数据、Edge 配置、日志都在这里。`profile-store.mjs` 和 `checkpoint.js` 也认 `KITSUNA_HOME`。
+
+### 20.3 本机服务：`scripts/client/service.mjs`
+
+- 开发服务器的两个插件 `scripts/local-solver.mjs`（`/__kitsuna`）和 `scripts/profile-store.mjs`（`/__profile`）原样复用：服务给它们一个和 Vite 一样的小适配器（`config.root`、`httpServer`、`middlewares.use`，交给插件时去掉路径前缀）。所以桌面版和 `npm run dev` 的行为一致。`localSolver({ spawnWorker, onActive })` 的两个参数是给桌面版的：换子进程的启动方式、通知“计算中不要自动退出”。
+- `/__client/alive`（心跳）、`/__client/update`（启动时数据更新的结果，只回状态，不回本机路径）。都要求同源 POST（`Origin` 等于 `http://` + `Host`）。
+- 所有请求先查：来源地址是本机，`Host` 是 `127.0.0.1:端口` 或 `localhost:端口`。别的 `Host` 一律 403，挡住借别的域名指过来的请求（DNS 重绑定）。
+- 网页文件只认 GET / HEAD，解码后的路径不能跳出网页目录。`/data/data.json` 和 `/data/version.json` 换成当前在用的网页数据。`index.html` 里插入 `window.__KITSUNA_CLIENT__ = { version }`，前端靠它认出桌面版（`src/data.js` 的 `IS_CLIENT`；`LOCAL_SERVICE`、`FULL` 打开账号目录和实战计算）。带哈希的 `assets/` 长期缓存，其它 `no-cache`。
+
+### 20.4 数据更新：`data-sync.mjs`、`data-store.mjs`
+
+两份数据都从 GitHub Pages 的 `data/` 取（`client.json` 的 `updateBase`，测试时可用 `KITSUNA_UPDATE_BASE` 改）。都是先下载到 `.part-随机名` 临时目录，逐个核对，全部通过才改名成正式目录，再写 `<本机目录>/Data/current.json`。任何一步失败都继续用原来的数据。同一进程只检查一次。
+
+- **网页数据**（`data/version.json` + `data/data.json`）：`version.json` 的 `format` 必须等于客户端的 `DATA_FORMAT`（`src/dataFormat.js`），否则不切换。`version` 不同且 `generatedAt` 更新才下载。下载后核对 `sha256`，再核对 `data.json` 里的 `version`、`generatedAt`、`format`。存到 `Data/site/<version>/`。
+- **引擎数据**（`data/engine/manifest.json` + 各文件）：`manifest.json` 是我们自己生成的（`buildManifest`）：`{ timestamp, utc, minimalApp, files: { 文件名: { size, sha256 } } }`。不用 Chaldea 自带的 hash，因为它是按 Chaldea 自己的 JSON 写法算的，JavaScript 里复现不了。`timestamp` 更新才处理；`minimalApp` 高于引擎对应的 Chaldea 版本（`engine/lib/packages/app_info.dart`，现在 2.6.2）就不切换，提示下载新版客户端。sha256 和当前目录相同的文件直接复制，变了的才下载，下载后核对大小和 sha256。文件名必须是简单的 `xxx.json`，不能带路径。存到 `Data/engine/<timestamp>/`。
+- **选哪份**：网页数据比 `generatedAt`，引擎数据比 `timestamp`，自带的和下载的取较新的。下载的格式不对（换了新版客户端）或文件不全就用自带的。
+- **页面**：`checkClientUpdate` 拿到 `site: updated` 后重新读 `data/data.json`，比当前新就切换，并提示“数据已自动更新”。引擎数据换了、需要新版客户端、下载失败也会提示。GitHub Pages 上数据格式比本程序旧时不提示。
+- **GitHub Pages 上的数据**：由 `pages.yml` 每天生成（第 12 节）。`data.json` 和 `version.json` 带 `format`、`chaldea`（用到的 Chaldea 版本）；`version.json` 另有 `sha256`。
+
+### 20.5 打包：`scripts/build-client.mjs`
+
+`node scripts/build-client.mjs [--zip]`，按顺序：
+
+1. 检查网页数据的 `format` 等于 `DATA_FORMAT`；网页数据用的 Chaldea 版本和要打包的引擎数据不同时警告；Chaldea 数据要求的程序版本高于引擎时停止。
+2. 引擎源码（`engine/lib`、`engine/bin`、`pubspec.lock`）比 exe 新时，用 dart 重新编译到 `.cache/client/kitsuna-engine.exe`。
+3. `vite build`（仓库名注入 `VITE_GITHUB_REPO`，不设就读 git 的 origin）。
+4. esbuild 把 `main`、`solver-worker`、`bondWorker` 打包成 ES 模块。打包后源文件不在了，断点续算用的代码指纹由 `codeDigest()` 先算好，用 `define` 写成 `__KITSUNA_CODE__`。打包结果里出现 CommonJS 的 `__require(` 就报错。
+5. 复制网页产物、网页数据、引擎、引擎数据（另写 `manifest.json`），写 `client.json`。
+6. `node --build-sea` 生成 `Kitsuna.exe`，再把 PE 子系统改成窗口程序。
+7. 写使用说明；`--zip` 时用 PowerShell 压缩成 `release/Kitsuna-v版本-windows-x64.zip`。
+
+环境变量：`KITSUNA_SITE_DATA_DIR`（网页数据目录，默认 `public/data`）、`KITSUNA_ENGINE`（编好的引擎，默认 `D:/dev/kitsuna-engine.exe`）、`KITSUNA_DATA`（Chaldea dist，默认 `D:/dev/chaldea-data/dist`）、`DART`、`VITE_GITHUB_REPO`。
+
+本机打包示例（不动开发用的 `public/data`，新格式数据另放一处）：
+
+```powershell
+$env:KITSUNA_DATA = 'D:\dev\chaldea-data\dist'; $env:KITSUNA_DATA_OUT = 'D:\fgo_kitsuna\.cache\client\site-data'; node scripts/build-data.mjs --cache
+```
+
+```powershell
+$env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scripts/build-client.mjs
+```
+
+### 20.6 测试
+
+- `tests/client.test.js`：数据更新（格式不同、已是最新、校验不通过、只下载变了的文件、需要新版程序、文件名带路径、选较新的一份、清理旧目录）和本机服务（插入客户端标记、Host 检查、不能跳出网页目录、同源 POST、复用两个插件）。不开引擎，不连网。
+- 手动测打包结果时**一定要设 `KITSUNA_HOME`**，指向临时目录，别碰用户真实的 `%LOCALAPPDATA%\FGO_Kitsuna`。`KITSUNA_NO_WINDOW=1` 不开 Edge 窗口，只起服务，可以用浏览器打开 `http://127.0.0.1:47615/` 检查。`KITSUNA_UPDATE_BASE` 指向本机假的 Pages，可以测下载和切换。
+- 2026-12-07 实测：打包后的 exe 能注册本地档案、跑实战计算（子进程、羁绊线程、两个引擎都正常，榜单能显示），关窗口后自动退出，第二次打开只会让第一个实例再开窗口；假 Pages 上的新网页数据和引擎数据能下载并切换，页面先打开、更新后完成时当场切换并提示。

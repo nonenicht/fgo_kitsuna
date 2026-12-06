@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { afterAll, describe, it, expect } from 'vitest';
 import { optimize } from '../src/core/optimizer.js';
 import { bondOf, evaluateLayout } from '../src/core/bond.js';
-import { bruteForce } from './brute.js';
+import { Worker } from 'node:worker_threads';
+import { once } from 'node:events';
 import { randomInstance } from './gen.js';
 
 describe('结算公式', () => {
@@ -14,10 +15,16 @@ describe('结算公式', () => {
 });
 
 describe('优化器与暴力穷举对拍', () => {
+  // 大用例的同步穷举可能超过一分钟。单独线程让测试进程能持续处理超时和进度消息。
+  let worker;
+  afterAll(async () => { await worker?.terminate(); });
   for (let seed = 1; seed <= Number(process.env.SEEDS ?? 300); seed++) {
-    it(`随机用例 #${seed}`, () => {
+    it(`随机用例 #${seed}`, async () => {
       const inp = randomInstance(seed);
-      const bf = bruteForce(inp);
+      worker ??= new Worker(new URL('./brute-worker.mjs', import.meta.url));
+      const reply = once(worker, 'message');
+      worker.postMessage(inp);
+      const [bf] = await reply;
       const res = optimize(inp);
       if (bf.best === -Infinity) {
         expect(res.results.length).toBe(0);
@@ -44,6 +51,6 @@ describe('优化器与暴力穷举对拍', () => {
           }
         });
       }
-    });
+    }, 180000);
   }
 });
