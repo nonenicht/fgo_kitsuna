@@ -432,7 +432,7 @@
   - 抓到的原始文件：导入成功后**保留在本机**（%LOCALAPPDATA%\FGO_Kitsuna 下），方便以后重新导入或排查。
   - 前提不变：用户先打开 MuMu 模拟器，root 和日服 FGO 登录按 tools/capture/README.md 准备好（只做一次）。
   - 实测（2026-12-07，用户的 MuMu 和日服账号，客户端用临时测试目录）：账号页“检查环境”全部通过（打包带的 mitmproxy、adb、Android 12、FGO、root）；“开始抓取”后 FGO 先下载数据更新，用户登录后抓到，自动恢复模拟器（代理 :0、临时证书拿掉、端口转发清掉、mitmproxy 退出）；导入预览 331 骑、礼装 445 种、纹章 192 种、御主礼装 28 件、冠位 10 骑，确认后导入成功。
-  - mitmproxy 校验值（2026-12-07，用户同意下载官方 zip）：SHA-256 e34c32e6a946743cdeee733318adb876699bbb832c1d2ad2498b5020f2d841e2，已填进 release.yml。发现官方 zip 是单文件版 mitmdump.exe（约 21 MB，没有 _internal），和本机安装版（exe + _internal）不一样，打包脚本改成两种都支持。官方单文件版在本机没有运行过（运行刚下载的程序被权限拦下）；发版时 GitHub 会先运行 `mitmdump --version` 确认。用它做一次真实抓取还没测。
+  - mitmproxy 校验值（2026-12-07，用户同意下载官方 zip）：SHA-256 e34c32e6a946743cdeee733318adb876699bbb832c1d2ad2498b5020f2d841e2，已填进 release.yml。发现官方 zip 是单文件版 mitmdump.exe（约 21 MB，没有 _internal），和本机安装版（exe + _internal）不一样，打包脚本改成两种都支持。官方单文件版在本机没有运行过（运行刚下载的程序被权限拦下）；发版时 GitHub 会先运行 `mitmdump --version` 确认。用它做一次真实抓取还没测；用户选择不测（“Skip testing”）。
 - 发布（2026-12-07，用户原话）：“版本号要改，然后已经没有意义的程序你把它删掉，然后你觉得需要加入到包里面的内容，为了确保从 GitHub 上如果是下载或者是从 GitHub 上直接用网页端使用的话能用，你要把这些东西加进去。然后呢，你需要确保 GitHub 上配置上的所有东西都应该是全的，你打包给上传上去。”
   - 版本号改成 0.2.0（第一版桌面客户端）。
   - 删掉：Tauri 外壳 `src-tauri/`、`@tauri-apps/cli`、旧的数据缓存逻辑（`IS_TAURI`、`checkDataUpdate`），以及 `start-kitsuna.cmd`（以前用来在浏览器里开本机实战服务，现在由桌面版代替，开发用 `npm run dev`）。Python 版规划文档是用户要的规划（第 10 节第 20 条），不是程序，保留。
