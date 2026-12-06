@@ -51,7 +51,13 @@ class Fake {
     string marker=role+(child?"-child-":"-parent-")+Process.GetCurrentProcess().Id;
     Set(marker,"1");
     if(!child) {
-      if(role=="run" && Array.IndexOf(args,"kitsuna_out="+FileAt("saved data"))<0) return 9;
+      if(role=="run") {
+        string option=Array.Find(args,x=>x.StartsWith("kitsuna_out=",StringComparison.Ordinal));
+        if(option==null) return 9;
+        string probe="argv-check-"+Guid.NewGuid().ToString("N");
+        File.WriteAllText(Path.Combine(option.Substring("kitsuna_out=".Length),probe),"ok");
+        if(!File.Exists(Path.Combine(FileAt("saved data"),probe))) return 9;
+      }
       var start=new ProcessStartInfo(exe,"child "+role+" "+port){UseShellExecute=false,CreateNoWindow=true};
       using(var p=Process.Start(start)) {
         while(Running(limit) && !p.WaitForExit(40)) {
@@ -109,7 +115,9 @@ function alive(pid) {
 describe.skipIf(process.platform!=='win32')('Windows PowerShell 5.1 抓取进程回收（离线）',()=>{
   let root, ps;
   beforeAll(()=>{
-    root=fs.mkdtempSync(path.join(os.tmpdir(),'kitsuna offline '));
+    // Windows 的 TEMP 可能是 RUNNER~1。PowerShell 的 Get-Item 会展开为长路径。
+    // 先取得实际目录，假代理仍严格检查带空格的完整参数。
+    root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'kitsuna offline ')));
     const win=process.env.SystemRoot;
     ps=path.join(win,'System32/WindowsPowerShell/v1.0/powershell.exe');
     const compiler=path.join(win,'Microsoft.NET/Framework/v4.0.30319/csc.exe');

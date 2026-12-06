@@ -26,7 +26,9 @@ if (mode === 'hang') setInterval(() => {
 }, 25);
 else if (mode === 'fail') { say('  [不行] 没有看到游戏的连接经过代理'); process.exit(2); }
 else {
-  const file = mode === 'outside' ? path.join(out, '..', 'elsewhere.json') : path.join(out, 'kitsuna-account-test.json');
+  const file = mode === 'outside' ? path.join(out, '..', 'elsewhere.json')
+    : mode === 'linkedOutside' ? path.join(out, 'external', 'elsewhere.json')
+    : path.join(mode === 'alias' ? fs.realpathSync.native(out) : out, 'kitsuna-account-test.json');
   fs.writeFileSync(file, JSON.stringify({ kitsunaCapture: 1, tables: {} }));
   fs.writeFileSync(path.join(out, 'kitsuna-capture-done.txt'), file);
   say('抓到了：' + file);

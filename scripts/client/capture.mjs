@@ -58,8 +58,14 @@ export function captureRunner({ script, outDir, command, log = () => {} }) {
       }
       if (r.code !== 0 || !fs.existsSync(done)) return { ok: false, lines: r.lines, code: r.code };
       // 插件把保存的文件路径写在 done 文件里；只认 outDir 里面的文件
-      const saved = path.resolve(fs.readFileSync(done, 'utf8').replace(/^﻿/, '').trim());
-      if (!saved.startsWith(path.resolve(outDir) + path.sep) || !fs.existsSync(saved)) return { ok: false, lines: [...r.lines, '找不到抓到的文件'] };
+      // Windows 可能同时使用短路径和长路径。解析两端的实际路径，
+      // 既允许同目录的别名，又不能通过目录联接或符号链接读到外部文件。
+      const file = fs.readFileSync(done, 'utf8').replace(/^\uFEFF/, '').trim();
+      const missing = () => ({ ok: false, lines: [...r.lines, '找不到抓到的文件或文件位于抓取目录外'] });
+      if (!path.isAbsolute(file) || !fs.existsSync(file)) return missing();
+      const saved = fs.realpathSync.native(file);
+      const rel = path.relative(fs.realpathSync.native(outDir), saved);
+      if (!rel || path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep) || !fs.statSync(saved).isFile()) return missing();
       log('抓取完成：' + saved);
       return { ok: true, name: path.basename(saved), text: fs.readFileSync(saved, 'utf8'), lines: r.lines };
     },

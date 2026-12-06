@@ -53,7 +53,7 @@
 |需求与开发|[项目规则](SPEC.md) · [V7 需求](docs/FGO_Kitsuna_Solver_Spec_v7.md) · [程序结构](docs/ARCHITECTURE.md) · [开发守则](AGENTS.md)|
 |版本变化|[更新记录](CHANGELOG.md) · [按版本浏览旧资料和旧安装包](docs/archive/README.md)|
 
-**抓取已保存却一直等待**　v0.2.3 修复了 Windows 单文件代理子进程残留。桌面版和独立抓取工具都需要换用新版。已有 JSON 可以直接导入，无需重新登录游戏。详见[抓取说明](tools/capture/README.md)。
+**抓取已保存却一直等待**　v0.2.4 修复了 Windows 单文件代理子进程残留。桌面版和独立抓取工具都需要换用新版。已有 JSON 可以直接导入，无需重新登录游戏。详见[抓取说明](tools/capture/README.md)。
 
 **从旧版升级**　v0.2.2 修复了同 Cost 绊 15 封顶从者可能被一起排除的问题。若以前的候选中有多名此类从者，请用新版重新计算纯羁绊和实战榜。桌面版需要下载新版程序。
 

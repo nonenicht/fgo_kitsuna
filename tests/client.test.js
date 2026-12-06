@@ -320,6 +320,18 @@ describe('账号抓取（桌面版）', () => {
     expect((await cap.start()).ok).toBe(false);
   });
 
+  it('同一目录的别名可以导入，但不能沿目录联接读到外部文件', async () => {
+    const dir = tmp(), out = path.join(dir, 'actual'), alias = path.join(dir, 'alias');
+    fs.mkdirSync(out);
+    fs.symlinkSync(out, alias, 'junction');
+    fs.symlinkSync(tmp(), path.join(out, 'external'), 'junction');
+    const cap = captureRunner({ script: 'unused', outDir: alias, command: [process.execPath, fake] });
+    process.env.FAKE_CAPTURE = 'alias';
+    expect((await cap.start()).ok).toBe(true);
+    process.env.FAKE_CAPTURE = 'linkedOutside';
+    expect((await cap.start()).ok).toBe(false);
+  });
+
   it('重复停止等待原脚本恢复，清理结束前只能抓一次', async () => {
     const { mark, cap } = make();
     process.env.FAKE_CAPTURE = 'hang';

@@ -446,7 +446,7 @@ $env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scri
 
 ### 20.7 账号抓取：`scripts/client/capture.mjs`、`tools/capture/`
 
-从 v0.2.3 开始，两个包都携带 `CaptureJob.cs`，由 Windows PowerShell 在开始抓取时加载。单文件 mitmdump 会启动子进程。旧逻辑只结束启动器，子进程可能继续持有端口和管道。即使 JSON 和完成标记已落盘，Node 等待的 close 事件也可能迟迟不到。
+从 v0.2.4 开始，两个包都携带 `CaptureJob.cs`，由 Windows PowerShell 在开始抓取时加载。单文件 mitmdump 会启动子进程。旧逻辑只结束启动器，子进程可能继续持有端口和管道。即使 JSON 和完成标记已落盘，Node 等待的 close 事件也可能迟迟不到。
 
 首次生成证书和正式抓取分别使用匿名 Windows Job Object。先暂停启动器，加入 Job 后才恢复执行。日志直接写入文件。清理时终止本次 Job 并检查活动进程数。宿主异常退出时最后一个 Job 句柄关闭，系统回收其中的进程。手动停止用每次独立的文件通知原脚本退出，正常退出仍由原脚本恢复设备。强制关闭不能保证设备恢复，见[恢复说明](../tools/capture/README.md)。
 

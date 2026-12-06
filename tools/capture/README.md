@@ -5,7 +5,7 @@
 
 ## 文件已保存但仍在等待
 
-请更新到 v0.2.3 或更高版本。桌面版的文件在 `%LOCALAPPDATA%\FGO_Kitsuna\Captures`。已有 `kitsuna-account-*.json` 时，可以在账号页选择文件，核对预览后确认导入。独立工具的文件保存在它自己的 captures 目录。升级时保留旧的 captures 目录。
+请更新到 v0.2.4 或更高版本。桌面版的文件在 `%LOCALAPPDATA%\FGO_Kitsuna\Captures`。已有 `kitsuna-account-*.json` 时，可以在账号页选择文件，核对预览后确认导入。独立工具的文件保存在它自己的 captures 目录。升级时保留旧的 captures 目录。
 
 新版管理本次代理的全部子进程。请完整解压，保留脚本旁的 `CaptureJob.cs`。Windows PowerShell 会在本机加载它，无需安装开发工具。若系统策略阻止加载，抓取会在修改设备前停止。
 
