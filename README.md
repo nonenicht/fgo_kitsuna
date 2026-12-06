@@ -1,5 +1,7 @@
 # FGO 羁绊配队计算器（日服）
 
+[文档目录](docs/README.md) · [数学算法](docs/mathematics.md) · [最新下载](https://github.com/nonenicht/fgo_kitsuna/releases/latest) · [旧版本归档](docs/archive/README.md)
+
 ## 两个版本
 
 | | 网页版 | Windows 桌面版 |
@@ -43,18 +45,15 @@
 
 ## 说明文档
 
-开发时运行 `npm run dev`。参见 [逐项实现和边界](docs/V7-implementation.md)、[V7 用户验收清单及缺失关卡](docs/V7-acceptance.md)、[培养和精细降配](docs/training.md)、[活动点数](docs/event-points.md) 与 [JP 数据范围](engine/tool/coverage.md)。历史测速针对当时的候选范围。
+|想了解的内容|入口|
+|---|---|
+|算法如何求解，什么时候能证明最优|[数学原理与联合搜索](docs/mathematics.md) · [羁绊公式和剪枝](docs/math-bond.md) · [手牌和伤害证明](docs/math-hands.md)|
+|如何使用桌面版实战计算|[操作与结果](docs/solver-hands.md) · [最低培养](docs/training.md) · [活动点数](docs/event-points.md)|
+|哪些关卡和机制有数据|[JP 覆盖范围](engine/tool/coverage.md) · [V7 实现对照](docs/V7-implementation.md) · [人工验收清单](docs/V7-acceptance.md)|
+|需求与开发|[项目规则](SPEC.md) · [V7 需求](docs/FGO_Kitsuna_Solver_Spec_v7.md) · [程序结构](docs/ARCHITECTURE.md) · [开发守则](AGENTS.md)|
+|版本变化|[更新记录](CHANGELOG.md) · [按版本浏览旧资料和旧安装包](docs/archive/README.md)|
 
-本机通关配队请看[手牌求解、活动加成和证明范围](docs/solver-hands.md)。用 `npm run dev` 打开原羁绊计算器，可在同一套六格配置上进行战斗验证。
-
-本机搜索会持续更新尚可能达到的最高羁绊。达到 10%、5%、1% 时分别提示，可随时停止并保存结果。查看[本轮多面关卡实测](docs/wave-results.md)和[历史对照及数据更正](docs/solver-hands-benchmark.md)。
-
-
-给定关卡和 cost 上限，算出羁绊收益最高的编队：上哪几骑从者、各带什么羁绊礼装、谁站前排、助战带什么礼装。
-需求和全部规则见 [SPEC.md](SPEC.md)；程序结构和算法见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；每个版本的改动见 [CHANGELOG.md](CHANGELOG.md)；接手开发（人或 AI）先看 [AGENTS.md](AGENTS.md)。
-
-- **网页版**：GitHub Pages，打开就是最新数据（每天自动更新一次）。暂时没有实战计算（见上面）。
-- **Windows 桌面版**：免安装的文件夹（zip），双击 `Kitsuna.exe`，用 Windows 自带的 Edge 开一个单独的窗口。有实战计算（本机战斗引擎）。每次启动自动到 GitHub Pages 检查并下载新数据（网页数据和引擎数据），没有网络时用自带的数据；程序本身有新版本时只提示，不自动更新。账号、断点和日志在 `%LOCALAPPDATA%\FGO_Kitsuna\`。
+**从旧版升级**　v0.2.2 修复了同 Cost 绊 15 封顶从者可能被一起排除的问题。若以前的候选中有多名此类从者，请用新版重新计算纯羁绊和实战榜。桌面版需要下载新版程序。
 
 ## 使用
 

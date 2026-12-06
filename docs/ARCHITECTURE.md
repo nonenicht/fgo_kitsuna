@@ -246,7 +246,7 @@ prepare
   ├ 条件编号、每骑每个形态的命中掩码
   ├ 格子：锁定成员、助战格、NPC 格、前/后排空位 → 助战站位选项（受 supportRow 限制）
   ├ 礼装类（己方、助战），按“可能有用的程度”排序，尽早得到好的下界
-  └ 候选从者合成“原子”（cost、绊15、形态掩码集合都相同），再去掉被至少 5 骑严格支配的（reduceAtoms）
+  └ 候选从者合成“原子”（cost、绊15、形态掩码集合都相同），再去掉被至少 5 骑严格支配的（reduceAtoms）。封顶组之间要求替代者 Cost 严格更低，见[反例](math-bond.md#真实关卡反例)
 for 每个助战站位：
   for 每种助战礼装类别组合（enumerateSupport；同一类可以重复取）：
     searchOwnCEs：逐类决定己方用几张（DFS），每一步用 upperBound 剪枝
@@ -336,9 +336,9 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 - Git 的 `core.autocrlf` 是 true，提交时会转成 LF，提示 “LF will be replaced by CRLF” 可以忽略。
 - GitHub CLI 装在 `C:\Program Files\GitHub CLI\gh.exe`。
 
-## 当前本机实战入口（2026-12-06）
+## 本机实战入口
 
-以下早期记录保留开发沿革。当前规则以 [手牌求解说明](solver-hands.md) 为准。页面由 Vite 本机服务连接 Node worker，再调用常驻 Dart 引擎。切换引擎后重启服务并新建计算。
+桌面版由 Kitsuna.exe 启动本机服务。开发模式用 Vite。二者都通过 Node worker 调用常驻 Dart 引擎。操作见[手牌求解说明](solver-hands.md)。切换引擎后重启服务并新建计算。
 
 - `src/solver/search.js` 维护各榜可行下界、未展开上界与受限模型证明。历史字段 npUpper 等在 proveHands 模式表示手牌上界。projectLayouts.js 拆分前排礼装，adaptive.js 调度，bondObjective.js 区分展示羁绊与字典序排序。
 - `engine/lib/kitsuna/hands.dart` 负责发牌、精确概率、操作、时间片和重放。math_bound.dart 只提供必要条件。api.dart 构建满盘和额外参数。战斗 damage.dart 按实际卡色写入伤害、回收与出星公式。
@@ -352,48 +352,11 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 
 `adaptive.js` 先按进程占用时间调节份额。有限等待后，`proof.priority` 在本次搜索内保持开启。优先给完整任务分配进程，同时给已排队的候选验证续算机会。快搜仍可借用空闲容量。分配比例、快搜候选数量和时间片长度都不构成排除证据。
 
-`waveTeams.js` 依据逐敌试伤和充能预算提出各面分工。`engine/lib/kitsuna/wave_search.dart` 用有限宽度试跑，产出待验证的技能与宝具顺序。`certifyHands` 补齐出牌并核对覆盖率，`proveHands` 在模型内搜索更一般的应对。`damage_subsets.dart` 对首面敌人子集计算必要伤害上界，单体攻击不能把一次伤害同时计给每个目标。只有能证明达不到整场覆盖门槛时才能排除对应输入。通过必要条件检查后仍需验证。详见[保证条件](solver-hands.md)和[本轮实测](wave-results.md)。
+`waveTeams.js` 依据逐敌试伤和充能预算提出各面分工。`engine/lib/kitsuna/wave_search.dart` 用有限宽度试跑，产出待验证的技能与宝具顺序。`certifyHands` 补齐出牌并核对覆盖率，`proveHands` 在模型内搜索更一般的应对。`damage_subsets.dart` 对首面敌人子集计算必要伤害上界，单体攻击不能把一次伤害同时计给每个目标。只有能证明达不到整场覆盖门槛时才能排除对应输入。通过必要条件检查后仍需验证。详见[保证条件](solver-hands.md)和[本轮实测](archive/v0.2.0/wave-results.md)。
 
-## 早期实现记录
+## 第 17 至 19 节的旧实现
 
-下列第 17 至 19 节描述初版。站位、手牌、上界和停止条件以本节和现行实现为准。
-
-## 17. 实战求解引擎：`engine/`（进行中，需求见 `docs/FGO_Kitsuna_Solver_Spec_v7.md`）
-
-- **是什么**：把 Chaldea 的战斗模拟器 Laplace 的源码（AGPL-3.0，提交 a05e5b0）抽成不依赖 Flutter 的纯 Dart 包（包名仍叫 `chaldea`，这样原来的 `package:chaldea/...` 引用不用改）。界面相关的部分换成 `lib/kitsuna/headless.dart` 里的空壳，所有改动都标了 `// Kitsuna 修改` / `// Kitsuna 删除`。
-- **数据**：Chaldea 的 `chaldea-data/dist`（`GameDataLoader.loadFromDir`），关卡阶段和 AI 从 Atlas 取，缓存在磁盘（`lib/app/api/cache.dart`）。
-- **接口**（`lib/kitsuna/api.dart`）：JSON 描述关卡、队伍、魔术礼装、每回合操作。冠位战要传 `classBoard` / `grandBoard` / `grandStats` / `bondCe` / `equip3`。`startBattle` 按 Chaldea 的名单自动开简单 AI；`inputWarnings` 列出可能缺的输入。
-- **命令行**（`bin/kitsuna_engine.dart`）：读一个 JSON 请求，输出 JSON。`mode` 为空时按 `turns` 逐回合执行（`"detail": true` 带上全部状态和每次攻击的伤害参数）；`verify` 验证一套队伍；`verifyBatch` 同一关卡验证多套（数据只载入一次）。可用 `dart compile exe bin/kitsuna_engine.dart -o kitsuna-engine.exe` 编成 exe（后台运行时标准输入要接空设备 `< /dev/null`，否则会无声退出）。
-- **单队验证器**（`lib/kitsuna/verifier.dart`）：先找只用宝具、和手牌无关的打法（联合快筛保留完整打法，单队默认尝试精简，均独立开局重放）；找不到再逐手牌验证（凑满三张卡、50 星暴击规则、最后一面同一出卡顺序只模拟一次、弱的手牌先试）。失败时给出最接近的一次和一个过不去的手牌。回溯用 `save()` / `restore()`（Laplace 自己也会压撤销栈，见 AGENTS.md）。
-- **测试**：`bin/probe.dart`（Chaldea 原有的 4 个战斗测试，确认抽出来的引擎和原版一致）；`node tool/regress.mjs`（`test/cases/` 里的固定用例）。
-- **还没做**：联合组队搜索（按羁绊上界从高到低取候选、用验证器判断能不能过、找到后只看更好的）、账户、界面接入、打包进客户端。
-
-## 18. 账号导入：`src/account/`、`tools/capture/`
-
-- **数据从哪来**：FGO 登录时服务器返回整个账号的数据（日服 `login/top` 响应，Chaldea 的“HTTPS 抓包导入”用的就是它）。表名和字段参照 Chaldea 的 `mst_data.dart` / `mst_tables.dart` / `import_https_page.dart`。
-- **抓取**（`tools/capture/`，操作说明在那里的 README）：`capture.ps1` 用 adb + root 把 mitmproxy 的证书用 tmpfs 临时盖在 `/system/etc/security/cacerts` 上（不改系统盘），把模拟器全局代理指向电脑上的 mitmproxy（`adb reverse`，只拦截 `fate-go.jp`），重启 FGO；插件 `kitsuna_capture.py` 认出登录响应后只保存要用的表（`KEEP_TABLES`），结束时一定恢复代理和证书。`selftest.mjs` 不需要模拟器就能测插件。
-- **整理**（`src/account/toplogin.js`，浏览器和 Node 通用）：`readLoginFile`（抓取文件或原始响应正文）→ `buildAccount`（账号快照，格式见文件开头）→ `applyAccount`（写入 Kitsuna 设置：持有、满破、绊15、冠位）/ `engineServant`（转成引擎的出击设定）。要点：
-  - 从者和礼装都在 `userSvt`/`userSvtStorage` 里，用 data.json 区分；同一骑有多份时取冠位指定的那份，否则按 Chaldea 的顺序（等级、技能和、先拿到的）。
-  - 羁绊上限 = 10 + 用过的夢火（玛修 5 +）；绊15 且到上限 → bond15=1，绊15 没到上限 → 2；不到 15 就到上限的只给警告（Kitsuna 还表示不了）。
-  - 冠位：`userSvtGrand` 的冠位图 10001–10007 是七个基本职阶，10008–10011 是 EX 的四个位子（哪个位子都能放任何 EX 职阶）。Kitsuna 的冠位键和冠位技能盘都按从者职阶定（技能盘与 Laplace 的 `getGrandClassBoard` 一致），同组按冠位图先后分第 1、2 骑。`script.equipTarget2SkillChange` 是羁绊礼装格的“开局 NP 50%”。
-  - 冠位统计值：用 `userClassStatistics`（每行 classId、type、value）；旧文件没有这张表时按账号估算（与游戏值对照过，基本一致）。传给引擎时传全部职阶（`grandStats: { byClass }`），因为技能盘条件可能按多个职阶合计。
-- **保存**：`src/account/store.js`，IndexedDB（和数据缓存同一个库），键 `fgo-kitsuna:account`。命令行：`node scripts/import-account.mjs 文件 [--out 快照.json]`。
-- **测试**：`tests/account.test.js`（自带小数据，不依赖 public/data）。
-
-## 19. 联合搜索：`src/solver/`（第一版，进行中）
-
-目标（v7 第 9 节）：在能通关的配队里找羁绊最高的，按培养档（当前配置 / T1 基础 / T1 额外 / 高投入）分别出前 N 名。命令行：`node scripts/solve.mjs --quest 关卡id --account 账号文件 [--budget 分钟] [--workers n] [--out 结果.json]`。
-
-- **分工**：只有前排三骑（含助战）、他们的礼装和魔术礼装参与战斗；后排只影响羁绊，交给原来的羁绊优化器（`src/core/optimizer.js`）补全。战斗验证交给引擎的常驻进程（`engine.js` 的 `EnginePool`，`kitsuna-engine --serve`）。
-- **羁绊上界**（`search.js` 的 `bondOf`）：把前排的一部分固定（`cells` 里锁定，礼装 `auto`），其余交给优化器，得到的最高羁绊就是所有补全方式的上界；前排全部固定时是精确值。按上界做最大堆的分支定界，子节点先借父节点的上界，轮到它时才算（懒计算）。冠位战前排至少一骑冠位：助战在前排就满足（冠位战的助战按冠位从者算），否则前排三骑里必须有己方冠位。
-- **当前实现和实测**见 [联合搜索更新](solver-joint-v2.md)。前排按羁绊上界、伤害估计和已通过队的邻近组合交错取出。羁绊计算放后台线程，战斗进程按空闲情况领取任务。
-- **培养档**累积开放。实际输入完全相同的档位可共用验证。更高预设失败不会排除低档。榜单保留原样通过的配置和培养差额。
-- **证明**按档按名次合并已知分数、未展开上界和已展开但未验证完的前排。宝具快筛失败、超时和截止时仍在运行的任务保留为未决。相同分数不保证列全。
-- **分段证明**由引擎握手声明支持。第二阶段的 `proveNp` 调用 `engine/lib/kitsuna/np_proof.dart`，按路径恢复固定队伍的深度优先遍历。只有覆盖相关配置的穷尽结果才会降低 `npUpper`。一般上界不使用这种排除。进度提示由 `milestones.js` 按榜、档、目标名次去重。默认不限时，达到目标、无更多任务或用户停止时返回榜单。
-- **复核**用 `scripts/audit-grand.mjs` 重新组装冠位战输入并检查输出动作和羁绊。修改引擎后重新编译，运行 `engine/tool/regress.mjs` 和 `engine/tool/replay-regress.mjs`。修改联合搜索后运行 `tests/joint.test.js`。
-- **输入**由 `locks.js` 合并六格，`supportConfig.js` 解析助战练度，`supportLayouts.js` 按突破状态和指定候选拆分礼装分支。每个分支都可参与两个站位的竞争。实际技能与宝具按编队顺序重放。
-- **本机入口**由 Vite 开发服务器的 `scripts/local-solver.mjs` 接收同源回环请求。一次计算使用独立进程，结束或断开连接时清理。命令行与页面共用 `jointSearch`。切勿把该开发服务器暴露到公网。
-- **已知限制**包括后排被动、换人、逐手牌验证和自动枚举己方战斗礼装。可手动指定战斗礼装。参见联合搜索更新。
+[旧版架构记录](archive/v0.2.0/architecture-history.md)保留原编号。现行算法见[数学说明](mathematics.md)。
 
 ## 20. 桌面版客户端：`scripts/client/`
 
@@ -485,7 +448,7 @@ $env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scri
 
 用户决定（SPEC 第 10 节 2026-12-07）：桌面版里做成账号页的按钮，mitmproxy 打包进去；网页版另给单独的抓号小程序；抓到的原始文件保留在本机。前提不变：用户先打开 MuMu 模拟器，root 和日服 FGO 登录按 `tools/capture/README.md` 准备好（只做一次）。
 
-- **同一个脚本**：桌面版、抓号小程序和仓库里的 `tools/capture` 都用 `capture.ps1` + `kitsuna_capture.py`（第 18 节）。脚本先找旁边的 `mitmproxy\mitmdump.exe`（打包带的），再找本机安装的 mitmproxy。`-Open` 让抓到后打开文件所在文件夹（抓号小程序用）。
+- **同一个脚本**：桌面版、抓号小程序和仓库里的 `tools/capture` 都用 `capture.ps1` + `kitsuna_capture.py`（见[抓取说明](../tools/capture/README.md)）。脚本先找旁边的 `mitmproxy\mitmdump.exe`（打包带的），再找本机安装的 mitmproxy。`-Open` 让抓到后打开文件所在文件夹（抓号小程序用）。
 - **桌面版**：`app/capture/` 放脚本和 mitmproxy。本机服务的 `POST /__client/capture`（同源检查和其他 `/__client` 接口一样）：
   - `{ op: 'check' }`：运行 `capture.ps1 -Check`，只检查，不改模拟器，返回 `{ ok, lines }`。
   - `{ op: 'start' }`：运行 `capture.ps1 -Yes -Out <本机目录>\Captures`，逐行返回 `{ type: 'log', text }`，最后返回 `{ type: 'done', name, text }`（抓到的文件内容）或 `{ type: 'error', message }`。同一时间只能抓一次。done 文件指向输出目录外面的不认。

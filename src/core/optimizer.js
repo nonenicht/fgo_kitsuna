@@ -196,7 +196,8 @@ function reduceAtoms(atoms, k) {
   const statusOk = (A, B) => A.b15 === B.b15 || (A.b15 === 2 && B.b15 === 0);
   const dominates = (A, B) => {
     if (A === B || !statusOk(A, B) || A.cost > B.cost) return false;
-    if (B.b15 === 1) return true; // 已到上限的绊15只看 cost
+    // 封顶从者都提供梦火加成。同 Cost 的不同组若互相支配，可能被同时删光。
+    if (B.b15 === 1) return A.cost < B.cost;
     if (!covers(A, B)) return false;
     // 排除完全相同（不同原子不会完全相同，这里保险）
     return !(A.cost === B.cost && A.b15 === B.b15 && covers(B, A));

@@ -3,6 +3,7 @@ import { optimize } from '../src/core/optimizer.js';
 import { bondOf, evaluateLayout } from '../src/core/bond.js';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
+import { bruteForce } from './brute.js';
 import { randomInstance } from './gen.js';
 
 describe('结算公式', () => {
@@ -12,6 +13,24 @@ describe('结算公式', () => {
     expect(bondOf(3164, 0, 0, 0)).toBe(3164);
     expect(bondOf(3164, 240, 250, 0)).toBe(Math.floor(Math.floor(3164 * 1.24) * 1.25));
   });
+});
+
+it('同 Cost 的封顶从者不能互相删光，换候选顺序也要保留梦火加成', () => {
+  const pool = [2, 3, 4, 5, 6, 7];
+  const servants = Object.fromEntries([1, ...pool].map(id => [id, {
+    id, cost: 4, b15: id === 1 ? 0 : 1, forms: [{ t: [id] }],
+  }]));
+  // 登记不同的礼装条件，使六骑分属不同原子组。本次不装备礼装。
+  const ceEff = Object.fromEntries(pool.map(id => [id, { kind: 'pct', v: 100, to: 'pt', cond: [[id]] }]));
+  const inp = { base: 1000, mode: 'team', topN: 1, costLimit: 20, grandQuest: false,
+    servants, pool, forced: [1], cells: Array(6).fill(null), ceCost: {}, ceEff, supEff: {}, ownAuto: [], supAuto: [] };
+  const best = bruteForce(inp).best;
+  expect(best).toBe(2480);
+  for (const order of [pool, [...pool].reverse()]) {
+    const r = optimize({ ...inp, pool: order }).results[0];
+    expect(r.score).toBe(best);
+    expect(evaluateLayout(inp, r.layout).problems).toEqual([]);
+  }
 });
 
 describe('优化器与暴力穷举对拍', () => {

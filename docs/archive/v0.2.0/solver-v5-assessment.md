@@ -1,5 +1,8 @@
 # 需求 v5（实战配队与羁绊联合优化）可行性评估与做法
 
+> [!WARNING]
+> 旧版资料，首次随 v0.2.0 收录。下文的“当前”和测速均指当时版本。请优先阅读[现行算法](../../mathematics.md)、[V7 需求](../../FGO_Kitsuna_Solver_Spec_v7.md)和[版本索引](../README.md)。
+
 评估对象：[FGO_Kitsuna_Solver_Spec_v5.md](FGO_Kitsuna_Solver_Spec_v5.md)（2026-12-06）。
 评估日期：2026-12-06。依据：Kitsuna 当前代码（v0.1.1），Chaldea 仓库 main 分支（2026-12-04）的公开代码。**还没有做任何原型和实测**，下面的工作量是粗估。
 
