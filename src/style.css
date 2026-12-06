@@ -142,3 +142,9 @@ footer { margin-top: 24px; }
 .qphases button { font-size: 12px; padding: 1px 8px; }
 .restr { margin-top: 4px; }
 .cell.npc { border-style: solid; background: #eef0f4; justify-content: center; }
+
+/* 账号页 */
+label.button { display: inline-block; cursor: pointer; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+label.button:hover { border-color: var(--accent); }
+.account-summary { margin: 6px 0; }
+.account-summary ul { margin: 6px 0; padding-left: 20px; }

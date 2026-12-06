@@ -1,0 +1,84 @@
+{
+ "name": "冠位研鑽戦〔セイバー〕Ⅶ：己方+助战冠位 Saber 美杜莎（120 级五宝、羁绊礼装原效果）+ 山南敬助 + 决战用迦勒底制服",
+ "source": "2026-12-06 用户提供（SPEC 第 10 节第 27 条），两发宝具就能打死",
+ "expect": {
+  "status": "pass",
+  "kind": "npOnly",
+  "noWarnings": true
+ },
+ "request": {
+  "mode": "verify",
+  "budgetSeconds": 120,
+  "quest": {
+   "id": 94145407,
+   "phase": 1
+  },
+  "team": [
+   {
+    "svtId": 105600,
+    "lv": 120,
+    "tdLv": 5,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ],
+    "appendLvs": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "atkFou": 2000,
+    "hpFou": 2000,
+    "grand": true,
+    "classBoard": "full",
+    "grandBoard": "full",
+    "grandStats": "max",
+    "bondCe": true
+   },
+   {
+    "svtId": 105500,
+    "lv": 80,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ]
+   },
+   {
+    "svtId": 105600,
+    "lv": 120,
+    "tdLv": 5,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ],
+    "appendLvs": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "atkFou": 2000,
+    "hpFou": 2000,
+    "support": true,
+    "grand": true,
+    "classBoard": "full",
+    "grandBoard": "full",
+    "grandStats": "max",
+    "bondCe": true
+   },
+   null,
+   null,
+   null
+  ],
+  "mysticCode": {
+   "id": 210,
+   "level": 10
+  }
+ }
+}

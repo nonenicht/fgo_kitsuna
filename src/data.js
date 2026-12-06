@@ -25,7 +25,7 @@ function idb() {
     req.onerror = () => reject(req.error);
   });
 }
-async function idbGet(key) {
+export async function idbGet(key) {
   const db = await idb();
   return new Promise((resolve, reject) => {
     const r = db.transaction('kv').objectStore('kv').get(key);
@@ -33,11 +33,20 @@ async function idbGet(key) {
     r.onerror = () => reject(r.error);
   });
 }
-async function idbSet(key, value) {
+export async function idbSet(key, value) {
   const db = await idb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('kv', 'readwrite');
     tx.objectStore('kv').put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+export async function idbDelete(key) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').delete(key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

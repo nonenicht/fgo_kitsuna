@@ -36,3 +36,14 @@ npx vite build              构建网页版
 - Preact 不会给后来插入的元素执行 `autoFocus`，要用 ref + `useEffect` 手动 `focus()`。
 - Atlas 的特性列表不反映按再临改变的天地人属性（`ascensionAdd.attribute`），也不包含活动期间的特性（`traitAdd` 带 `eventId`）；两者在生成数据时分别处理（见 ARCHITECTURE 4.3）。
 - 编成限制简表格式改了，要换 `src/data.js` 里的 `RESTR_KEY`，否则用户本机缓存的旧简表会被当成新的用。
+- 引擎（`engine/`，Laplace）：
+  - Laplace 每开一个技能、每打一回合都会自己 `pushSnapshot()`（给界面撤销用）。回溯时不能“压一次弹一次”，要弹到保存前的栈深度（见 `verifier.dart` 的 `save()` / `restore()`）。
+  - 有些关卡（冠位研鑽戦等，Chaldea 数据 `laplaceUploadAllowAiQuests`）必须开 `simulateAi`，否则场地效果不生效。`startBattle` 已按名单自动开。
+  - 冠位战的冠位从者要传职阶技能盘、冠位技能盘、冠位统计值、羁绊礼装格，否则只剩 ATK +1000。没传会有警告。
+  - `dart run` 不能同时跑两个（会抢着编译，没有输出就退出）。后台运行引擎时标准输入要接空设备（`< /dev/null`），否则也会无声退出。
+  - 改了引擎后跑 `node tool/regress.mjs`（在 `engine/` 目录）。
+- 联合搜索（`src/solver/`）：改了 `search.js` 后跑 `npx vitest run tests/joint.test.js`（和暴力穷举对拍，`JOINT_SEEDS=60` 跑更多用例）。上界必须是真的上界：只能在“羁绊上界超不过各档第 N 名”时跳过前排；第二个队列只能影响先后。
+- 账号抓取（`tools/capture/`）：
+  - mitmproxy 插件的日志只能写英文：在 Windows 上往 mitmproxy 日志里写中文，请求会卡住没有响应。
+  - `capture.ps1` 要保存成带 BOM 的 UTF-8（Windows PowerShell 5.1 才能读对中文）；PowerShell 变量名不分大小写，别用和参数同名的变量（`$check` 就是 `-Check`）。
+  - 抓到的账号文件在 `tools/capture/captures/`，是个人数据，已在 .gitignore 里，不要提交。

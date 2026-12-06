@@ -395,8 +395,13 @@ async function main() {
     if (traitNames[id] == null) warn(`特性 ${id} 没有中文名`);
   }
 
+  // 技能盘 → 适用的职阶（账号导入、给引擎传技能盘时用）。职阶技能盘 id < 10000，列的是职阶 id；
+  // 冠位技能盘 id ≥ 10000，列的是冠位职阶 id（= 10000 + 职阶 id，例如 Pretender 28 → 10028，在 EX Ⅱ 的盘 10009 上）
+  const classBoards = {};
+  for (const b of (await load('classBoards')).flat()) classBoards[b.id] = (b.classes ?? []).map((c) => c.classId);
+
   const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
-  const body = { servants, ces, quests, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), charMap };
+  const body = { servants, ces, quests, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, charMap };
   const version = crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 12);
   const data = { version, generatedAt: new Date().toISOString(), server: 'JP', warnings, ...body };
 

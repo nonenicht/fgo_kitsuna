@@ -1,0 +1,83 @@
+{
+ "name": "冠位研鑽戦〔バーサーカー〕Ⅶ：己方+助战冠位 Berserker 阿尔托莉雅·Caster（120 级五宝、羁绊礼装原效果、第一礼装格空着）+ 摩根 + 决战用迦勒底制服",
+ "source": "2026-12-06 用户说狂阶冠位战只用羁绊礼装就有解；筛选 450 套找到 5 套能过，这是其中一套",
+ "expect": {
+  "status": "pass",
+  "kind": "npOnly",
+  "noWarnings": true
+ },
+ "request": {
+  "mode": "verify",
+  "budgetSeconds": 60,
+  "quest": {
+   "id": 94146507,
+   "phase": 1
+  },
+  "team": [
+   {
+    "svtId": 704700,
+    "lv": 120,
+    "tdLv": 5,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ],
+    "appendLvs": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "atkFou": 2000,
+    "hpFou": 2000,
+    "grand": true,
+    "classBoard": "full",
+    "grandBoard": "full",
+    "grandStats": "max",
+    "bondCe": true
+   },
+   {
+    "svtId": 704000,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ]
+   },
+   {
+    "svtId": 704700,
+    "lv": 120,
+    "tdLv": 5,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ],
+    "appendLvs": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "atkFou": 2000,
+    "hpFou": 2000,
+    "grand": true,
+    "classBoard": "full",
+    "grandBoard": "full",
+    "grandStats": "max",
+    "bondCe": true,
+    "support": true
+   },
+   null,
+   null,
+   null
+  ],
+  "mysticCode": {
+   "id": 210,
+   "level": 10
+  }
+ }
+}

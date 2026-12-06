@@ -1,0 +1,21 @@
+# Kitsuna 战斗引擎：Chaldea（https://github.com/chaldea-center/chaldea，AGPL-3.0）战斗模拟核心的无界面版本。
+# 包名沿用 chaldea，这样复制过来的源码里的 package:chaldea/... 引用不用改。
+# 来源版本：chaldea-center/chaldea a05e5b04534b02ca57f7c117a90f82981ffac424（2026-12-03）
+name: chaldea
+description: Headless battle engine for FGO Kitsuna, derived from Chaldea (AGPL-3.0).
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ">=3.14.0 <4.0.0"
+
+dependencies:
+  archive: ^4.7.1
+  collection: any
+  crypto: ^3.0.6
+  intl: ">=0.19.0 <0.21.0"
+  json_annotation: ^4.12.0
+  meta: ">=1.17.0 <2.0.0"
+  path: ^1.8.2
+  tuple: ^2.0.1
+  uuid: ^4.3.3

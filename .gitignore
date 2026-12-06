@@ -6,3 +6,11 @@ src-tauri/gen/schemas/
 *.log
 public/data/
 .claude/
+
+# 抓到的账号数据（个人数据，不进仓库）
+tools/capture/captures/
+*.kitsuna-account.json
+
+# 引擎的 Dart 构建缓存
+engine/.dart_tool/
+engine/build/

@@ -320,3 +320,40 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 - 本地开发服务器：`npm run dev`（Vite，端口 5173）。
 - Git 的 `core.autocrlf` 是 true，提交时会转成 LF，提示 “LF will be replaced by CRLF” 可以忽略。
 - GitHub CLI 装在 `C:\Program Files\GitHub CLI\gh.exe`。
+
+## 17. 实战求解引擎：`engine/`（进行中，需求见 `docs/FGO_Kitsuna_Solver_Spec_v7.md`）
+
+- **是什么**：把 Chaldea 的战斗模拟器 Laplace 的源码（AGPL-3.0，提交 a05e5b0）抽成不依赖 Flutter 的纯 Dart 包（包名仍叫 `chaldea`，这样原来的 `package:chaldea/...` 引用不用改）。界面相关的部分换成 `lib/kitsuna/headless.dart` 里的空壳，所有改动都标了 `// Kitsuna 修改` / `// Kitsuna 删除`。
+- **数据**：Chaldea 的 `chaldea-data/dist`（`GameDataLoader.loadFromDir`），关卡阶段和 AI 从 Atlas 取，缓存在磁盘（`lib/app/api/cache.dart`）。
+- **接口**（`lib/kitsuna/api.dart`）：JSON 描述关卡、队伍、魔术礼装、每回合操作。冠位战要传 `classBoard` / `grandBoard` / `grandStats` / `bondCe` / `equip3`。`startBattle` 按 Chaldea 的名单自动开简单 AI；`inputWarnings` 列出可能缺的输入。
+- **命令行**（`bin/kitsuna_engine.dart`）：读一个 JSON 请求，输出 JSON。`mode` 为空时按 `turns` 逐回合执行（`"detail": true` 带上全部状态和每次攻击的伤害参数）；`verify` 验证一套队伍；`verifyBatch` 同一关卡验证多套（数据只载入一次）。可用 `dart compile exe bin/kitsuna_engine.dart -o kitsuna-engine.exe` 编成 exe（后台运行时标准输入要接空设备 `< /dev/null`，否则会无声退出）。
+- **单队验证器**（`lib/kitsuna/verifier.dart`）：先找只用宝具、和手牌无关的打法（找到后去掉用不着的技能）；找不到再逐手牌验证（凑满三张卡、50 星暴击规则、最后一面同一出卡顺序只模拟一次、弱的手牌先试）。失败时给出最接近的一次和一个过不去的手牌。回溯用 `save()` / `restore()`（Laplace 自己也会压撤销栈，见 AGENTS.md）。
+- **测试**：`bin/probe.dart`（Chaldea 原有的 4 个战斗测试，确认抽出来的引擎和原版一致）；`node tool/regress.mjs`（`test/cases/` 里的固定用例）。
+- **还没做**：联合组队搜索（按羁绊上界从高到低取候选、用验证器判断能不能过、找到后只看更好的）、账户、界面接入、打包进客户端。
+
+## 18. 账号导入：`src/account/`、`tools/capture/`
+
+- **数据从哪来**：FGO 登录时服务器返回整个账号的数据（日服 `login/top` 响应，Chaldea 的“HTTPS 抓包导入”用的就是它）。表名和字段参照 Chaldea 的 `mst_data.dart` / `mst_tables.dart` / `import_https_page.dart`。
+- **抓取**（`tools/capture/`，操作说明在那里的 README）：`capture.ps1` 用 adb + root 把 mitmproxy 的证书用 tmpfs 临时盖在 `/system/etc/security/cacerts` 上（不改系统盘），把模拟器全局代理指向电脑上的 mitmproxy（`adb reverse`，只拦截 `fate-go.jp`），重启 FGO；插件 `kitsuna_capture.py` 认出登录响应后只保存要用的表（`KEEP_TABLES`），结束时一定恢复代理和证书。`selftest.mjs` 不需要模拟器就能测插件。
+- **整理**（`src/account/toplogin.js`，浏览器和 Node 通用）：`readLoginFile`（抓取文件或原始响应正文）→ `buildAccount`（账号快照，格式见文件开头）→ `applyAccount`（写入 Kitsuna 设置：持有、满破、绊15、冠位）/ `engineServant`（转成引擎的出击设定）。要点：
+  - 从者和礼装都在 `userSvt`/`userSvtStorage` 里，用 data.json 区分；同一骑有多份时取冠位指定的那份，否则按 Chaldea 的顺序（等级、技能和、先拿到的）。
+  - 羁绊上限 = 10 + 用过的夢火（玛修 5 +）；绊15 且到上限 → bond15=1，绊15 没到上限 → 2；不到 15 就到上限的只给警告（Kitsuna 还表示不了）。
+  - 冠位：`userSvtGrand` 的冠位图 10001–10007 是七个基本职阶，10008–10011 是 EX 的四个位子（哪个位子都能放任何 EX 职阶）。Kitsuna 的冠位键和冠位技能盘都按从者职阶定（技能盘与 Laplace 的 `getGrandClassBoard` 一致），同组按冠位图先后分第 1、2 骑。`script.equipTarget2SkillChange` 是羁绊礼装格的“开局 NP 50%”。
+  - 冠位统计值：用 `userClassStatistics`（每行 classId、type、value）；旧文件没有这张表时按账号估算（与游戏值对照过，基本一致）。传给引擎时传全部职阶（`grandStats: { byClass }`），因为技能盘条件可能按多个职阶合计。
+- **保存**：`src/account/store.js`，IndexedDB（和数据缓存同一个库），键 `fgo-kitsuna:account`。命令行：`node scripts/import-account.mjs 文件 [--out 快照.json]`。
+- **测试**：`tests/account.test.js`（自带小数据，不依赖 public/data）。
+
+## 19. 联合搜索：`src/solver/`（第一版，进行中）
+
+目标（v7 第 9 节）：在能通关的配队里找羁绊最高的，按培养档（当前配置 / T1 基础 / T1 额外 / 高投入）分别出前 N 名。命令行：`node scripts/solve.mjs --quest 关卡id --account 账号文件 [--budget 分钟] [--workers n] [--out 结果.json]`。
+
+- **分工**：只有前排三骑（含助战）、他们的礼装和魔术礼装参与战斗；后排只影响羁绊，交给原来的羁绊优化器（`src/core/optimizer.js`）补全。战斗验证交给引擎的常驻进程（`engine.js` 的 `EnginePool`，`kitsuna-engine --serve`）。
+- **羁绊上界**（`search.js` 的 `bondOf`）：把前排的一部分固定（`cells` 里锁定，礼装 `auto`），其余交给优化器，得到的最高羁绊就是所有补全方式的上界；前排全部固定时是精确值。按上界做最大堆的分支定界，子节点先借父节点的上界，轮到它时才算（懒计算）。冠位战前排至少一骑冠位：助战在前排就满足（冠位战的助战按冠位从者算），否则前排三骑里必须有己方冠位。
+- **第二个队列**（v7 11.2“先找可行队建立下界”）：每骑己方从者单独估伤害（引擎 `probe`），前排按“最高 + 第二高的四分之一”排序（只用伤害最高的 40 骑组合）。还没找到能过的队伍时四次里取三次，之后和羁绊队列一半一半。这个队列的前排试得宽一些（`likelyLimits`）。只影响先后，不影响正确性。
+- **羁绊优化放后台线程**（`bondPool.js` / `bondWorker.js`，Node 的 worker_threads）：展开节点时子节点的羁绊就开始在后台算，引擎验证时主线程不被卡住。测试里不开线程（同一套代码在主线程算）。
+- **魔术礼装排序**：用“伤害最高的己方从者 + 伤害最高的助战”逐件试（引擎 `probe`），按伤害乘以（1 + 充能量）排序。最初只按增益数值相加排序，决战用迦勒底制服排到第 16，第 1 轮试不到，所以改成实测。
+- **一个前排的验证**（`checkFront`）：组合 = 助战（按单独估的伤害排序）× 魔术礼装（`mystic.js`：账号里有的，去掉被完全盖过的，按进攻价值排序）× 冠位羁绊礼装格（原效果 / 开局 NP 50%）。先按最高档验证（一批同时发给各引擎），过了再逐档往下找最低能过的档。第 1 轮每个前排只试前几个助战和魔术礼装；没试完的记为“未验证完”，第 2 轮按羁绊从高到低补试；已经上榜的前排一定试完，保证“最低档”准确。第一版只用“只用宝具”的快速验证（`screen`）。
+- **培养档**（`tiers.js`）：只升不降，宝具等级不动；按各档常规值验证。助战练度：普通满级、冠位满配（SPEC 第 27 条）。
+- **停止和证明**：各档前 N 名都满、且剩下分支的上界都不超过第 N 名时停止；结果里分别写“羁绊名次是否已证明”、还没展开的分支的上界、只用宝具没找到打法的更高羁绊前排。
+- **测试**：`tests/joint.test.js` 用规则已知的假引擎，和暴力穷举（全部前排 × 助战 × 魔术礼装 × 选项 × 档）对拍各档前 N 名的羁绊和最低档。
+- **已知限制（第一版）**：后排被动不进战斗；不换人；纹章不重新配；没有逐手牌验证（要补刀的队伍记为未验证）；同一前排礼装放在谁身上由羁绊优化器决定；助战礼装的战斗效果按优化器选的羁绊礼装算；战斗礼装清单（v7 第 6 节）还没接入。

@@ -1,0 +1,53 @@
+{
+ "name": "冠位研鑽戦〔セイバー〕Ⅶ：冠位阿尔托莉雅但没传技能盘和羁绊礼装格",
+ "source": "2026-12-06 曾因输入缺失误判；现在必须给出警告，并判定打不过",
+ "expect": {
+  "status": "notFound",
+  "warningsAtLeast": 3
+ },
+ "request": {
+  "mode": "verify",
+  "budgetSeconds": 120,
+  "quest": {
+   "id": 94145407,
+   "phase": 1
+  },
+  "team": [
+   {
+    "svtId": 100100,
+    "lv": 120,
+    "tdLv": 5,
+    "atkFou": 2000,
+    "grand": true,
+    "ce": {
+     "id": 9400340,
+     "lv": 100,
+     "limitBreak": true
+    }
+   },
+   {
+    "svtId": 100600,
+    "lv": 90
+   },
+   {
+    "svtId": 100100,
+    "lv": 120,
+    "tdLv": 5,
+    "atkFou": 2000,
+    "support": true,
+    "ce": {
+     "id": 9400340,
+     "lv": 100,
+     "limitBreak": true
+    }
+   },
+   null,
+   null,
+   null
+  ],
+  "mysticCode": {
+   "id": 20,
+   "level": 10
+  }
+ }
+}

@@ -1,0 +1,212 @@
+{
+ "packages/app_info.dart": [
+  "app/battle/models/battle.dart",
+  "models/db.dart",
+  "models/userdata/userdata.dart",
+  "models/userdata/version.dart",
+  "utils/extension.dart",
+  "models/userdata/battle.dart",
+  "app/api/chaldea.dart",
+  "models/runtime_data.dart"
+ ],
+ "widgets/widgets.dart": [
+  "app/battle/models/battle.dart",
+  "models/gamedata/servant.dart",
+  "models/gamedata/quest.dart",
+  "models/gamedata/game_card.dart",
+  "models/gamedata/item.dart",
+  "app/descriptors/cond_target_value.dart",
+  "app/descriptors/multi_entry.dart",
+  "app/descriptors/cond_target_num.dart",
+  "app/descriptors/mission_cond_detail.dart",
+  "utils/file_picker.dart",
+  "app/descriptors/func/vals.dart",
+  "app/battle/interactions/act_set_select.dart",
+  "app/battle/interactions/choose_targets.dart",
+  "app/battle/interactions/replace_member.dart",
+  "app/battle/interactions/damage_value_adjustor.dart",
+  "app/battle/interactions/damage_adjustor.dart",
+  "app/battle/interactions/td_type_change_selector.dart",
+  "app/battle/interactions/skill_act_select.dart",
+  "app/battle/interactions/tailored_execution_confirm.dart"
+ ],
+ "packages/float.dart": [
+  "app/battle/utils/battle_utils.dart"
+ ],
+ "app/app.dart": [
+  "models/gamedata/wiki_data.dart",
+  "models/gamedata/war.dart",
+  "models/gamedata/skill.dart",
+  "models/gamedata/func.dart",
+  "models/gamedata/buff.dart",
+  "models/gamedata/servant.dart",
+  "models/gamedata/script.dart",
+  "models/gamedata/quest.dart",
+  "models/gamedata/game_card.dart",
+  "models/gamedata/common.dart",
+  "models/gamedata/gacha.dart",
+  "models/gamedata/item.dart",
+  "models/gamedata/event.dart",
+  "app/descriptors/multi_entry.dart",
+  "models/gamedata/command_code.dart",
+  "models/runtime_data.dart",
+  "models/gamedata/enemy_master.dart",
+  "models/gamedata/class_board.dart"
+ ],
+ "app/modules/mc/converter.dart": [
+  "models/gamedata/wiki_data.dart"
+ ],
+ "app/tools/item_center.dart": [
+  "models/db.dart"
+ ],
+ "widgets/image/image_viewer.dart": [
+  "models/db.dart"
+ ],
+ "packages/language.dart": [
+  "models/db.dart",
+  "utils/url.dart",
+  "models/userdata/local_settings.dart",
+  "models/gamedata/common.dart",
+  "utils/atlas.dart",
+  "app/api/chaldea.dart"
+ ],
+ "packages/method_channel/method_channel_chaldea.dart": [
+  "models/db.dart"
+ ],
+ "packages/packages.dart": [
+  "models/db.dart",
+  "models/faker/jp/network.dart",
+  "models/faker/shared/network.dart",
+  "utils/file_picker.dart"
+ ],
+ "packages/split_route/split_route.dart": [
+  "models/db.dart"
+ ],
+ "packages/platform/platform.dart": [
+  "utils/url.dart",
+  "models/userdata/local_settings.dart",
+  "utils/extension.dart",
+  "utils/atlas.dart",
+  "app/api/chaldea.dart",
+  "utils/file_picker.dart",
+  "models/paths.dart"
+ ],
+ "packages/norm_string.dart": [
+  "utils/search.dart"
+ ],
+ "app/modules/effect_search/util.dart": [
+  "models/userdata/filter_data.dart"
+ ],
+ "app/modules/ffo/schema.dart": [
+  "models/userdata/filter_data.dart"
+ ],
+ "app/modules/skill/skill_detail.dart": [
+  "models/gamedata/skill.dart"
+ ],
+ "app/modules/skill/td_detail.dart": [
+  "models/gamedata/skill.dart"
+ ],
+ "widgets/widget_builders.dart": [
+  "models/gamedata/skill.dart"
+ ],
+ "app/tools/gamedata_loader.dart": [
+  "models/gamedata/skill.dart",
+  "models/gamedata/func.dart",
+  "models/gamedata/buff.dart",
+  "models/gamedata/servant.dart",
+  "models/gamedata/quest.dart",
+  "models/gamedata/common.dart",
+  "models/gamedata/item.dart",
+  "models/gamedata/event.dart"
+ ],
+ "app/modules/func/func_detail.dart": [
+  "models/gamedata/func.dart"
+ ],
+ "app/modules/buff/buff_detail.dart": [
+  "models/gamedata/buff.dart"
+ ],
+ "app/modules/script/reader_entry.dart": [
+  "models/gamedata/script.dart"
+ ],
+ "app/modules/quest/quest.dart": [
+  "models/gamedata/quest.dart"
+ ],
+ "app/modules/enemy/quest_enemy.dart": [
+  "models/gamedata/quest.dart"
+ ],
+ "app/routes/routes.dart": [
+  "models/gamedata/mystic_code.dart"
+ ],
+ "app/modules/command_code/cmd_code.dart": [
+  "models/gamedata/game_card.dart"
+ ],
+ "app/modules/craft_essence/craft.dart": [
+  "models/gamedata/game_card.dart"
+ ],
+ "app/modules/servant/servant.dart": [
+  "models/gamedata/game_card.dart"
+ ],
+ "packages/svg.dart": [
+  "models/gamedata/common.dart"
+ ],
+ "app/modules/shop/shop.dart": [
+  "models/gamedata/gacha.dart",
+  "models/gamedata/event.dart"
+ ],
+ "app/modules/summon/gacha/gacha_detail.dart": [
+  "models/gamedata/gacha.dart"
+ ],
+ "app/modules/event/event_detail_page.dart": [
+  "models/gamedata/event.dart"
+ ],
+ "app/modules/master_mission/master_mission.dart": [
+  "models/gamedata/event.dart"
+ ],
+ "app/modules/common/builders.dart": [
+  "app/descriptors/cond_target_value.dart",
+  "app/descriptors/cond_target_num.dart"
+ ],
+ "app/modules/shop/shop_list.dart": [
+  "app/descriptors/multi_entry.dart"
+ ],
+ "app/modules/master_mission/solver/scheme.dart": [
+  "app/descriptors/mission_cond_detail.dart"
+ ],
+ "packages/rate_limiter.dart": [
+  "app/api/atlas.dart",
+  "app/api/cache.dart"
+ ],
+ "packages/file_plus/file_plus.dart": [
+  "app/api/cache.dart"
+ ],
+ "packages/alarm.dart": [
+  "models/faker/shared/network.dart"
+ ],
+ "app/faker/runtime.dart": [
+  "models/faker/shared/agent_data.dart"
+ ],
+ "packages/rijndael/rijndael.dart": [
+  "models/faker/quiz/cipher.dart"
+ ],
+ "widgets/custom_dialogs.dart": [
+  "models/api/api.dart"
+ ],
+ "widgets/screenshot.dart": [
+  "models/runtime_data.dart"
+ ],
+ "app/routes/delegate.dart": [
+  "models/runtime_data.dart"
+ ],
+ "app/tools/app_update.dart": [
+  "models/runtime_data.dart"
+ ],
+ "packages/json_viewer/json_viewer.dart": [
+  "app/descriptors/func/vals.dart"
+ ],
+ "app/modules/battle/simulation/recorder.dart": [
+  "app/battle/interactions/choose_targets.dart"
+ ],
+ "app/modules/common/misc.dart": [
+  "app/battle/interactions/td_type_change_selector.dart"
+ ]
+}

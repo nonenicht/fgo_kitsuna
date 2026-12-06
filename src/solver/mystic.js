@@ -1,0 +1,68 @@
+// 魔术礼装：去掉被别的魔术礼装完全盖过的，剩下的按进攻价值排序（Node 用，读 Chaldea 的数据目录）。
+// “盖过”：A 的每个效果（同种函数、同目标、同状态、同条件），B 都有，而且数值、回合、次数都不比 A 小。
+// 这和单队验证器的假设一样：效果更多、更强不会让战斗更差。换人技能不会用，对清面没有影响的效果（见 IRRELEVANT_*）也不算。
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+function loadJson(dir, name) {
+  return JSON.parse(readFileSync(join(dir, name), 'utf8'));
+}
+
+const OFFENSE = new Set(['upAtk', 'upNpdamage', 'upCommandall', 'upCommandatk', 'upDamage', 'upCriticaldamage']);
+// 不模拟敌方行动（v7），这些效果对“能不能清掉”没有影响，比较时不算：回复、防御、回避、无敌、嘲讽、毅力、解除弱化、
+// 弱化耐性、对敌人的行动不能（敌人不行动）
+const IRRELEVANT_FUNCS = new Set(['gainHp', 'gainHpPer', 'subState', 'replaceMember']);
+const IRRELEVANT_BUFFS = new Set(['upDefence', 'avoidance', 'invincible', 'upHate', 'guts', 'gutsRatio',
+  'upTolerance', 'avoidState', 'regainHp', 'upGainHp', 'donotAct', 'donotActCommandtype', 'upTolerancesubstate',
+  'upToleranceSubstate', 'reduceHp', 'upMaxhp', 'downCriticalRateDamageTaken', 'downCriticalStarDamageTaken']);
+
+/**
+ * @param {string} dataDir Chaldea 的 dist 目录
+ * @param {object} owned { 魔术礼装id: 等级 }（账号里的）
+ * @returns {{ id, level, name, score, effects }[]} 没被盖过的，进攻价值高的在前；dominated 里是被去掉的
+ */
+export function mysticCodeOptions(dataDir, owned) {
+  const mcs = loadJson(dataDir, 'mysticCodes.json');
+  const BS = new Map(loadJson(dataDir, 'baseSkills.json').map((x) => [x.id, x]));
+  const BF = new Map(loadJson(dataDir, 'baseFunctions.json').map((x) => [x.funcId, x]));
+  const list = [];
+  for (const mc of mcs) {
+    const level = owned[mc.id];
+    if (!level) continue;
+    const effects = [];
+    for (const sk of mc.skills) {
+      const base = BS.get(sk.id) ?? sk;
+      for (const f0 of base.functions ?? []) {
+        const f = { ...(BF.get(f0.funcId) ?? {}), ...f0 };
+        if (IRRELEVANT_FUNCS.has(f.funcType)) continue;
+        if ((f.buffs ?? []).length && f.buffs.every((b) => IRRELEVANT_BUFFS.has(b.type))) continue;
+        const sv = f.svals?.[Math.min(level, f.svals.length) - 1] ?? f.svals?.[0] ?? {};
+        const buffs = (f.buffs ?? []).map((b) => `${b.type}:${JSON.stringify(b.ckSelfIndv ?? [])}:${JSON.stringify(b.ckOpIndv ?? [])}`).join('+');
+        effects.push({
+          key: `${f.funcType}|${f.funcTargetType}|${buffs}|${JSON.stringify((f.functvals ?? []).map((t) => t.id))}`,
+          value: sv.Value ?? 0,
+          turn: sv.Turn ?? 0,
+          count: sv.Count ?? 0,
+          offense: (f.buffs ?? []).some((b) => OFFENSE.has(b.type)) || f.funcType === 'gainNp',
+        });
+      }
+    }
+    // 进攻价值：己方的增伤（单位 0.1%）和充能（单位 0.01%，换算成 0.1%）
+    const score = effects
+      .filter((e) => e.offense && /pt|self/.test(e.key.split('|')[1]))
+      .reduce((a, e) => a + (e.key.startsWith('gainNp|') ? e.value / 10 : e.value), 0);
+    list.push({ id: mc.id, level, name: mc.name, score, effects });
+  }
+  const atLeast = (a, b) => (a === -1 || (b !== -1 && a >= b)); // -1 表示无限
+  const covers = (b, a) =>
+    a.effects.every((ea) => b.effects.some((eb) => eb.key === ea.key && eb.value >= ea.value && atLeast(eb.turn, ea.turn) && atLeast(eb.count, ea.count)));
+  const kept = [];
+  const dominated = [];
+  for (const a of list) {
+    const by = list.find((b) => b !== a && covers(b, a) && (!covers(a, b) || b.id < a.id));
+    if (by) dominated.push({ id: a.id, name: a.name, by: by.id });
+    else kept.push(a);
+  }
+  kept.sort((x, y) => y.score - x.score || x.id - y.id);
+  return { kept, dominated };
+}

@@ -6,11 +6,13 @@ import { phaseOf } from './core/quest.js';
 import { QuestPicker, TeamGrid } from './ui/team.jsx';
 import { ServantSettings, CESettings, GrandSettings, CandidateSettings, BackupSettings } from './ui/settings.jsx';
 import { Results } from './ui/results.jsx';
+import { AccountSettings } from './ui/account.jsx';
 import { ServantPickerModal, Face, svtName } from './ui/common.jsx';
 import { isOwnedSvt, svtAllowed, grandCandidates, activeGrand } from './core/input.js';
 
 const TABS = [
   ['calc', '配队计算'],
+  ['account', '账号'],
   ['svt', '从者 · 绊15'],
   ['ce', '礼装'],
   ['grand', '冠位从者'],
@@ -48,6 +50,7 @@ export function App({ initialData }) {
       {notice && <div class="banner info" onClick={() => setNotice(null)}>{notice}</div>}
       <main>
         {tab === 'calc' && <CalcPage data={data} s={s} update={update} quest={quest} goTab={setTab} />}
+        {tab === 'account' && <AccountSettings data={data} s={s} update={update} />}
         {tab === 'svt' && <ServantSettings data={data} s={s} update={update} />}
         {tab === 'ce' && <CESettings data={data} s={s} update={update} />}
         {tab === 'grand' && <GrandSettings data={data} s={s} update={update} />}
