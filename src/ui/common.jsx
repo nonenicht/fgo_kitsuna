@@ -4,6 +4,38 @@ import { useMemo, useState } from 'preact/hooks';
 
 export const svtName = (sv) => (sv ? sv.mc ?? sv.cn ?? sv.jp : '');
 export const ceName = (ce) => (ce ? ce.cn ?? ce.jp : '');
+// 礼装卡面（Atlas Academy 的图片服务器；生成数据时校验过地址规律，例外的才写在 ce.img 里）
+export const ceImage = (ce) => ce.img ?? `https://static.atlasacademy.io/JP/CharaGraph/${ce.id}/${ce.id}a.png`;
+
+// 礼装名：鼠标移上去（手机上点一下）显示卡面，方便认出是哪张
+export function CEName({ ce, bold = false }) {
+  const [pos, setPos] = useState(null);
+  if (!ce) return null;
+  const CAP = 34; // 卡面下面的名字栏
+  const open = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    // 卡面 512×875，按窗口大小缩放，最大 200 宽
+    const H = Math.min(Math.round(200 * 875 / 512), vh - 8 - CAP);
+    const W = Math.round(H * 512 / 875);
+    const left = r.right + 8 + W <= vw ? r.right + 8 : Math.max(4, r.left - 8 - W);
+    const top = Math.min(Math.max(4, r.top - H / 3), vh - H - CAP - 4);
+    setPos({ left, top, W, H });
+  };
+  const Tag = bold ? 'b' : 'span';
+  return (
+    <Tag class="ce-name" onMouseEnter={open} onMouseLeave={() => setPos(null)}
+      onClick={(e) => (pos ? setPos(null) : open(e))}>
+      {ceName(ce)}
+      {pos && (
+        <span class="ce-pop" style={{ left: pos.left + 'px', top: pos.top + 'px', width: pos.W + 'px' }}>
+          <img src={ceImage(ce)} alt={ceName(ce)} width={pos.W} height={pos.H} />
+          <span class="ce-pop-cap">No.{ce.no} {ce.jp}</span>
+        </span>
+      )}
+    </Tag>
+  );
+}
 
 // 职阶顺序参照 Mooncell 英灵图鉴：七骑士在前，其余按图鉴习惯
 export const CLASS_ORDER = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10, 23, 25, 28, 33, 38, 40];
@@ -170,7 +202,7 @@ export function CEPickerModal({ data, title, allowAuto = true, allowNone = true,
         {list.map((c) => (
           <div class="ce-row clickable" key={c.id} onClick={() => pick(c.id)}>
             <span class="no">No.{c.no}</span>
-            <span class="name"><b>{ceName(c)}</b><small>{c.jp}</small></span>
+            <span class="name"><CEName ce={c} bold /><small>{c.jp}</small></span>
             <span class="cost">cost {c.cost}</span>
             <span class="muted">{ceEffectText(data, c)}</span>
           </div>

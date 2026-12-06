@@ -120,3 +120,25 @@ footer { margin-top: 24px; }
 .alt-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .alt-chips .chip:disabled { opacity: .45; cursor: not-allowed; }
 .alt-chips .chip.on .muted { color: #dfe4f5; }
+.grand-row.ex { grid-template-columns: 90px 1fr; }
+.grand-slots { display: flex; flex-direction: column; gap: 6px; }
+.grand-use { display: inline-flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+/* 礼装卡面预览 */
+.ce-name { cursor: help; border-bottom: 1px dotted var(--muted); }
+.ce-pop { position: fixed; z-index: 100; pointer-events: none; border-radius: 8px; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,.35); background: #dde2ee; }
+.ce-pop img { display: block; }
+.ce-pop-cap { display: block; height: 34px; padding: 2px 6px; font-size: 11px; line-height: 15px; color: #fff; background: #1f2433; font-weight: normal; overflow: hidden; }
+
+/* 关卡浏览 / 搜索 */
+.quest-search { min-width: 220px; }
+.quest-browser { display: flex; flex-direction: column; gap: 8px; }
+.quest-list { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.war-head { display: flex; justify-content: space-between; width: 100%; border: none; border-bottom: 1px solid var(--line); border-radius: 0; background: #f0f2f7; text-align: left; padding: 6px 10px; font-weight: 600; }
+.quest-row { padding: 6px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.quest-row.closed { opacity: .7; }
+.quest-row .qname small { color: var(--muted); margin-left: 8px; font-size: 11px; }
+.qphases { display: flex; flex-wrap: wrap; gap: 4px; }
+.qphases button { font-size: 12px; padding: 1px 8px; }
+.restr { margin-top: 4px; }
+.cell.npc { border-style: solid; background: #eef0f4; justify-content: center; }

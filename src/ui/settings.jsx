@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
-import { ServantList, ServantPickerModal, Face, svtName, ceName, ceEffectText, className } from './common.jsx';
-import { isOwnedSvt, isOwnedCE, questCategory, svtAllowed } from '../core/input.js';
+import { ServantList, ServantPickerModal, Face, svtName, CEName, ceEffectText, className } from './common.jsx';
+import { isOwnedSvt, isOwnedCE, questCategory, svtAllowed, classTraitOf } from '../core/input.js';
 import { grandKeys, grandLabel } from './team.jsx';
 import { exportSettings, importSettings } from '../store.js';
 
@@ -69,7 +69,7 @@ export function CESettings({ data, s, update }) {
                 <td><input type="checkbox" checked={mlb} onChange={() => setMap('ceMlb', c.id, mlb ? false : undefined)} aria-label="满破" /></td>
                 {s.supportMode === 'list' && <td><input type="checkbox" checked={friend.has(c.id)} onChange={() => update({ friendCEs: friend.has(c.id) ? s.friendCEs.filter((x) => x !== c.id) : [...s.friendCEs, c.id] })} aria-label="好友可借" /></td>}
                 <td>{c.no}</td>
-                <td><b>{ceName(c)}</b><div class="muted small">{c.jp}</div></td>
+                <td><CEName ce={c} bold /><div class="muted small">{c.jp}</div></td>
                 <td>{c.cost}</td>
                 <td class="small">{ceEffectText(data, c, mlb)}</td>
               </tr>
@@ -84,28 +84,42 @@ export function CESettings({ data, s, update }) {
 // ---------------------------------------------------------------- 冠位从者
 
 export function GrandSettings({ data, s, update }) {
-  const [pick, setPick] = useState(null);
+  const [pick, setPick] = useState(null); // { k: 职阶, slot: 'grands' | 'grands2' }
   const keys = grandKeys(data);
+  const svOf = (id) => data.servants.find((x) => x.id === id);
+  const clear = (slot, key) => update((o) => { const g = { ...o[slot] }; delete g[key]; return { [slot]: g }; });
+  const slotView = (k, slot, label) => {
+    const sv = svOf(s[slot]?.[k.key]);
+    return (
+      <span class="row gap">
+        {label && <span class="muted small">{label}</span>}
+        {sv ? <span class="row gap"><Face sv={sv} size={32} />{svtName(sv)}</span> : <span class="muted">未设置</span>}
+        <button onClick={() => setPick({ k, slot })}>{sv ? '更换' : '选择'}</button>
+        {sv && <button class="ghost" onClick={() => clear(slot, k.key)}>清除</button>}
+      </span>
+    );
+  };
+  // EX 的两骑不能同职阶：选一骑时排除另一骑的职阶
+  const other = pick && svOf(s[pick.slot === 'grands' ? 'grands2' : 'grands']?.[pick.k.key]);
+  const otherCls = other && pick.k.ex ? classTraitOf(other, pick.k.allow) : null;
   return (
     <div>
-      <p class="muted small">为每个职阶（EX 分 EX Ⅰ、EX Ⅱ）指定你的冠位从者。设置后会一直沿用，冠位战时自动编入队伍，随时可以改。</p>
+      <p class="muted small">为每个职阶指定你的冠位从者，设置后一直沿用，随时可以改。EX Ⅰ、EX Ⅱ 各可以设两骑（不能同职阶）：你自己的这两骑可以同时编入队伍，但只有一骑有报酬提升位，计算前在关卡下面选这次用哪骑。冠位助战的两张礼装不受影响，和你自己的冠位从者同时生效。</p>
       <div class="grand-list">
-        {keys.map((k) => {
-          const sv = data.servants.find((x) => x.id === s.grands[k.key]);
-          return (
-            <div class="grand-row">
-              <span class="grand-name">{k.label}</span>
-              {sv ? <span class="row gap"><Face sv={sv} size={32} />{svtName(sv)}</span> : <span class="muted">未设置</span>}
-              <button onClick={() => setPick(k)}>{sv ? '更换' : '选择'}</button>
-              {sv && <button class="ghost" onClick={() => update((o) => { const g = { ...o.grands }; delete g[k.key]; return { grands: g }; })}>清除</button>}
-            </div>
-          );
-        })}
+        {keys.map((k) => (
+          <div class={'grand-row' + (k.ex ? ' ex' : '')}>
+            <span class="grand-name">{k.label}</span>
+            {k.ex ? (
+              <div class="grand-slots">{slotView(k, 'grands', '第 1 骑')}{slotView(k, 'grands2', '第 2 骑')}</div>
+            ) : slotView(k, 'grands')}
+          </div>
+        ))}
       </div>
       {pick && (
-        <ServantPickerModal title={`${pick.label} 的冠位从者`}
-          servants={data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!pick.allow || pick.allow.some((t) => sv.traits.includes(t))))}
-          onPick={(id) => update((o) => ({ grands: { ...o.grands, [pick.key]: id } }))}
+        <ServantPickerModal title={`${pick.k.label} 的冠位从者${pick.k.ex ? (pick.slot === 'grands' ? '（第 1 骑）' : '（第 2 骑）') : ''}`}
+          servants={data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!pick.k.allow || pick.k.allow.some((t) => sv.traits.includes(t)))
+            && sv.id !== other?.id && (otherCls == null || classTraitOf(sv, pick.k.allow) !== otherCls))}
+          onPick={(id) => update((o) => ({ [pick.slot]: { ...o[pick.slot], [pick.k.key]: id } }))}
           onClose={() => setPick(null)} />
       )}
     </div>
@@ -115,7 +129,7 @@ export function GrandSettings({ data, s, update }) {
 // ---------------------------------------------------------------- 候选从者（按关卡分类分别保存）
 
 export function CandidateSettings({ data, s, update, quest }) {
-  const cats = [{ key: 'ordeal', label: '白纸化地球' }, ...grandKeys(data).map((k) => ({ key: `grand:${k.key}`, label: `冠位研鑽戦 · ${k.label}`, allow: k.allow }))];
+  const cats = [{ key: 'ordeal', label: '白纸化地球' }, ...grandKeys(data).map((k) => ({ key: `grand:${k.key}`, label: `冠位研鑽戦 · ${k.label}`, allow: k.allow })), { key: 'general', label: '其他关卡' }];
   const [cat, setCat] = useState(questCategory(quest) ?? 'ordeal');
   const c = cats.find((x) => x.key === cat);
   const list = s.candidates[cat];

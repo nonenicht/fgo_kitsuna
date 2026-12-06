@@ -52,7 +52,8 @@ export function bruteForce(inp) {
     const supRec = (k, forms, assign, sup) => {
       if (k === supSlots) { finish(forms, assign, sup); return; }
       const lock = supLocks[k] ?? 'auto';
-      const opts = lock === 'auto' ? [null, ...inp.supAuto.filter((id) => !sup.includes(id))] : [lock];
+      // 助战两张礼装可以相同
+      const opts = lock === 'auto' ? [null, ...inp.supAuto] : [lock];
       for (const id of opts) { sup.push(id); supRec(k + 1, forms, assign, sup); sup.pop(); }
     };
     const finish = (forms, assign, sup) => {
@@ -74,7 +75,7 @@ export function bruteForce(inp) {
     const team = [...forced, ...sub];
     const units = hasSupport ? team.map((id) => ({ id })) : [...team.map((id) => ({ id })), { support: true }];
     if (units.length > empties.length) continue;
-    if (lockedIds.length + team.length > 5) continue;
+    if (lockedIds.length + team.length > Math.min(5, inp.maxOwn ?? 5)) continue;
     // 放进空格：只关心前排/后排，所以按“每个单位选一个空格”的组合枚举，去掉同排内的排列
     const place = (k, used, cells) => {
       if (k === units.length) { tryLayout(cells); return; }

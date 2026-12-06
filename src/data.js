@@ -2,10 +2,13 @@
 //   网页版：直接读同一站点的 data/data.json（GitHub Pages 每天重新发布，打开就是最新）。
 //   Tauri 客户端：先用本地缓存（或安装包里自带的数据）启动，再到 GitHub Pages 检查 version.json，
 //                有新版本就下载、缓存并切换（SPEC 第 2 节、10.6）。
+import { summarizeRestrictions } from './core/quest.js';
+
 export const REPO = import.meta.env.VITE_GITHUB_REPO || ''; // 形如 owner/fgo_kitsuna，CI 构建时注入
 export const IS_TAURI = typeof window !== 'undefined' && !!(window.__TAURI_INTERNALS__ || window.__TAURI__);
 export const REMOTE_BASE = REPO ? `https://${REPO.split('/')[0].toLowerCase()}.github.io/${REPO.split('/')[1]}/data/` : '';
 const CACHE_KEY = 'fgo-kitsuna:data';
+const ATLAS = 'https://api.atlasacademy.io';
 
 async function fetchJson(url) {
   const res = await fetch(url, { cache: 'no-cache' });
@@ -13,8 +16,34 @@ async function fetchJson(url) {
   return res.json();
 }
 
-function readCache() {
-  try { const t = localStorage.getItem(CACHE_KEY); return t ? JSON.parse(t) : null; } catch { return null; }
+// 客户端缓存的数据有好几 MB，放 IndexedDB（localStorage 只有 5MB 左右）
+function idb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('fgo-kitsuna', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbGet(key) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const r = db.transaction('kv').objectStore('kv').get(key);
+    r.onsuccess = () => resolve(r.result ?? null);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function idbSet(key, value) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function readCache() {
+  try { return await idbGet(CACHE_KEY); } catch { return null; }
 }
 
 function newer(a, b) {
@@ -25,7 +54,8 @@ function newer(a, b) {
 export async function loadInitialData() {
   const bundled = await fetchJson('./data/data.json');
   if (!IS_TAURI) return bundled;
-  const cached = readCache();
+  localStorage.removeItem(CACHE_KEY); // 旧版本放在 localStorage 里的缓存
+  const cached = await readCache();
   return newer(cached, bundled) ? cached : bundled;
 }
 
@@ -36,7 +66,7 @@ export async function checkDataUpdate(current) {
   if (v.version === current.version) return null;
   const data = await fetchJson(REMOTE_BASE + 'data.json');
   if (!newer(data, current)) return null;
-  try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch { /* 空间不够就只用这一次 */ }
+  try { await idbSet(CACHE_KEY, data); } catch { /* 存不下就只用这一次 */ }
   return data;
 }
 
@@ -59,4 +89,19 @@ export function openExternal(url) {
   const opener = window.__TAURI__?.opener;
   if (opener?.openUrl) opener.openUrl(url);
   else window.open(url, '_blank', 'noopener');
+}
+
+// 关卡编成限制：数据里没有预先取到的，选中时现场向 Atlas 取，结果存在本机
+const RESTR_KEY = 'fgo-kitsuna:restr2'; // 简表格式改过就换个键
+export function cachedRestr() {
+  try { return JSON.parse(localStorage.getItem(RESTR_KEY) ?? '{}'); } catch { return {}; }
+}
+export async function fetchQuestRestr(id, phase) {
+  const res = await fetch(`${ATLAS}/nice/JP/quest/${id}/${phase}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const r = summarizeRestrictions(await res.json());
+  const all = cachedRestr();
+  all[`${id}/${phase}`] = r;
+  try { localStorage.setItem(RESTR_KEY, JSON.stringify(all)); } catch { /* 忽略 */ }
+  return r;
 }

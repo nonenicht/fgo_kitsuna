@@ -1,43 +1,68 @@
 import { grandLabel } from '../core/input.js';
 import { useState } from 'preact/hooks';
 import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className } from './common.jsx';
-import { isOwnedSvt, svtAllowed } from '../core/input.js';
+import { isOwnedSvt, svtAllowed, activeGrand, isExGrand } from '../core/input.js';
+import { phaseOf } from '../core/quest.js';
+import { QuestBrowser, questStatus, questName, warName, spotName } from './quests.jsx';
 
-// ---------------------------------------------------------------- 关卡选择（按类型、职阶、难度分组）
+// ---------------------------------------------------------------- 关卡选择
+// 常用的（白纸化地球、冠位战）用下拉框；其余的用搜索框或“浏览全部关卡”
 
-export function QuestPicker({ data, value, onChange }) {
+export function QuestPicker({ data, value, phase, onChange }) {
+  const [browse, setBrowse] = useState(null); // null 关着；字符串 = 打开时带的关键词
   const ordeal = data.quests.filter((q) => q.kind === 'ordeal');
   const grand = data.quests.filter((q) => q.kind === 'grand');
   const lvOrder = (lv) => ['90++', '90★', '90★★', '90★★★'].indexOf(lv);
   const ordealLvs = [...new Set(ordeal.map((q) => q.lv))].sort((a, b) => lvOrder(a) - lvOrder(b));
   const grandGroups = [...new Set(grand.map((q) => q.group))].sort((a, b) => grandOrder(a) - grandOrder(b));
   const q = data.quests.find((x) => x.id === value);
+  const ph = q ? phaseOf(q, phase) : null;
+  const st = q ? questStatus(q) : null;
   return (
     <div class="quest-picker">
-      <select value={value ?? ''} onChange={(e) => onChange(e.currentTarget.value ? +e.currentTarget.value : null)}>
-        <option value="">— 请选择关卡 —</option>
-        {ordealLvs.map((lv) => {
-          const qs = ordeal.filter((x) => x.lv === lv);
-          return (
-            <optgroup label={`白纸化地球 · Lv${lv}（基础羁绊 ${qs[0].bond}）`}>
-              {qs.map((x) => <option value={x.id}>{x.group} · {x.cn ?? x.jp}</option>)}
-            </optgroup>
-          );
-        })}
-        {grandGroups.map((g) => {
-          const qs = grand.filter((x) => x.group === g);
-          return (
-            <optgroup label={`冠位研鑽戦 · ${grandLabel(g)}`}>
-              {qs.map((x) => <option value={x.id}>{shortGrandName(x)} · Lv{x.lv}（基础羁绊 {x.bond}）</option>)}
-            </optgroup>
-          );
-        })}
-      </select>
+      <div class="row gap wrap">
+        <select value={value ?? ''} onChange={(e) => onChange(e.currentTarget.value ? +e.currentTarget.value : null, null)}>
+          <option value="">— 常用关卡 —</option>
+          {q && !q.kind && (
+            <optgroup label="当前选择"><option value={q.id}>{questName(q)}</option></optgroup>
+          )}
+          {ordealLvs.map((lv) => {
+            const qs = ordeal.filter((x) => x.lv === lv);
+            return (
+              <optgroup label={`白纸化地球 · Lv${lv}（基础羁绊 ${qs[0].bond}）`}>
+                {qs.map((x) => <option value={x.id}>{x.group} · {x.cn ?? x.jp}</option>)}
+              </optgroup>
+            );
+          })}
+          {grandGroups.map((g) => {
+            const qs = grand.filter((x) => x.group === g);
+            return (
+              <optgroup label={`冠位研鑽戦 · ${grandLabel(g)}`}>
+                {qs.map((x) => <option value={x.id}>{shortGrandName(x)} · Lv{x.lv}（基础羁绊 {x.bond}）</option>)}
+              </optgroup>
+            );
+          })}
+        </select>
+        {/* 点一下打开搜索窗口，在窗口里输入（这样中文、日文输入法也能正常用） */}
+        <input type="search" class="quest-search" placeholder="🔍 搜索全部关卡（日文 / 中文）" value="" readOnly
+          onFocus={(e) => { e.currentTarget.blur(); setBrowse(''); }} onClick={() => setBrowse('')} />
+        <button onClick={() => setBrowse('')}>浏览全部关卡</button>
+      </div>
       {q && (
         <div class="muted small">
-          {q.cn ?? q.jp}（{q.jp}）· 基础羁绊 <b>{q.bond}</b> · {q.ap} AP
+          {q.cn ?? q.jp}{q.cn && `（${q.jp}）`} · {warName(data, q.w)}{spotName(data, q.s) && ` · ${spotName(data, q.s)}`}
+          {' · '}基础羁绊 <b>{ph[1]}</b>{q.ap ? ` · ${q.ap} AP` : ''} · <span class={st.open ? '' : 'warn'}>{st.text}</span>
           {q.kind === 'grand' && ' · 冠位戴冠戦：己方冠位从者多一个报酬提升位'}
+          {q.ph.length > 1 && (
+            <label class="ml">阶段 <select value={ph[0]} onChange={(e) => onChange(q.id, +e.currentTarget.value)}>
+              {q.ph.map(([p, b]) => <option value={p}>第 {p} 阶段（羁绊 {b}）</option>)}
+            </select></label>
+          )}
         </div>
+      )}
+      {browse !== null && (
+        <QuestBrowser data={data} initialQuery={browse} onClose={() => setBrowse(null)}
+          onPick={(id, p) => { onChange(id, p); setBrowse(null); }} />
       )}
     </div>
   );
@@ -55,22 +80,22 @@ const grandOrder = (jp) => { const i = GRAND_ORDER.indexOf(jp); return i < 0 ? 9
 // 冠位职阶键 → 显示名（从关卡数据里取）
 export function grandKeys(data) {
   const m = new Map();
-  for (const q of data.quests) if (q.grand) m.set(q.grand.key, { key: q.grand.key, jp: q.grand.label, label: grandLabel(q.grand.label), allow: q.allow });
+  for (const q of data.quests) if (q.grand) m.set(q.grand.key, { key: q.grand.key, jp: q.grand.label, label: grandLabel(q.grand.label), allow: q.allow, ex: isExGrand(q.grand.label) });
   return [...m.values()].sort((a, b) => grandOrder(a.jp) - grandOrder(b.jp));
 }
 
 // ---------------------------------------------------------------- 6 格编队
 
-export function TeamGrid({ data, s, update, quest }) {
+export function TeamGrid({ data, s, update, quest, restr }) {
   const [picker, setPicker] = useState(null); // {type:'svt'|'ce', cell, slot}
   const grandQuest = quest?.kind === 'grand';
-  const grandId = grandQuest ? s.grands[quest.grand.key] : null;
+  const grandId = grandQuest ? activeGrand(s, quest) : null;
   const cells = s.cells.slice(0, 6);
   while (cells.length < 6) cells.push(null);
   const setCell = (i, c) => update((o) => { const cs = o.cells.slice(); while (cs.length < 6) cs.push(null); cs[i] = c; return { cells: cs }; });
   const hasSupport = cells.some((c) => c?.kind === 'support');
   const supSlots = grandQuest && s.grandSupport2 ? 2 : 1;
-  const eligible = data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!quest || svtAllowed(quest, sv)) && !cells.some((c) => c?.kind === 'own' && c.id === sv.id));
+  const eligible = data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!quest || svtAllowed(quest, sv, restr)) && !cells.some((c) => c?.kind === 'own' && c.id === sv.id));
 
   const renderCell = (c, i) => {
     const mode = c ? c.kind : 'empty';

@@ -15,6 +15,9 @@
 //                    { kind:'own', id, form, ces:[c1, c2] }   指定己方从者；form 为形态下标或 null（自动）；
 //                                                    c 为礼装 id、'auto'（程序选）或 null（不带）；c2 是冠位从者的报酬提升位
 //                    { kind:'support', ces:[c1, c2] }         助战位，c 同上
+//                    { kind:'npc' }                            关卡固定的 NPC 占着（不获得羁绊、不算 cost）
+//   maxOwn         己方从者最多几骑（关卡限制；缺省 5）
+//   supportRow     助战必须在 'front' / 'back'（关卡限制；缺省不限）
 //   supportSlots   助战礼装数（1，冠位战里助战是冠位从者时为 2）
 //   ownAuto        程序可以给己方选的礼装 id（持有、是羁绊礼装、没有被锁定在格子里）
 //   supAuto        程序可以给助战选的礼装 id
@@ -99,6 +102,7 @@ function prepare(inp) {
   inp.cells.forEach((c, i) => {
     const row = i < 3 ? 'front' : 'back';
     if (!c) { if (row === 'front') freeFront++; else freeBack++; return; }
+    if (c.kind === 'npc') return;
     if (c.kind === 'support') { P.supportCell = { row, ces: c.ces ?? [] }; return; }
     P.locked.push({ id: c.id, cell: i, row, ces: c.ces ?? ['auto', 'auto'] });
   });
@@ -114,7 +118,9 @@ function prepare(inp) {
     if (freeFront > 0) P.supportOptions.push({ row: 'front', ff: freeFront - 1, fb: freeBack });
     if (freeBack > 0) P.supportOptions.push({ row: 'back', ff: freeFront, fb: freeBack - 1 });
   }
-  if (!P.supportOptions.length) return { error: '没有空位放助战' };
+  if (inp.supportRow) P.supportOptions = P.supportOptions.filter((o) => o.row === inp.supportRow);
+  if (!P.supportOptions.length) return { error: inp.supportRow ? `助战必须在${inp.supportRow === 'front' ? '前' : '后'}排，但那里没有空位` : '没有空位放助战' };
+  if (P.locked.length > (inp.maxOwn ?? 5)) return { error: `这个关卡己方从者最多 ${inp.maxOwn} 骑` };
 
   // 锁定的礼装（己方）
   P.lockedOwnCE = [];   // [{id, eff, wearer, cost(若在普通位)}]
@@ -155,9 +161,9 @@ function prepare(inp) {
     else if (c != null) P.supFixed.push({ id: c, eff: P.supEff[c] });
   }
   P.supAutoSlots = supAutoSlots;
+  // 助战礼装是好友的：可以和己方礼装相同；冠位助战的两张也可以是同一张礼装
   const supClasses = new Map();
   for (const id of inp.supAuto ?? []) {
-    if (P.supFixed.some((f) => String(f.id) === String(id))) continue;
     const e = P.supEff[id];
     if (!e || e.to === 'self') continue; // 助战本人不获得羁绊，只对自己生效的没有用
     const key = [e.kind, e.v, e.ci].join('|');
@@ -177,7 +183,7 @@ function prepare(inp) {
   }
   P.allPool = [...(inp.pool ?? [])].filter((id) => !P.locked.some((l) => l.id === id) && !P.forced.includes(id));
   P.atoms = reduceAtoms([...atoms.values()], 5);
-  P.maxTeam = 5;
+  P.maxTeam = Math.min(5, inp.maxOwn ?? 5);
   return P;
 }
 
@@ -217,7 +223,7 @@ function enumerateSupport(P, sup, cb) {
   const pick = [];
   const rec = (i, left) => {
     if (left === 0 || i === cls.length) { cb({ sup, classes: pick.slice() }); return; }
-    const maxC = Math.min(left, cls[i].ids.length);
+    const maxC = left; // 同一类可以重复取（两张同样的礼装）
     for (let c = maxC; c >= 0; c--) {
       if (c) pick.push([i, c]);
       rec(i + 1, left - c);
@@ -766,11 +772,15 @@ function materialize(P, inp, r) {
   const supCEs = [];
   for (const [ci, c] of r.supPick) {
     const cls = P.supClasses[ci];
-    for (let k = 0; k < c; k++) supCEs.push({ id: cls.ids[k], alts: cls.ids.slice(c) });
+    for (let k = 0; k < c; k++) {
+      const id = cls.ids[k % cls.ids.length];
+      supCEs.push({ id, alts: cls.ids.filter((x) => x !== id) });
+    }
   }
   // 3. 分配礼装到格子：只给自己的给 selfBonus 对应的人；报酬位放最贵的
   const cells = Array(6).fill(null);
   const altInfo = Array(6).fill(null);
+  inp.cells.forEach((c, i) => { if (c?.kind === 'npc') cells[i] = c; }); // 关卡固定的 NPC
   // 先放锁定的
   for (const l of P.locked) {
     const m = members.find((x) => x.id === l.id);

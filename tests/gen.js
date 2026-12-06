@@ -62,7 +62,13 @@ export function randomInstance(seed) {
     targetId = ids.find((id) => servants[id].b15 !== 1) ?? ids[0];
     if (!cells.some((c) => c?.id === targetId) && !forced.includes(targetId)) forced.push(targetId);
   }
+  // 关卡限制：NPC 占格、己方从者数上限、助战必须在某一排
+  let maxOwn, supportRow;
+  if (r() < 0.15) { const empty = cells.map((c, i) => (c ? -1 : i)).filter((i) => i >= 0); if (empty.length > 2) cells[pick(empty)] = { kind: 'npc' }; }
+  if (r() < 0.2) maxOwn = 1 + Math.floor(r() * 4);
+  if (r() < 0.2) supportRow = r() < 0.7 ? 'front' : 'back';
   return {
+    maxOwn, supportRow,
     base: pick([2636, 3164, 3797, 4748]), grandQuest, grandId, costLimit: 15 + Math.floor(r() * 50),
     mode, targetId, topN: 3, servants, ceCost, ceEff, supEff, cells,
     supportSlots: grandQuest && r() < 0.5 ? 2 : 1,

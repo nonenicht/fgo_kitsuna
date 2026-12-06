@@ -37,6 +37,8 @@ export function ceEffect(ce, mlb, asSupport) {
 //      servants / ceEff / supEff / grandId
 // layout.cells: 长度 6，下标 0–2 前排、3–5 后排；每格为
 //   null | { kind:'own', id, form, ces:[普通位礼装 id|null, 报酬位礼装 id|null] } | { kind:'support', ces:[id|null, id|null] }
+//   | { kind:'npc' }（关卡固定的 NPC 占着这一格，不获得羁绊）
+// 关卡限制：inp.maxOwn 己方从者最多几骑；inp.supportRow 助战必须在 'front' / 'back'
 export function evaluateLayout(inp, layout) {
   const cells = layout.cells;
   const own = [];
@@ -46,11 +48,13 @@ export function evaluateLayout(inp, layout) {
     if (!c) return;
     const row = i < 3 ? 'front' : 'back';
     if (c.kind === 'support') { supportRow = row; for (const id of c.ces ?? []) if (id != null) supCEs.push(id); }
-    else own.push({ ...c, row });
+    else if (c.kind === 'own') own.push({ ...c, row });
   });
   const problems = [];
   if (supportRow == null) problems.push('没有助战');
   if (cells.filter((c) => c?.kind === 'support').length > 1) problems.push('助战多于 1 个');
+  if (own.length > (inp.maxOwn ?? 5)) problems.push(`己方从者超过 ${inp.maxOwn} 骑`);
+  if (inp.supportRow && supportRow && supportRow !== inp.supportRow) problems.push(`助战必须在${inp.supportRow === 'front' ? '前' : '后'}排`);
 
   // 所有生效的礼装效果：[{eff, wearer}]
   const effs = [];

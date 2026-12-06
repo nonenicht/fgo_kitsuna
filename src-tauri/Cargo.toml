@@ -1,6 +1,6 @@
 [package]
 name = "fgo-kitsuna"
-version = "0.1.0"
+version = "0.1.1"
 description = "FGO 羁绊配队计算器（日服）"
 edition = "2021"
 

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { summarizeRestrictions } from '../src/core/quest.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE_DIR = path.join(ROOT, '.cache');
@@ -74,6 +75,9 @@ function buildCEs(equips, ceNames) {
   for (const e of equips) {
     if (!(e.collectionNo > 0)) continue;
     const ce = { id: e.id, no: e.collectionNo, jp: e.name, cost: e.cost, r: e.rarity };
+    // 卡面：界面按固定规律拼地址，只有不符合规律的才记下来
+    const img = e.extraAssets?.charaGraph?.equip?.[e.id];
+    if (img && img !== `https://static.atlasacademy.io/JP/CharaGraph/${e.id}/${e.id}a.png`) ce.img = img;
     const cn = ceNames[e.name]?.CN; if (cn && cn !== e.name) ce.cn = cn;
     let base = null, mlb = null;
     for (const sk of e.skills ?? []) {
@@ -100,6 +104,10 @@ function buildCEs(equips, ceNames) {
 }
 
 // ---------- 从者 ----------
+// 天地人属性 → 特性 id
+const ATTRIBUTE_TRAIT = { sky: 200, earth: 201, human: 202, star: 203, beast: 204 };
+const ATTRIBUTE_TRAITS = new Set(Object.values(ATTRIBUTE_TRAIT));
+
 function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames, relevant) {
   const basicById = new Map(basic.map((s) => [s.id, s]));
   const wikiByNo = new Map(wikiSvts.map((w) => [w.collectionNo, w]));
@@ -109,8 +117,9 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
     const base = s.traits.map((t) => t.id);
     // 永久追加的特性（traitAdd：无 eventId、无条件）
     const addAll = [], addByLimit = {};
+    const evTraits = new Set(); // 活动期间追加的特性：不影响羁绊礼装，只用来判断活动关卡的编成限制（如“西洋限定”）
     for (const ta of s.traitAdd ?? []) {
-      if (ta.eventId) continue;
+      if (ta.eventId) { ta.trait.forEach((t) => evTraits.add(t.id)); continue; }
       const ids = ta.trait.map((t) => t.id);
       if (ta.condType !== 'none') {
         if (ids.some((id) => relevant.has(id))) warn(`No.${s.collectionNo} 有带条件(${ta.condType})的追加特性涉及羁绊礼装：${ids}`);
@@ -123,14 +132,22 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
     const asc = s.ascensionAdd?.individuality?.ascension ?? {};
     const cos = s.ascensionAdd?.individuality?.costume ?? {};
     const bsc = basicById.get(s.id);
+    // 按再临/灵衣改变的天地人属性（ascensionAdd.attribute）。Atlas 的特性列表里不会跟着改，
+    // 但游戏结算时按改后的属性算（实测：Ｕ－オルガマリー 第 3 阶段起是“人”，「异星之神」的“星”不再生效）
+    const ascAttr = s.ascensionAdd?.attribute?.ascension ?? {};
+    const cosAttr = s.ascensionAdd?.attribute?.costume ?? {};
+    const withAttr = (traits, attr) => {
+      if (!attr || !(attr in ATTRIBUTE_TRAIT)) return traits;
+      return [...traits.filter((x) => !ATTRIBUTE_TRAITS.has(x)), ATTRIBUTE_TRAIT[attr]];
+    };
     const forms = [];
     for (let lc = 0; lc <= 4; lc++) {
-      const t = asc[lc]?.length ? asc[lc].map((x) => x.id) : base;
+      const t = withAttr(asc[lc]?.length ? asc[lc].map((x) => x.id) : base, ascAttr[lc]);
       forms.push({ label: `再临${lc}`, lc, traits: [...t, ...addAll, ...(addByLimit[lc] ?? [])] });
     }
     for (const [cid, c] of Object.entries(bsc?.costume ?? {})) {
       if (!c.shortName) continue; // shortName 为空的是灵基阶段的战斗形象，不是灵衣（SPEC 3.2）
-      const t = cos[cid]?.length ? cos[cid].map((x) => x.id) : base;
+      const t = withAttr(cos[cid]?.length ? cos[cid].map((x) => x.id) : base, cosAttr[cid]);
       const cn = costumeNames[c.shortName]?.CN;
       forms.push({ label: `灵衣：${cn || c.shortName}`, costume: +cid, traits: [...t, ...addAll] });
     }
@@ -142,7 +159,7 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       if (!groups.has(key)) groups.set(key, { t: rel, labels: [] });
       groups.get(key).labels.push(f.label);
     }
-    const allTraits = new Set([...base, ...addAll]);
+    const allTraits = new Set([...base, ...addAll, ...forms.flatMap((f) => f.traits)]); // 编成限制要用到任意特性
     const w = wikiByNo.get(s.collectionNo);
     const cnShort = svtNames[s.name]?.CN;
     const sv = {
@@ -151,9 +168,10 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       attr: s.attribute,
       align: base.filter((x) => x >= 300 && x < 320),
       gender: base.includes(1) ? 'm' : base.includes(2) ? 'f' : 'o',
-      traits: [...allTraits].filter((x) => x < 1000 || relevant.has(x)).sort((a, b) => a - b),
+      traits: [...allTraits].sort((a, b) => a - b),
       forms: [...groups.values()].map((g) => ({ label: compressLabels(g.labels), t: g.t })),
       face: s.extraAssets?.faces?.ascension?.['1'] ?? null,
+      ...(evTraits.size ? { evTraits: [...evTraits].sort((a, b) => a - b) } : {}),
     };
     if (w?.mcLink) sv.mc = w.mcLink;
     if (cnShort && cnShort !== s.name) sv.cn = cnShort;
@@ -178,42 +196,150 @@ function compressLabels(labels) {
   return [...parts, ...rest].join(' / ');
 }
 
-// ---------- 关卡（SPEC 第 9 节） ----------
-async function buildQuests(wars, questNames, warNames, spotNames) {
-  const picks = [];
-  for (const w of wars) {
-    const isOrdeal = w.id === 401;
-    const isGrand = /^冠位戴冠戦/.test(w.name) && w.id >= 8396 && w.id <= 8412;
-    if (!isOrdeal && !isGrand) continue;
-    for (const s of w.spots) for (const q of s.quests) {
-      if (q.consume !== 40 || q.afterClear !== 'repeatLast') continue;
-      if (isGrand && !/冠位研鑽戦/.test(q.name)) continue;
-      picks.push({ w, q, kind: isOrdeal ? 'ordeal' : 'grand' });
-    }
+// ---------- 关卡 ----------
+// 全部关卡（用户 2026-12-06：数据里的全部，包括一次性的和已经关闭的）。
+// 每个阶段的基础羁绊：Atlas 的关卡阶段搜索接口按类型一次取完；搜索漏掉的阶段单独取。
+// 编成限制只能一个个阶段取：生成数据时只取“现在开放、可以反复打”的关卡和白纸化地球、冠位战，
+// 其余的由界面在用户选中时现场取（Atlas 允许跨域）。
+const QUEST_TYPES = ['main', 'free', 'event', 'friendship', 'warBoard', 'autoExecute'];
+const GRAND_WARS = (w) => /^冠位戴冠戦/.test(w.name) && w.id >= 8396 && w.id <= 8412;
+
+function warCategory(w) {
+  if (w.id < 1000 || (w.id >= 11000 && w.id < 100000)) return 'main';
+  if (w.id < 2000) return 'other';
+  return 'event';
+}
+
+async function buildQuests(wars, names) {
+  const { questNames, warNames, spotNames, eventNames } = names;
+  const now = Date.now() / 1000;
+  // 1. 各阶段的基础羁绊
+  const bondOf = new Map();
+  for (const t of QUEST_TYPES) {
+    const list = await fetchJson(`${ATLAS}/basic/JP/quest/phase/search?type=${t}&limit=100000`, `phases/${t}.json`);
+    for (const p of list) bondOf.set(`${p.id}/${p.phase}`, p.bond);
   }
-  const details = await mapLimit(picks, 4, ({ q }) => fetchJson(`${ATLAS}/nice/JP/quest/${q.id}/${q.phases.at(-1)}`, `quest/${q.id}.json`));
-  const seen = new Map();
-  const out = [];
-  picks.forEach(({ w, q, kind }, i) => {
-    const d = details[i];
-    const restr = d.restrictions ?? [];
-    const allow = restr.find((r) => r.restriction.type === 'individuality')?.restriction.targetVals ?? null;
-    const grandCls = restr.find((r) => r.restriction.type === 'myGrandSvt')?.restriction.targetVals ?? null;
-    const key = [kind, q.name, d.bond, JSON.stringify(allow), JSON.stringify(grandCls)].join('|');
-    if (seen.has(key)) { seen.get(key).alt.push(q.id); return; }
-    const warLabel = w.longName.split('\n').at(-1);
-    const qq = {
-      id: q.id, kind, jp: q.name.trim(), lv: q.recommendLv, ap: q.consume, bond: d.bond,
-      group: kind === 'grand' ? warLabel : (spotNames[q.spotName]?.CN || q.spotName),
-      groupJp: kind === 'grand' ? warLabel : q.spotName,
-      alt: [],
-    };
-    const cn = questNames[q.name]?.CN ?? questNames[q.name.trim()]?.CN; if (cn) qq.cn = cn;
-    if (allow) qq.allow = allow;
-    if (grandCls) qq.grand = { key: grandCls.slice().sort((a, b) => a - b).join(','), label: warLabel };
-    seen.set(key, qq);
-    out.push(qq);
+  // 2. 需要取详细数据（编成限制）的阶段
+  const need = new Map(); // "id/phase" → { q, phase }
+  const special = new Map(); // quest id → 'ordeal' | 'grand'
+  for (const w of wars) for (const sp of w.spots) for (const q of sp.quests) {
+    const last = q.phases.at(-1);
+    if (last == null) continue;
+    let kind = null;
+    if (w.id === 401 && q.consume === 40 && q.afterClear === 'repeatLast') kind = 'ordeal';
+    if (GRAND_WARS(w) && /冠位研鑽戦/.test(q.name) && q.consume === 40 && q.afterClear === 'repeatLast') kind = 'grand';
+    if (kind) special.set(q.id, kind);
+    const openNow = q.openedAt <= now && now < q.closedAt;
+    const repeatable = q.afterClear === 'repeatLast' || q.afterClear === 'resetInterval';
+    if (kind || (openNow && repeatable)) need.set(`${q.id}/${last}`, { q, phase: last });
+    for (const p of q.phases) if (!bondOf.has(`${q.id}/${p}`)) need.set(`${q.id}/${p}`, { q, phase: p });
+  }
+  console.log(`  阶段羁绊 ${bondOf.size} 条；逐个取详细数据 ${need.size} 个阶段…`);
+  const keys = [...need.keys()];
+  const details = new Map();
+  let done = 0;
+  await mapLimit(keys, 4, async (k) => {
+    const { q, phase } = need.get(k);
+    try {
+      details.set(k, await fetchJson(`${ATLAS}/nice/JP/quest/${q.id}/${phase}`, `quest/${q.id}_${phase}.json`));
+    } catch (e) {
+      warn(`关卡 ${q.id} 第 ${phase} 阶段取不到：${e.message}`);
+    }
+    if (++done % 200 === 0) console.log(`  … ${done}/${keys.length}`);
   });
+  for (const [k, d] of details) if (!bondOf.has(k)) bondOf.set(k, d.bond ?? 0);
+
+  // 3. 组装
+  const cnOf = (map, jp) => { const v = map[jp] ?? map[jp?.trim()]; return v?.CN && v.CN !== jp ? v.CN : undefined; };
+  const warsOut = {}, spotsOut = {};
+  const out = [];
+  const seenSpecial = new Map(); // 冠位战里 AP 版和消耗道具版等重复关卡合并
+  let skipped = 0;
+  for (const w of wars) {
+    const warLabel = w.longName.split('\n').at(-1);
+    for (const sp of w.spots) for (const q of sp.quests) {
+      const ph = q.phases.map((p) => [p, bondOf.get(`${q.id}/${p}`) ?? 0]).filter(([, b]) => b > 0);
+      if (!ph.length) { skipped++; continue; }
+      const last = ph.at(-1);
+      const qq = {
+        id: q.id, w: w.id, s: sp.id, t: q.type, jp: q.name.trim(), ap: q.consume, lv: q.recommendLv,
+        ac: q.afterClear, o: q.openedAt, c: q.closedAt, ph, bond: last[1],
+      };
+      const cn = cnOf(questNames, q.name); if (cn) qq.cn = cn;
+      // 预先取到的编成限制
+      for (const [p] of ph) {
+        const d = details.get(`${q.id}/${p}`);
+        if (d) (qq.r ??= {})[p] = summarizeRestrictions(d);
+      }
+      const kind = special.get(q.id);
+      if (kind) {
+        const rs = qq.r?.[last[0]] ?? {};
+        const allow = rs.allow?.[0] ?? null;
+        const key = [kind, q.name, last[1], JSON.stringify(allow), JSON.stringify(rs.grand ?? null)].join('|');
+        if (seenSpecial.has(key)) {
+          const m = seenSpecial.get(key);
+          m.alt.push(q.id);
+          m.o = Math.min(m.o, q.openedAt); m.c = Math.max(m.c, q.closedAt); // 合并的几个版本里有一个开着就算开着
+          continue;
+        }
+        Object.assign(qq, {
+          kind, alt: [],
+          group: kind === 'grand' ? warLabel : (cnOf(spotNames, q.spotName) ?? q.spotName),
+          groupJp: kind === 'grand' ? warLabel : q.spotName,
+        });
+        if (allow) qq.allow = allow;
+        if (rs.grand) qq.grand = { key: rs.grand.slice().sort((x, y) => x - y).join(','), label: warLabel };
+        seenSpecial.set(key, qq);
+      }
+      out.push(qq);
+      if (!spotsOut[sp.id]) { spotsOut[sp.id] = { jp: sp.name }; const c = cnOf(spotNames, sp.name); if (c) spotsOut[sp.id].cn = c; }
+    }
+    const wjp = (w.longName || w.name).replace(/\n/g, ' ').trim();
+    warsOut[w.id] = { jp: wjp, cat: warCategory(w) };
+    const wcn = cnOf(warNames, w.longName) ?? cnOf(warNames, w.name) ?? cnOf(eventNames, w.eventName);
+    if (wcn) warsOut[w.id].cn = wcn.replace(/\n/g, ' ');
+  }
+  console.log(`  关卡 ${out.length} 个（没有羁绊的 ${skipped} 个不收）`);
+  return { quests: out, wars: warsOut, spots: spotsOut };
+}
+
+// ---------- 搜索用：日文汉字 → 简体字 ----------
+// 用 OpenCC（Apache-2.0）的字表：日文新字体 → 繁体（JPShinjitaiCharacters），繁体 → 简体（TSCharacters）。
+// 只收关卡、章节、地点名里出现过、而且转换后不一样的字。结果是一串“日简日简…”的字符对。
+const OPENCC = 'https://raw.githubusercontent.com/BYVoid/OpenCC/master/data/dictionary';
+async function fetchText(url, cacheName) {
+  const file = path.join(CACHE_DIR, cacheName);
+  if (USE_CACHE && fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`下载失败 ${url}: HTTP ${res.status}`);
+  const text = await res.text();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  return text;
+}
+function parseOpenCC(text) {
+  const m = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || line.startsWith('#')) continue;
+    const [k, v] = line.split('\t');
+    if (k && v) m.set(k, v.split(' ')[0]);
+  }
+  return m;
+}
+async function buildCharMap(texts) {
+  const [jp2t, t2s] = await Promise.all([
+    fetchText(`${OPENCC}/JPShinjitaiCharacters.txt`, 'opencc/JPShinjitaiCharacters.txt').then(parseOpenCC),
+    fetchText(`${OPENCC}/TSCharacters.txt`, 'opencc/TSCharacters.txt').then(parseOpenCC),
+  ]);
+  const chars = new Set();
+  for (const t of texts) for (const ch of t ?? '') chars.add(ch);
+  let out = '';
+  for (const ch of chars) {
+    const trad = jp2t.get(ch) ?? ch;
+    const simp = t2s.get(trad) ?? trad;
+    if (simp !== ch && [...simp].length === 1) out += ch + simp;
+  }
+  console.log(`  搜索用日简对照 ${[...out].length / 2} 字`);
   return out;
 }
 
@@ -244,13 +370,23 @@ async function main() {
   for (const c of ces) for (const e of [c.bond?.base, c.bond?.mlb]) for (const g of e?.cond ?? []) g.forEach((t) => relevant.add(t));
   const servants = buildServants(nice, basic, wikiSvts, mapping.svt_names ?? {}, mapping.costume_names ?? {}, mapping.enums?.svt_class ?? {}, relevant);
   console.log('下载关卡详情…');
-  const quests = await buildQuests(wars, mapping.quest_names ?? {}, mapping.war_names ?? {}, mapping.spot_names ?? {});
+  const { quests, wars: warInfo, spots } = await buildQuests(wars, {
+    questNames: mapping.quest_names ?? {}, warNames: mapping.war_names ?? {}, spotNames: mapping.spot_names ?? {}, eventNames: mapping.event_names ?? {},
+  });
 
   const classNames = {};
   for (const [id, v] of Object.entries(mapping.enums?.svt_class ?? {})) classNames[id] = { cn: v.CN ?? v.JP, name: v.name };
   const traitNames = {};
-  for (const id of [...relevant, 300, 301, 302, 303, 304, 305, 306, 307, 308]) {
-    const t = mapping.trait?.[id]; if (t) traitNames[id] = t.CN ?? t.JP;
+  // 礼装条件、阵营，加上从者身上和编成限制里出现的全部特性（显示“只能编入：西洋”之类的说明要用）
+  const shownTraits = new Set([...relevant, 300, 301, 302, 303, 304, 305, 306, 307, 308]);
+  for (const sv of servants) sv.traits.forEach((t) => shownTraits.add(t));
+  for (const q of quests) for (const r of Object.values(q.r ?? {})) [...(r.allow ?? []).flat(), ...(r.deny ?? [])].forEach((t) => shownTraits.add(t));
+  // 中文名优先用 Chaldea 的；没有的用 Atlas 的英文名
+  const atlasTraits = await fetchJson(`${ATLAS}/export/JP/nice_trait.json`, 'nice_trait.json');
+  for (const id of shownTraits) {
+    const t = mapping.trait?.[id];
+    if (t) traitNames[id] = t.CN ?? t.JP;
+    else if (atlasTraits[id] && atlasTraits[id] !== 'unknown') traitNames[id] = atlasTraits[id];
   }
   // Chaldea 的特性表里没有的（个别从者专属特性）
   const EXTRA_TRAIT_NAMES = { 2801200: '所罗门' };
@@ -259,7 +395,8 @@ async function main() {
     if (traitNames[id] == null) warn(`特性 ${id} 没有中文名`);
   }
 
-  const body = { servants, ces, quests, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b) };
+  const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
+  const body = { servants, ces, quests, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), charMap };
   const version = crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 12);
   const data = { version, generatedAt: new Date().toISOString(), server: 'JP', warnings, ...body };
 

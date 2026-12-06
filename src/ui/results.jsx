@@ -1,19 +1,20 @@
 import { useState } from 'preact/hooks';
 import { evaluateLayout } from '../core/bond.js';
-import { Face, svtName, ceName, pct } from './common.jsx';
+import { Face, svtName, CEName, pct } from './common.jsx';
 
 export function Results({ data, run }) {
   if (!run) return null;
-  const { inp, res, teapot, quest } = run;
+  const { inp, res, teapot, quest, bond, phase, notes } = run;
   if (!res.results.length) {
     return <div class="card warn">没有找到满足条件的编队。请检查 cost 上限、锁定的格子和候选从者。{res.error ? `（${res.error}）` : ''}</div>;
   }
   return (
     <div>
       <div class="muted small">
-        {quest.cn ?? quest.jp} · 基础羁绊 {quest.bond}{teapot ? ' · 茶壶 ×2' : ''} · 用时 {(res.stats.ms / 1000).toFixed(2)} 秒
+        {quest.cn ?? quest.jp}{quest.ph?.length > 1 ? ` 第 ${phase} 阶段` : ''} · 基础羁绊 {bond}{teapot ? ' · 茶壶 ×2' : ''} · 用时 {(res.stats.ms / 1000).toFixed(2)} 秒
         {res.stats.timedOut ? ' · 超时，结果可能不是最优' : ''}
       </div>
+      {notes?.length > 0 && <div class="small restr">{notes.map((n) => <div>· {n}</div>)}</div>}
       {res.results.map((r, k) => <Plan data={data} inp={inp} r={r} rank={k + 1} teapot={teapot} />)}
     </div>
   );
@@ -24,6 +25,7 @@ function Plan({ data, inp, r, rank, teapot }) {
   const [swaps, setSwaps] = useState({});
   // 展开状态放在这里（下面的小组件每次渲染都是新函数，自己的 state 会被重置）
   const [openAlts, setOpenAlts] = useState({});
+  const [openCE, setOpenCE] = useState({});
   const layout = {
     cells: r.layout.cells.map((c, i) => {
       const id = swaps[i];
@@ -62,6 +64,7 @@ function Plan({ data, inp, r, rank, teapot }) {
 
   function ResultCell({ c, i, alt, row }) {
     if (!c) return <div class="cell empty"><span class="muted small">空</span></div>;
+    if (c.kind === 'npc') return <div class="cell npc"><span class="muted small">NPC（关卡固定）</span><b>{c.label}</b></div>;
     if (c.kind === 'support') {
       return (
         <div class="cell support">
@@ -102,15 +105,15 @@ function Plan({ data, inp, r, rank, teapot }) {
     return (
       <div class="ce-line small">
         {label && <span class="muted">{label}：</span>}
-        {ce ? <span title={ce.jp}>{ceName(ce)}</span> : <span class="muted">无</span>}
-        {alts?.length > 0 && <span class="muted">（可换成：{alts.slice(0, 3).map((x) => ceName(ceById(x))).join('、')}{alts.length > 3 ? ` 等 ${alts.length} 张` : ''}）</span>}
+        {ce ? <CEName ce={ce} /> : <span class="muted">无</span>}
+        {alts?.length > 0 && <span class="muted">（可换成：<CEList ids={alts} n={3} />）</span>}
       </div>
     );
   }
 
   function AltCEs({ lists }) {
     const all = [...new Set(lists.flat().filter((x) => x != null))];
-    return <div class="muted small">可换成：{all.slice(0, 4).map((x) => ceName(ceById(x))).join('、')}{all.length > 4 ? ` 等 ${all.length} 张` : ''}</div>;
+    return <div class="muted small">可换成：<CEList ids={all} n={4} /></div>;
   }
 
   // 等价从者：羁绊完全相同，只要 cost 放得下就能换（点一下换上，再点原来的换回）
@@ -140,6 +143,18 @@ function Plan({ data, inp, r, rank, teapot }) {
           </div>
         )}
       </div>
+    );
+  }
+
+  function CEList({ ids, n }) {
+    const key = ids.join(',');
+    const all = openCE[key];
+    const shown = all ? ids : ids.slice(0, n);
+    return (
+      <>
+        {shown.map((x, k) => <>{k > 0 && '、'}<CEName ce={ceById(x)} /></>)}
+        {ids.length > n && <button class="link" onClick={() => setOpenCE((o) => ({ ...o, [key]: !all }))}>{all ? '收起' : `等 ${ids.length} 张`}</button>}
+      </>
     );
   }
 }
