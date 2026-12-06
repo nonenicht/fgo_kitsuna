@@ -1,14 +1,5 @@
-# 旧版本归档
+# 历史版本
 
-使用当前版本请看[项目首页](../../README.md)、[数学算法](../mathematics.md)和[最新版下载](https://github.com/nonenicht/fgo_kitsuna/releases/latest)。
+[最新版下载](https://github.com/nonenicht/fgo_kitsuna/releases/latest) · [全部历史安装包](https://github.com/nonenicht/fgo_kitsuna/releases) · [源码标签](https://github.com/nonenicht/fgo_kitsuna/tags) · [更新记录](../../CHANGELOG.md)
 
-每个目录对应一个软件版本标签。未生成安装包的标签单独注明。源代码和下载包保留在原标签及 Releases，目录只收录导航和已经过时的独立文档。需求 V5、V7 与软件版本分别编号。跨版本资料按首次收录它们的发布版归档。
-
-|旧版本|当时的主要内容|
-|---|---|
-|[v0.2.3](./v0.2.3/README.md)|仅保留标签，Windows 路径测试未通过，未发布安装包|
-|[v0.2.2](./v0.2.2/README.md)|修复绊 15 剪枝，补充数学算法。抓取退出问题在 v0.2.4 修复|
-|[v0.2.1](./v0.2.1/README.md)|桌面版抓取账号、独立抓取工具、网页和引擎数据配对更新|
-|[v0.2.0](./v0.2.0/README.md)|首个集成战斗计算的 Windows 桌面版|
-|[v0.1.1](./v0.1.1/README.md)|补充关卡、编成限制、礼装卡面和冠位设置|
-|[v0.1.0](./v0.1.0/README.md)|初版羁绊计算器|
+旧需求、早期算法和测速报告保存在 [v0.2.4 历史快照](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/archive/README.md)。当前算法见[数学说明](../mathematics.md)。

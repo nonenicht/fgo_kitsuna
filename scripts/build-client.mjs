@@ -135,7 +135,7 @@ const mitmInternal = fs.existsSync(path.join(mitmDir, '_internal'));
 console.log('  mitmproxy：' + mitmDir + (mitmInternal ? '（安装版，带 _internal）' : '（单文件版）'));
 function putCapture(dest) {
   fs.mkdirSync(path.join(dest, 'mitmproxy'), { recursive: true });
-  for (const f of ['capture.ps1', 'CaptureJob.cs', 'kitsuna_capture.py']) fs.copyFileSync(r('tools', 'capture', f), path.join(dest, f));
+  for (const f of ['capture.ps1', 'CaptureJob.cs', 'kitsuna_capture.py', 'repair-network.cmd']) fs.copyFileSync(r('tools', 'capture', f), path.join(dest, f));
   fs.copyFileSync(path.join(mitmDir, 'mitmdump.exe'), path.join(dest, 'mitmproxy', 'mitmdump.exe'));
   if (mitmInternal) fs.cpSync(path.join(mitmDir, '_internal'), path.join(dest, 'mitmproxy', '_internal'), { recursive: true });
   fs.copyFileSync(r('tools', 'capture', 'mitmproxy-LICENSE.txt'), path.join(dest, 'mitmproxy', 'LICENSE.txt'));

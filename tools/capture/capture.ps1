@@ -14,7 +14,7 @@ Kitsuna 账号抓取（日服，Windows + MuMu 模拟器）
   1. 用 mitmproxy 当代理，只拦截游戏服务器（fate-go.jp）的连接，其他连接原样放行。
   2. 用 root 把 mitmproxy 的证书临时“盖”在系统证书目录上（内存里的 tmpfs，不改系统盘，重启模拟器就没了）。
   3. 把模拟器的代理指向电脑上的 mitmproxy，重启 FGO。你登录到主界面，插件就把登录数据存下来。
-  4. 结束时（包括出错、按 Ctrl+C）一定会：关掉代理、拿掉证书、停掉 mitmproxy。
+  4. 结束时（包括出错、按 Ctrl+C）会尝试恢复原代理、拿掉证书、停掉 mitmproxy。
 #>
 param(
   [switch]$Check,
@@ -157,13 +157,56 @@ function Test-Env {
 }
 
 # ---------- 恢复 ----------
+# Android 的旧键和持久化 host/port 可能异步变化。只读取代理字段。
+$endpoint = "127.0.0.1:$Port"
+$journal = Join-Path $env:LOCALAPPDATA ("FGO_Kitsuna\proxy-" + ($Device -replace '[^a-zA-Z0-9.-]', '_') + "-$Port.txt")
+function Normalize-Proxy([string]$value) {
+  if (!$value -or $value -eq 'null' -or $value -eq ':0') { return ':0' }
+  if ($value -notmatch '^[a-zA-Z0-9._-]+:[0-9]{1,5}$') { throw '无法安全恢复此代理格式，已停止。' }
+  return $value
+}
+function Read-Proxy {
+  $raw = Invoke-Adb @('shell','settings list global')
+  if ($script:AdbExitCode -ne 0 -or !$raw) { throw '无法读取 Android 代理，请检查 ADB 连接。' }
+  $v = @{}
+  foreach ($line in ($raw -split "\r?\n")) {
+    if ($line -match '^(http_proxy|global_http_proxy_host|global_http_proxy_port|global_http_proxy_exclusion_list|global_proxy_pac_url)=(.*)$') { $v[$Matches[1]]=$Matches[2] }
+  }
+  if ($v.global_proxy_pac_url -or $v.global_http_proxy_exclusion_list) { throw '检测到 PAC 或代理例外列表。请先保存并关闭自定义代理后再抓取。' }
+  $persist = if ($v.global_http_proxy_host) { Normalize-Proxy "$($v.global_http_proxy_host):$($v.global_http_proxy_port)" } else { ':0' }
+  return @{legacy=(Normalize-Proxy $v.http_proxy);persist=$persist}
+}
+function Set-VerifiedProxy([string]$target) {
+  $target = Normalize-Proxy $target
+  for ($i=0;$i -lt 3;$i++) {
+    try {
+      Invoke-Adb @('shell',"settings put global http_proxy $target") | Out-Null
+      if ($script:AdbExitCode -ne 0) { throw '写入失败' }
+      foreach ($delay in 350,700) {
+        Start-Sleep -Milliseconds $delay
+        $state=Read-Proxy
+        if ($state.legacy -ne $target -or $state.persist -ne $target) { throw '代理配置尚未同步' }
+      }
+      return
+    } catch { Note "代理核对未通过：$_"; Start-Sleep -Milliseconds 450 }
+  }
+  throw '代理未能恢复或生效。请保持模拟器开启，运行 capture.ps1 -Restore。已抓取的 JSON 可单独导入。'
+}
+function Original-Proxy([switch]$Repair) {
+  $state=Read-Proxy
+  $values=@(@($state.legacy,$state.persist) | Where-Object { $_ -ne ':0' -and $_ -ne $endpoint } | Select-Object -Unique)
+  if ($values.Count -gt 1) { throw 'Android 两处代理设置不一致，请先核对。' }
+  if ($values.Count) { return $values[0] }
+  if ($state.legacy -eq $endpoint -or $state.persist -eq $endpoint) {
+    if (Test-Path -LiteralPath $journal) { return Normalize-Proxy ([IO.File]::ReadAllText($journal).Trim()) }
+    if (!$Repair) { throw "发现抓取地址 $endpoint 已被设为系统代理。若为上次残留，请先双击 repair-network.cmd 或运行 capture.ps1 -Restore。若是自定义代理，请换抓取端口。" }
+  }
+  return ':0'
+}
 function Restore-Device([string]$oldProxy) {
   Say '恢复模拟器设置…' 'Cyan'
-  if ($oldProxy -and $oldProxy -ne 'null' -and $oldProxy -ne ':0') {
-    Invoke-Adb @('shell', "settings put global http_proxy $oldProxy") | Out-Null
-  } else {
-    Invoke-Adb @('shell', 'settings put global http_proxy :0') | Out-Null
-  }
+  $failure=$null
+  try { Set-VerifiedProxy $oldProxy } catch { $failure=$_ }
   Invoke-Adb @('reverse', '--remove', "tcp:$Port") | Out-Null
   $mounted = Invoke-Adb @('shell', 'cat /proc/mounts')
   if ($mounted -match 'tmpfs \/system\/etc\/security\/cacerts') { Invoke-Root "umount $CertDir" | Out-Null }
@@ -173,22 +216,33 @@ function Restore-Device([string]$oldProxy) {
   if ($script:AdbExitCode -ne 0 -or $m2 -match 'tmpfs \/system\/etc\/security\/cacerts') {
     throw '无法确认临时证书已移除。请检查模拟器连接，必要时重启模拟器并手动恢复。'
   }
-  $want = if ($oldProxy -and $oldProxy -ne 'null') { $oldProxy } else { ':0' }
-  if ($p -ne $want -and -not ($want -eq ':0' -and $p -eq 'null')) {
-    throw '无法确认模拟器代理已恢复，请检查网络设置。'
-  }
+  if ($failure) { throw $failure }
+  $state=Read-Proxy
+  if ($state.legacy -ne $oldProxy -or $state.persist -ne $oldProxy) { throw '代理再次变化，请运行 capture.ps1 -Restore。' }
+  if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal }
   Ok '临时证书已拿掉'
   Ok "代理已恢复（现在是：$p）"
 }
 
+# 防止桌面版和独立工具同时覆盖同一设备的恢复记录。
+$guard=[Threading.Mutex]::new($false,('Local\KitsunaCapture-'+($Device -replace '[^a-zA-Z0-9.-]','_')))
+$held=$false
+try {
+try { $held=$guard.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
+if (!$held) { throw '此设备正在抓取或恢复，请等它结束。' }
 # ---------- 主流程 ----------
+if ($Restore) {
+  if (!$script:AdbExe -or !(Connect-Device)) { throw '请先启动模拟器并检查 ADB。' }
+  Restore-Device (Original-Proxy -Repair)
+  exit 0
+}
 if (-not (Test-Env)) {
-  if ($Check -or $Restore) { if ($Restore -and $script:AdbExe -and (Connect-Device)) { Restore-Device '' } }
   Say '环境还没准备好，按上面的提示处理后再运行。' 'Red'
   exit 1
 }
+$oldProxy = Original-Proxy
 if ($Check) { Say '环境都准备好了，可以抓取。' 'Green'; exit 0 }
-if ($Restore) { Restore-Device ''; exit 0 }
+
 
 Say ''
 Say '接下来会对模拟器做这些临时改动（结束时自动恢复）：' 'Cyan'
@@ -208,7 +262,8 @@ $Out = (Get-Item -LiteralPath $Out).FullName
 $doneFile = Join-Path $Out 'kitsuna-capture-done.txt'
 if (Test-Path -LiteralPath $doneFile) { Remove-Item -LiteralPath $doneFile }
 $logFile = Join-Path $Out 'mitmproxy.log'
-$oldProxy = Invoke-Adb @('shell', 'settings get global http_proxy')
+New-Item -ItemType Directory -Force -Path (Split-Path $journal) | Out-Null
+[IO.File]::WriteAllText($journal,$oldProxy)
 $mitm = $null
 $exitCode = 0
 try {
@@ -242,7 +297,7 @@ try {
   # 代理：adb reverse 把模拟器里的 127.0.0.1:端口 接到电脑上
   $rev = Invoke-Adb @('reverse', "tcp:$Port", "tcp:$Port")
   if ($rev -match 'error') { throw "adb reverse 失败：$rev" }
-  Invoke-Adb @('shell', "settings put global http_proxy 127.0.0.1:$Port") | Out-Null
+  Set-VerifiedProxy $endpoint
   Ok '模拟器代理已指向 mitmproxy'
 
   Test-Cancel
@@ -285,10 +340,14 @@ try {
   $exitCode = 3
 } finally {
   try {
-    if ($mitm) { $mitm.Dispose() }
-  } finally {
     Restore-Device $oldProxy
+  } finally {
+    if ($mitm) { $mitm.Dispose() }
   }
 }
 if ($exitCode -eq 3) { Say '已停止抓取，模拟器设置已恢复。' }
 exit $exitCode
+} finally {
+  if ($held) { $guard.ReleaseMutex() }
+  $guard.Dispose()
+}

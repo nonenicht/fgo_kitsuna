@@ -1,5 +1,22 @@
 # FGO 羁绊配队计算器（日服）
 
+## 2026-12-07 · MuMu 抓取后断网，修复版本 v0.2.5
+
+**影响范围**　使用 v0.2.4 或更早版本抓取工具的用户，包括桌面版和配合网页版使用的独立工具。单独使用网页计算不会修改模拟器代理。
+
+**症状与原因**　模拟器显示已联网，但 FGO 无法登录，Google Play 搜索或下载失败，其他使用系统代理的应用也可能断网。现场确认 MuMu 仍指向已停止的 127.0.0.1:8080，代理连接被拒绝，直连正常，清除代理后商店恢复。旧脚本会把已有残留当作原配置写回，且只核对一个 Android 设置项。在模拟设备上复现了两种误报：写回已停止的代理仍显示成功，或旧键已清空但持久化地址仍有残留时显示成功。首次残留的触发原因尚未确定。
+
+**[下载 v0.2.5](https://github.com/nonenicht/fgo_kitsuna/releases/tag/v0.2.5)**　新版记录原代理，识别抓取地址冲突，恢复时重复核对旧代理键和持久化地址。核对失败会报错。强制关闭或设备断开仍可能需要手动恢复。
+
+**已经断网时**　无需卸载游戏、清除账号或重新抓取。仅下载新版不会改变旧设置。
+
+1. 结束抓取并打开原 MuMu 实例。解压新版。
+2. 默认实例双击桌面包内的 app\capture\repair-network.cmd，独立工具用户双击解压目录内的 repair-network.cmd。按提示确认。无需安装 FGO。
+3. 重新打开 Google Play 和游戏。已有 JSON 可直接导入。
+
+恢复记录按 Windows 用户、设备地址和端口保存。没有记录时，手动修复会清除与抓取地址相同的代理。如果你自行使用这个地址，请勿清除。多开或使用其他端口时见[抓取说明](tools/capture/README.md)。
+
+
 [文档目录](docs/README.md) · [数学算法](docs/mathematics.md) · [最新下载](https://github.com/nonenicht/fgo_kitsuna/releases/latest) · [旧版本归档](docs/archive/README.md)
 
 ## 两个版本
@@ -51,7 +68,7 @@
 |如何使用桌面版实战计算|[操作与结果](docs/solver-hands.md) · [最低培养](docs/training.md) · [活动点数](docs/event-points.md)|
 |哪些关卡和机制有数据|[JP 覆盖范围](engine/tool/coverage.md) · [V7 实现对照](docs/V7-implementation.md) · [人工验收清单](docs/V7-acceptance.md)|
 |需求与开发|[项目规则](SPEC.md) · [V7 需求](docs/FGO_Kitsuna_Solver_Spec_v7.md) · [程序结构](docs/ARCHITECTURE.md) · [开发守则](AGENTS.md)|
-|版本变化|[更新记录](CHANGELOG.md) · [按版本浏览旧资料和旧安装包](docs/archive/README.md)|
+|版本变化|[更新记录](CHANGELOG.md) · [查看旧资料和旧安装包](docs/archive/README.md)|
 
 **抓取已保存却一直等待**　v0.2.4 修复了 Windows 单文件代理子进程残留。桌面版和独立抓取工具都需要换用新版。已有 JSON 可以直接导入，无需重新登录游戏。详见[抓取说明](tools/capture/README.md)。
 
@@ -162,7 +179,7 @@ $env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scri
 
 测试打包结果时先设 `$env:KITSUNA_HOME` 指向一个临时目录，免得动到自己真实的账号。正式发布的 zip 由 GitHub Actions 构建（`release.yml`）。
 
-Python 版还没有做，规划见 [docs/python-plan.md](docs/python-plan.md)。
+Python 版还没有做，规划见 [https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/python-plan.md](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/python-plan.md)。
 
 ## 部署到 GitHub
 

@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File tools\capture\capture.ps1 -Check
 | 把模拟器的网络代理设成电脑上的 mitmproxy，只拦截游戏服务器 `fate-go.jp`，其他连接原样放行 | 抓取结束时恢复成原来的设置 |
 | 重启 FGO | — |
 
-正常结束或手动停止时，等到脚本完成清理。若强制关闭、设备断开或出现恢复错误，请先核对设备代理和临时证书。重新连接后可执行下方命令。手动恢复会清空代理，如果之前使用自定义代理，请自行重新设置。桌面包内的脚本位于 `app\capture\capture.ps1`，独立工具的脚本在解压目录。
+正常结束或手动停止时，等到脚本完成清理。若强制关闭、设备断开或出现恢复错误，请先核对设备代理和临时证书。重新连接后可执行下方命令。新版尽量恢复原普通代理。无记录时仅清除匹配的抓取地址。自定义设备和端口请在下方命令末尾追加对应的 -Device 和 -Port 参数。PAC 和例外列表需先手动保存并关闭。桌面包内的脚本位于 `app\capture\capture.ps1`，独立工具的脚本在解压目录。
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\capture\capture.ps1 -Restore

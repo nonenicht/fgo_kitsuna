@@ -15,7 +15,6 @@
 - [羁绊计分、上界和剪枝反例](math-bond.md)
 - [手牌概率、动态策略和伤害上界](math-hands.md)
 - [程序结构](ARCHITECTURE.md)和[更新记录](../CHANGELOG.md)
-- [Python 版规划](python-plan.md)仅供后续开发参考。
 
 ## 旧版本
 

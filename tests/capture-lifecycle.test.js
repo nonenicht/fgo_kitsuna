@@ -31,6 +31,13 @@ class Fake {
     else if(cmd.Contains("pm list packages")) Console.WriteLine("package:com.aniplex.fategrandorder");
     else if(cmd.Contains("su -c 'id'")) Console.WriteLine("uid=0(root)");
     else if(cmd.Contains("settings get global http_proxy")) Console.WriteLine(File.ReadAllText(FileAt("proxy")));
+    else if(cmd.Contains("settings list global")) {
+      string value=File.ReadAllText(FileAt("proxy"));
+      string[] parts=(Has("stuck") && Has("launched") && value==":0"?"127.0.0.1:8080":value).Split(':');
+      Console.WriteLine("http_proxy="+value);
+      Console.WriteLine("global_http_proxy_host="+parts[0]);
+      Console.WriteLine("global_http_proxy_port="+parts[1]);
+    }
     else if(cmd.Contains(key)) Set("proxy",cmd.Substring(cmd.IndexOf(key)+key.Length));
     else if(cmd.Contains("reverse --remove")) File.Delete(FileAt("reverse"));
     else if(cmd.Contains("reverse tcp:")) Set("reverse",cmd);
@@ -164,7 +171,12 @@ describe.skipIf(process.platform!=='win32')('Windows PowerShell 5.1 抓取进程
     async function released(){
       await until(()=>!live().length,'仍有假代理进程存活');
       expect(fs.existsSync(at('bind-failed'))).toBe(false);
-      expect(await listen(port)).toBe(port);
+      // Windows 强制结束进程后，套接字可能稍晚才释放。仍须实际绑定同一端口。
+      const deadline=Date.now()+3000;
+      for(;;){
+        try { expect(await listen(port)).toBe(port); break; }
+        catch(e){ if(e.code!=='EADDRINUSE' || Date.now()>=deadline)throw e; await sleep(75); }
+      }
     }
     function restored(){
       expect(read(at('proxy'))).toBe('old.invalid:8765');
@@ -173,13 +185,31 @@ describe.skipIf(process.platform!=='win32')('Windows PowerShell 5.1 抓取进程
       expect(read(at('calls'))).toContain('settings put global http_proxy 127.0.0.1:'+port);
       expect(read(at('calls'))).toContain('umount /system/etc/security/cacerts');
     }
-    try { await fn({at,mark,names,start,released,restored}); }
+    try { await fn({at,mark,names,start,released,restored,port}); }
     finally {
       mark('finish');
       for(const child of children)if(child.exitCode===null)child.kill();
       await until(()=>!live().length,'测试清理时假进程未自行退出');
     }
   }
+
+  it('旧版残留不能作为原代理保存，显式修复后恢复直连',()=>scenario(async t=>{
+    t.mark('proxy','127.0.0.1:'+t.port);
+    expect((await t.start(['-Check']).result).code).not.toBe(0);
+    expect((await t.start(['-Restore']).result).code).toBe(0);
+    expect(read(t.at('proxy'))).toBe(':0');
+    t.mark('save');
+    expect((await t.start().result).code).toBe(0);
+    expect(read(t.at('proxy'))).toBe(':0');
+    await t.released();
+  }),65000);
+
+  it('旧键已清除但持久化代理残留时禁止误报成功',()=>scenario(async t=>{
+    t.mark('proxy',':0');t.mark('stuck');t.mark('save');
+    expect((await t.start().result).code).not.toBe(0);
+    await t.released();
+    expect(fs.existsSync(t.at('mounted'))).toBe(false);
+  }),65000);
 
   it('首次生成证书、保存后释放两代进程和端口，第二次复用证书与端口',()=>scenario(async t=>{
     t.mark('save');
@@ -230,6 +260,6 @@ describe.skipIf(process.platform!=='win32')('Windows PowerShell 5.1 抓取进程
     expect(code,log).toBe(0);
     expect(fs.existsSync(t.at('mounted'))).toBe(false);
     expect(fs.existsSync(t.at('reverse'))).toBe(false);
-    expect(read(t.at('proxy'))).not.toMatch(/^127\.0\.0\.1:/);
+    expect(read(t.at('proxy'))).toBe('old.invalid:8765');
   }),105000);
 });

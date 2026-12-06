@@ -14,7 +14,7 @@
 - 需求、规则、用户做过的每个决定（**改规则前必须先看**）：[SPEC.md](../SPEC.md)，尤其第 4 节（结算规则）、第 10 节（用户的回答和补充）、第 11 节（待实测的规则）
 - 每个版本改了什么：[CHANGELOG.md](../CHANGELOG.md)
 - 给 AI 的工作守则：[AGENTS.md](../AGENTS.md)
-- Python 版规划（还没写代码）：[python-plan.md](python-plan.md)
+- Python 版规划（还没写代码）：[https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/python-plan.md](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/python-plan.md)
 
 ---
 
@@ -323,7 +323,7 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 ## 15. 还没做 / 已知限制
 
 - **账户系统**（注册登录、设置存到账户、网页版和客户端同步）：等用户回答 4 个问题（SPEC 10.z 第 21 条）。
-- **Python 版**：只有规划（`docs/python-plan.md`）。
+- **Python 版**：只有规划（`https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/python-plan.md`）。
 - 编成限制里程序没处理的（等级、稀有度、总 cost、多场战斗不能重复用同一从者等，抽查里很少或没出现）只显示说明。
 - `svtNum` 是否把助战算在内、`isNpcOnly` 的确切含义是按提示文字推断的；冠位名代戦按普通关卡处理（没有报酬位）。
 - SPEC 第 11 节还没实测的规则：多骑绊15的 +25% 是否直接相加、助战前排 +4%、午茶助战 ×3、冠位报酬位能放的礼装、大流士肖像、仍可获得羁绊的绊15从者是否也给自己 +25%。
@@ -352,11 +352,11 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 
 `adaptive.js` 先按进程占用时间调节份额。有限等待后，`proof.priority` 在本次搜索内保持开启。优先给完整任务分配进程，同时给已排队的候选验证续算机会。快搜仍可借用空闲容量。分配比例、快搜候选数量和时间片长度都不构成排除证据。
 
-`waveTeams.js` 依据逐敌试伤和充能预算提出各面分工。`engine/lib/kitsuna/wave_search.dart` 用有限宽度试跑，产出待验证的技能与宝具顺序。`certifyHands` 补齐出牌并核对覆盖率，`proveHands` 在模型内搜索更一般的应对。`damage_subsets.dart` 对首面敌人子集计算必要伤害上界，单体攻击不能把一次伤害同时计给每个目标。只有能证明达不到整场覆盖门槛时才能排除对应输入。通过必要条件检查后仍需验证。详见[保证条件](solver-hands.md)和[本轮实测](archive/v0.2.0/wave-results.md)。
+`waveTeams.js` 依据逐敌试伤和充能预算提出各面分工。`engine/lib/kitsuna/wave_search.dart` 用有限宽度试跑，产出待验证的技能与宝具顺序。`certifyHands` 补齐出牌并核对覆盖率，`proveHands` 在模型内搜索更一般的应对。`damage_subsets.dart` 对首面敌人子集计算必要伤害上界，单体攻击不能把一次伤害同时计给每个目标。只有能证明达不到整场覆盖门槛时才能排除对应输入。通过必要条件检查后仍需验证。详见[保证条件](solver-hands.md)和[本轮实测](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/archive/v0.2.0/wave-results.md)。
 
 ## 第 17 至 19 节的旧实现
 
-[旧版架构记录](archive/v0.2.0/architecture-history.md)保留原编号。现行算法见[数学说明](mathematics.md)。
+[旧版架构记录](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/archive/v0.2.0/architecture-history.md)保留原编号。现行算法见[数学说明](mathematics.md)。
 
 ## 20. 桌面版客户端：`scripts/client/`
 
