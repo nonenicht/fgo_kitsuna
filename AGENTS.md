@@ -42,7 +42,8 @@ node scripts/build-client.mjs   打包桌面版到 release/Kitsuna/（网页数�
   - 有些关卡（冠位研鑽戦等，Chaldea 数据 `laplaceUploadAllowAiQuests`）必须开 `simulateAi`，否则场地效果不生效。`startBattle` 已按名单自动开。
   - 冠位战的冠位从者要传职阶技能盘、冠位技能盘、冠位统计值、羁绊礼装格，否则只剩 ATK +1000。没传会有警告。
   - `dart run` 不能同时跑两个（会抢着编译，没有输出就退出）。后台运行引擎时标准输入要接空设备（`< /dev/null`），否则也会无声退出。
-  - 改了引擎后跑 `node tool/regress.mjs`（在 `engine/` 目录）。
+  - 改了引擎后跑 `node tool/regress.mjs`（在 `engine/` 目录）。改了网络缓存 `lib/app/api/cache.dart` 还要跑 `dart run tool/cache-regress.dart`：其他回归都用现成的缓存，测不到“第一次下载”。
+  - `whenComplete` 的回调不能返回自己所在的 Future（比如 `() => map.remove(key)`，而 map 里存的就是这个 Future），否则自己等自己，永远不结束。
 - 联合搜索（`src/solver/`）：改了 `search.js` 后跑 `npx vitest run tests/joint.test.js`（和暴力穷举对拍，`JOINT_SEEDS=60` 跑更多用例）。上界必须是真的上界：只能在“羁绊上界超不过各档第 N 名”时跳过前排；第二个队列只能影响先后。
 - 账号抓取（`tools/capture/`）：
   - mitmproxy 插件的日志只能写英文：在 Windows 上往 mitmproxy 日志里写中文，请求会卡住没有响应。

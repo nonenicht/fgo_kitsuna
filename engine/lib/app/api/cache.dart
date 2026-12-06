@@ -60,7 +60,12 @@ class ApiCacheManager {
       }
     }
     if (cacheOnly || expireAfter == kExpireCacheOnly) return Future.value(null);
-    return _pending[key] ??= _download(url, key).whenComplete(() => _pending.remove(key));
+    // whenComplete 的回调如果返回 Future，会等这个 Future 完成。不能写成 `() => _pending.remove(key)`：
+    // 移除的正是 whenComplete 返回的这个 Future 自己，会自己等自己，永远不结束
+    // （2026-12-07 弓冠 Ⅶ：没有缓存时第一份场地 AI 下载完就卡住，第二份永远不请求）。
+    return _pending[key] ??= _download(url, key).whenComplete(() {
+      _pending.remove(key);
+    });
   }
 
   Future<List<int>?> _download(String url, String key) async {
