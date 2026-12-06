@@ -1,6 +1,20 @@
 # FGO 羁绊配队计算器（日服）
 
-Windows 桌面版：解压后双击 `Kitsuna.exe`（见下面“桌面版”）。开发时运行 `npm run dev`。参见 [逐项实现和边界](docs/V7-implementation.md)、[V7 用户验收清单及缺失关卡](docs/V7-acceptance.md)、[培养和精细降配](docs/training.md)、[活动点数](docs/event-points.md) 与 [JP 数据范围](engine/tool/coverage.md)。历史测速针对当时的候选范围。
+## 两个版本
+
+| | 网页版 | Windows 桌面版 |
+|---|---|---|
+| 怎么用 | 打开 https://nonenicht.github.io/fgo_kitsuna/ | 到 [Releases](https://github.com/nonenicht/fgo_kitsuna/releases/latest) 下载 `Kitsuna-v版本号-windows-x64.zip`，解压后双击 `Kitsuna.exe` |
+| 羁绊计算 | 有 | 有 |
+| **实战计算**（验证能不能通关，找能通关的最高羁绊配队） | **暂时没有** | 有 |
+| 账号（注册、导入、练度） | 有，存在浏览器里 | 有，存在本机目录 |
+| 数据更新 | 打开就是最新 | 每次启动自动下载 |
+
+> **网页版暂时不能用实战计算。** 网页版放在 GitHub Pages 上，只能放网页文件，不能运行战斗引擎。要用实战计算，必须下载桌面版。
+
+## 说明文档
+
+开发时运行 `npm run dev`。参见 [逐项实现和边界](docs/V7-implementation.md)、[V7 用户验收清单及缺失关卡](docs/V7-acceptance.md)、[培养和精细降配](docs/training.md)、[活动点数](docs/event-points.md) 与 [JP 数据范围](engine/tool/coverage.md)。历史测速针对当时的候选范围。
 
 本机通关配队请看[手牌求解、活动加成和证明范围](docs/solver-hands.md)。用 `npm run dev` 打开原羁绊计算器，可在同一套六格配置上进行战斗验证。
 
@@ -10,8 +24,7 @@ Windows 桌面版：解压后双击 `Kitsuna.exe`（见下面“桌面版”）�
 给定关卡和 cost 上限，算出羁绊收益最高的编队：上哪几骑从者、各带什么羁绊礼装、谁站前排、助战带什么礼装。
 需求和全部规则见 [SPEC.md](SPEC.md)；程序结构和算法见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；每个版本的改动见 [CHANGELOG.md](CHANGELOG.md)；接手开发（人或 AI）先看 [AGENTS.md](AGENTS.md)。
 
-- **网页版**：GitHub Pages，打开就是最新数据（每天自动更新一次）。
-- **网页版只做羁绊计算**（加账号管理），不能运行战斗引擎。
+- **网页版**：GitHub Pages，打开就是最新数据（每天自动更新一次）。暂时没有实战计算（见上面）。
 - **Windows 桌面版**：免安装的文件夹（zip），双击 `Kitsuna.exe`，用 Windows 自带的 Edge 开一个单独的窗口。有实战计算（本机战斗引擎）。每次启动自动到 GitHub Pages 检查并下载新数据（网页数据和引擎数据），没有网络时用自带的数据；程序本身有新版本时只提示，不自动更新。账号、断点和日志在 `%LOCALAPPDATA%\FGO_Kitsuna\`。
 
 ## 使用

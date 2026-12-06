@@ -16,8 +16,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 26 # 生成 exe 要用 node --build-sea
           cache: npm
@@ -47,13 +47,13 @@ jobs:
           KITSUNA_ENGINE: .cache/no-prebuilt-engine.exe # 不存在，打包脚本会用 dart 现编
           DART: dart
           VITE_GITHUB_REPO: ${{ github.repository }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fgo-kitsuna-windows
           path: release/*.zip
       - name: 发布到 Releases
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release/*.zip
           generate_release_notes: true
