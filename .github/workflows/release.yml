@@ -45,7 +45,8 @@ jobs:
         shell: pwsh
         env:
           MITMPROXY_VERSION: 10.2.2
-          MITMPROXY_SHA256: '' # 发版前填上官方 zip 的 SHA-256（见 docs/ARCHITECTURE.md 第 20 节）
+          # 官方 zip 的 SHA-256（2026-12-07 下载核对；官方 zip 里是单文件版 mitmdump.exe）。换版本时要一起改
+          MITMPROXY_SHA256: e34c32e6a946743cdeee733318adb876699bbb832c1d2ad2498b5020f2d841e2
         run: |
           $zip = "mitmproxy-$env:MITMPROXY_VERSION-windows-x86_64.zip"
           Invoke-WebRequest "https://downloads.mitmproxy.org/$env:MITMPROXY_VERSION/$zip" -OutFile $zip
@@ -54,6 +55,10 @@ jobs:
           Expand-Archive $zip -DestinationPath .cache/mitmproxy
           $exe = Get-ChildItem .cache/mitmproxy -Recurse -Filter mitmdump.exe | Select-Object -First 1
           if (-not $exe) { throw 'zip 里没有 mitmdump.exe' }
+          # 确认能运行、版本对得上（抓号工具要用它）
+          $ver = & $exe.FullName --version | Select-Object -First 1
+          if ($ver -notmatch [regex]::Escape($env:MITMPROXY_VERSION)) { throw "mitmdump 版本不对：$ver" }
+          Write-Host $ver
           "MITMPROXY_DIR=$($exe.DirectoryName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: 构建客户端和抓号小程序
         run: node scripts/build-client.mjs --zip

@@ -5,7 +5,8 @@
 //   KITSUNA_SITE_DATA_DIR 网页数据目录（默认 public/data），打包时换掉网页产物里的 data/
 //   KITSUNA_ENGINE   已编好的引擎 exe（引擎源码比它新时自动重新编译到 .cache/client/）
 //   KITSUNA_DATA     Chaldea 数据 dist（打包成客户端自带的引擎数据）
-//   MITMPROXY_DIR    mitmproxy 官方 Windows 版里 mitmdump.exe 所在的文件夹（旁边要有 _internal），默认本机安装位置
+//   MITMPROXY_DIR    mitmdump.exe 所在的文件夹，默认本机安装位置。两种都行：官方 zip 解压出来的单文件版；
+//                    安装版（旁边有 _internal 文件夹，一起复制）
 // 另外生成单独的抓号小程序 release/Kitsuna-Capture/（--zip 时压缩成 Kitsuna-Capture-windows-x64.zip）。
 //   DART             dart.exe（重新编译引擎时用）
 //   VITE_GITHUB_REPO owner/仓库名（检查更新用；不设就读 git 的 origin）
@@ -124,16 +125,19 @@ fs.writeFileSync(path.join(dataOut, MANIFEST), JSON.stringify(buildManifest(data
 
 // ---------- 6b. 账号抓取：脚本 + mitmproxy ----------
 // SPEC 第 10 节 2026-12-07：mitmproxy 打包进桌面版（app/capture/）；网页版用单独的抓号小程序（release/Kitsuna-Capture/）。
-// mitmproxy 用官方 Windows 版的 mitmdump.exe 和旁边的 _internal 文件夹（PyInstaller 打包，不用装 Python）。
+// mitmproxy 用官方 Windows 版的 mitmdump.exe（PyInstaller 打包，不用装 Python）。官方 zip 里是单文件版；
+// 本机安装版是 mitmdump.exe + _internal 文件夹，有 _internal 就一起复制。
 step('复制账号抓取工具和 mitmproxy');
 const mitmDir = process.env.MITMPROXY_DIR || 'C:/Program Files/mitmproxy/bin';
-if (!fs.existsSync(path.join(mitmDir, 'mitmdump.exe')) || !fs.existsSync(path.join(mitmDir, '_internal')))
-  throw Error(`找不到 mitmproxy：${mitmDir} 里要有 mitmdump.exe 和 _internal 文件夹。用 MITMPROXY_DIR 指定。`);
+if (!fs.existsSync(path.join(mitmDir, 'mitmdump.exe')))
+  throw Error(`找不到 mitmproxy：${mitmDir} 里没有 mitmdump.exe。用 MITMPROXY_DIR 指定。`);
+const mitmInternal = fs.existsSync(path.join(mitmDir, '_internal'));
+console.log('  mitmproxy：' + mitmDir + (mitmInternal ? '（安装版，带 _internal）' : '（单文件版）'));
 function putCapture(dest) {
   fs.mkdirSync(path.join(dest, 'mitmproxy'), { recursive: true });
   for (const f of ['capture.ps1', 'kitsuna_capture.py']) fs.copyFileSync(r('tools', 'capture', f), path.join(dest, f));
   fs.copyFileSync(path.join(mitmDir, 'mitmdump.exe'), path.join(dest, 'mitmproxy', 'mitmdump.exe'));
-  fs.cpSync(path.join(mitmDir, '_internal'), path.join(dest, 'mitmproxy', '_internal'), { recursive: true });
+  if (mitmInternal) fs.cpSync(path.join(mitmDir, '_internal'), path.join(dest, 'mitmproxy', '_internal'), { recursive: true });
   fs.copyFileSync(r('tools', 'capture', 'mitmproxy-LICENSE.txt'), path.join(dest, 'mitmproxy', 'LICENSE.txt'));
 }
 putCapture(path.join(OUT, 'app', 'capture'));
