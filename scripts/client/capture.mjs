@@ -3,7 +3,8 @@
 // 抓到的原始文件保留在 outDir（用户决定，SPEC 第 10 节 2026-12-07）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
 /**
@@ -16,9 +17,9 @@ export function captureRunner({ script, outDir, command, log = () => {} }) {
   let child = null;
   const base = command ?? ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script];
 
-  function run(args, onLine) {
+  function run(args, onLine, env = process.env) {
     return new Promise((resolve) => {
-      const p = spawn(base[0], [...base.slice(1), ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const p = spawn(base[0], [...base.slice(1), ...args], { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
       const lines = [];
       const take = (stream) => createInterface({ input: stream }).on('line', (l) => {
         const text = l.replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
@@ -30,7 +31,6 @@ export function captureRunner({ script, outDir, command, log = () => {} }) {
       take(p.stderr);
       p.on('error', (e) => { lines.push('无法运行抓取脚本：' + e.message); resolve({ code: -1, lines, p }); });
       p.on('close', (code) => resolve({ code, lines, p }));
-      run.last = p;
     });
   }
 
@@ -48,10 +48,14 @@ export function captureRunner({ script, outDir, command, log = () => {} }) {
       fs.mkdirSync(outDir, { recursive: true });
       const done = path.join(outDir, 'kitsuna-capture-done.txt');
       fs.rmSync(done, { force: true });
-      const pending = run(['-Yes', '-Out', outDir], onLine);
-      child = run.last;
+      const stopFile = path.join(outDir, '.stop-' + randomUUID());
+      const pending = run(['-Yes', '-Out', outDir], onLine, { ...process.env, KITSUNA_CAPTURE_STOP: stopFile });
+      child = { pending, stopFile };
       let r;
-      try { r = await pending; } finally { child = null; }
+      try { r = await pending; } finally {
+        child = null;
+        fs.rmSync(stopFile, { force: true });
+      }
       if (r.code !== 0 || !fs.existsSync(done)) return { ok: false, lines: r.lines, code: r.code };
       // 插件把保存的文件路径写在 done 文件里；只认 outDir 里面的文件
       const saved = path.resolve(fs.readFileSync(done, 'utf8').replace(/^﻿/, '').trim());
@@ -59,16 +63,16 @@ export function captureRunner({ script, outDir, command, log = () => {} }) {
       log('抓取完成：' + saved);
       return { ok: true, name: path.basename(saved), text: fs.readFileSync(saved, 'utf8'), lines: r.lines };
     },
-    /** 中途停止：结束脚本（连同 mitmproxy），再把模拟器的代理和证书恢复原样 */
+    // 关闭页面、退出程序和手动停止可能同时到达。都等同一个脚本恢复，
+    // 不强杀整棵 adb 进程树，也不另起 -Restore 覆盖用户原来的代理。
     async stop() {
-      const p = child;
-      if (p?.pid) {
-        if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true });
-        else p.kill('SIGKILL');
-      }
-      const r = await run(['-Restore']);
-      log('抓取已停止并恢复模拟器设置');
-      return { lines: r.lines };
+      const active = child;
+      if (!active) return { ok: true, lines: [] };
+      fs.writeFileSync(active.stopFile, '');
+      const r = await active.pending;
+      const ok = r.code === 3 || r.code === 0;
+      log(ok ? '抓取已结束' : '请检查抓取日志和模拟器设置');
+      return { ok, lines: r.lines };
     },
   };
 }

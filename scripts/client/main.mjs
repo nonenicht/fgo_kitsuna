@@ -149,6 +149,8 @@ async function main() {
     if (quitting) return;
     quitting = true;
     log('退出：' + why);
+    // 抓取还在清理设备时不能按普通窗口的三秒期限强行退出。
+    if (capture?.busy()) await capture.stop().catch(e => log(e.message));
     await Promise.race([service.close(), new Promise((r) => setTimeout(r, 3000))]);
     setTimeout(() => process.exit(0), 500);
   }

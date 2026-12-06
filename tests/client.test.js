@@ -320,14 +320,17 @@ describe('账号抓取（桌面版）', () => {
     expect((await cap.start()).ok).toBe(false);
   });
 
-  it('中途停止：结束脚本，再恢复模拟器设置；同时只能抓一次', async () => {
+  it('重复停止等待原脚本恢复，清理结束前只能抓一次', async () => {
     const { mark, cap } = make();
     process.env.FAKE_CAPTURE = 'hang';
     const p = cap.start();
     await new Promise((r) => setTimeout(r, 600));
     expect(cap.busy()).toBe(true);
     await expect(cap.start()).rejects.toThrow(/已经在抓取/);
-    await cap.stop();
+    const stopping = Promise.all([cap.stop(), cap.stop()]);
+    expect(cap.busy()).toBe(true);
+    expect((await stopping).every(r => r.ok)).toBe(true);
+    expect(fs.readFileSync(path.join(mark, 'restored'), 'utf8')).toBe('original');
     expect((await p).ok).toBe(false);
     expect(fs.existsSync(path.join(mark, 'restored'))).toBe(true);
     expect(cap.busy()).toBe(false);

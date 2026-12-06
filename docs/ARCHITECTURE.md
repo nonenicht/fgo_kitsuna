@@ -446,6 +446,12 @@ $env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scri
 
 ### 20.7 账号抓取：`scripts/client/capture.mjs`、`tools/capture/`
 
+从 v0.2.3 开始，两个包都携带 `CaptureJob.cs`，由 Windows PowerShell 在开始抓取时加载。单文件 mitmdump 会启动子进程。旧逻辑只结束启动器，子进程可能继续持有端口和管道。即使 JSON 和完成标记已落盘，Node 等待的 close 事件也可能迟迟不到。
+
+首次生成证书和正式抓取分别使用匿名 Windows Job Object。先暂停启动器，加入 Job 后才恢复执行。日志直接写入文件。清理时终止本次 Job 并检查活动进程数。宿主异常退出时最后一个 Job 句柄关闭，系统回收其中的进程。手动停止用每次独立的文件通知原脚本退出，正常退出仍由原脚本恢复设备。强制关闭不能保证设备恢复，见[恢复说明](../tools/capture/README.md)。
+
+[隔离测试](../tests/capture-lifecycle.test.js)使用模拟设备和双进程监听器。另用发布包中的实际单文件程序、模拟设备和虚构完成文件复现旧版挂起，并确认修复后可自动返回。此项不涉及真实游戏登录。
+
 用户决定（SPEC 第 10 节 2026-12-07）：桌面版里做成账号页的按钮，mitmproxy 打包进去；网页版另给单独的抓号小程序；抓到的原始文件保留在本机。前提不变：用户先打开 MuMu 模拟器，root 和日服 FGO 登录按 `tools/capture/README.md` 准备好（只做一次）。
 
 - **同一个脚本**：桌面版、抓号小程序和仓库里的 `tools/capture` 都用 `capture.ps1` + `kitsuna_capture.py`（见[抓取说明](../tools/capture/README.md)）。脚本先找旁边的 `mitmproxy\mitmdump.exe`（打包带的），再找本机安装的 mitmproxy。`-Open` 让抓到后打开文件所在文件夹（抓号小程序用）。

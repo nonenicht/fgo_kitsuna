@@ -26,6 +26,8 @@ jobs:
         with:
           sdk: 3.14.0
       - run: npm ci
+      - name: Windows 抓取退出与桌面回传测试（仅模拟设备）
+        run: npm test -- tests/capture-lifecycle.test.js tests/client.test.js
       - name: 引擎依赖
         working-directory: engine
         run: dart pub get

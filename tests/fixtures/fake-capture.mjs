@@ -19,7 +19,11 @@ if (args.includes('-Restore')) {
 const out = args[args.indexOf('-Out') + 1];
 say('  [好] 证书已临时放好');
 say('现在请到模拟器里：点进游戏，登录到主界面（看到公告或主菜单即可）。');
-if (mode === 'hang') setInterval(() => {}, 1000);
+if (mode === 'hang') setInterval(() => {
+  if (!fs.existsSync(process.env.KITSUNA_CAPTURE_STOP)) return;
+  fs.writeFileSync(path.join(process.env.FAKE_CAPTURE_MARK, 'restored'), 'original');
+  process.exit(3);
+}, 25);
 else if (mode === 'fail') { say('  [不行] 没有看到游戏的连接经过代理'); process.exit(2); }
 else {
   const file = mode === 'outside' ? path.join(out, '..', 'elsewhere.json') : path.join(out, 'kitsuna-account-test.json');

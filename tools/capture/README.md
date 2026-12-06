@@ -3,6 +3,12 @@
 把你的日服账号（从者、练度、礼装、魔术礼装、技能盘、冠位从者、羁绊）导入 Kitsuna。
 全程只在你的电脑和模拟器里进行，不需要、也不会保存密码或引继码。
 
+## 文件已保存但仍在等待
+
+请更新到 v0.2.3 或更高版本。桌面版的文件在 `%LOCALAPPDATA%\FGO_Kitsuna\Captures`。已有 `kitsuna-account-*.json` 时，可以在账号页选择文件，核对预览后确认导入。独立工具的文件保存在它自己的 captures 目录。升级时保留旧的 captures 目录。
+
+新版管理本次代理的全部子进程。请完整解压，保留脚本旁的 `CaptureJob.cs`。Windows PowerShell 会在本机加载它，无需安装开发工具。若系统策略阻止加载，抓取会在修改设备前停止。
+
 ## 原理（一句话）
 
 FGO 登录时，服务器会把整个账号的数据一次发回来。抓取工具在模拟器登录游戏的那一刻把这份数据存成一个小文件，
@@ -55,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File tools\capture\capture.ps1 -Check
 | 把模拟器的网络代理设成电脑上的 mitmproxy，只拦截游戏服务器 `fate-go.jp`，其他连接原样放行 | 抓取结束时恢复成原来的设置 |
 | 重启 FGO | — |
 
-结束时（包括出错、按 Ctrl+C）一定会恢复。万一窗口被强行关掉，运行下面这行把代理和证书恢复：
+正常结束或手动停止时，等到脚本完成清理。若强制关闭、设备断开或出现恢复错误，请先核对设备代理和临时证书。重新连接后可执行下方命令。手动恢复会清空代理，如果之前使用自定义代理，请自行重新设置。桌面包内的脚本位于 `app\capture\capture.ps1`，独立工具的脚本在解压目录。
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\capture\capture.ps1 -Restore

@@ -77,6 +77,7 @@ function Invoke-Adb([string[]]$a) {
   $ErrorActionPreference = 'Continue'
   try {
     $text = & $script:AdbExe -s $Device @a 2>&1 | ForEach-Object { "$_" }
+    $script:AdbExitCode = $LASTEXITCODE
     return ($text -join "`n").Trim()
   } finally { $ErrorActionPreference = $old }
 }
@@ -99,14 +100,29 @@ function Get-CertHash([string]$pemPath) {
   return ('{0:x8}' -f $v)
 }
 
+# 桌面版请求停止时，让原脚本走 finally，保留它读到的旧代理值。
+function Test-Cancel {
+  if ($env:KITSUNA_CAPTURE_STOP -and (Test-Path -LiteralPath $env:KITSUNA_CAPTURE_STOP)) {
+    throw [OperationCanceledException]::new('用户已停止抓取')
+  }
+}
+
 function Get-MitmCa {
   $dir = Join-Path $env:USERPROFILE '.mitmproxy'
   $pem = Join-Path $dir 'mitmproxy-ca-cert.pem'
   if (-not (Test-Path $pem)) {
     Say '  第一次使用：让 mitmproxy 生成自己的证书…'
-    $p = Start-Process -FilePath $script:MitmExe -ArgumentList @('--listen-host', '127.0.0.1', '--listen-port', "$Port") -PassThru -WindowStyle Hidden
-    for ($i = 0; $i -lt 30 -and -not (Test-Path $pem); $i++) { Start-Sleep -Milliseconds 500 }
-    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    $p = [KitsunaCaptureJob]::new($script:MitmExe, @('--listen-host', '127.0.0.1', '--listen-port', "$Port"), "$logFile.init")
+    try {
+      for ($i = 0; $i -lt 60; $i++) {
+        Test-Cancel
+        if (Test-Path -LiteralPath $pem) {
+          try { Get-CertHash $pem | Out-Null; break } catch { } # 文件可能还在写入
+        }
+        if ($p.HasExited) { break }
+        Start-Sleep -Milliseconds 500
+      }
+    } finally { $p.Dispose() }
   }
   if (-not (Test-Path $pem)) { throw "没有生成 mitmproxy 证书（$pem）" }
   return $pem
@@ -154,7 +170,14 @@ function Restore-Device([string]$oldProxy) {
   Invoke-Root "rm -rf $TmpDir" | Out-Null
   $p = Invoke-Adb @('shell', 'settings get global http_proxy')
   $m2 = Invoke-Adb @('shell', 'cat /proc/mounts')
-  if ($m2 -match 'tmpfs \/system\/etc\/security\/cacerts') { Bad '证书没能拿掉（重启模拟器也会自动消失）' } else { Ok '临时证书已拿掉' }
+  if ($script:AdbExitCode -ne 0 -or $m2 -match 'tmpfs \/system\/etc\/security\/cacerts') {
+    throw '无法确认临时证书已移除。请检查模拟器连接，必要时重启模拟器并手动恢复。'
+  }
+  $want = if ($oldProxy -and $oldProxy -ne 'null') { $oldProxy } else { ':0' }
+  if ($p -ne $want -and -not ($want -eq ':0' -and $p -eq 'null')) {
+    throw '无法确认模拟器代理已恢复，请检查网络设置。'
+  }
+  Ok '临时证书已拿掉'
   Ok "代理已恢复（现在是：$p）"
 }
 
@@ -178,15 +201,19 @@ if (-not $Yes) {
   if ($ans -notmatch '^(y|yes|是)$') { Say '已取消，什么都没改。'; exit 0 }
 }
 
+# 只在开始抓取时加载。若系统不允许创建受管理的进程，不能退回只结束父进程的旧做法。
+Add-Type -Path (Join-Path $Here 'CaptureJob.cs')
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$Out = (Get-Item -LiteralPath $Out).FullName
 $doneFile = Join-Path $Out 'kitsuna-capture-done.txt'
-Remove-Item $doneFile -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $doneFile) { Remove-Item -LiteralPath $doneFile }
 $logFile = Join-Path $Out 'mitmproxy.log'
 $oldProxy = Invoke-Adb @('shell', 'settings get global http_proxy')
 $mitm = $null
 $exitCode = 0
 try {
   # 证书
+  Test-Cancel
   $pem = Get-MitmCa
   $hash = Get-CertHash $pem
   Say "证书：$pem（$hash.0）" 'Cyan'
@@ -202,11 +229,12 @@ try {
   if ($certCheck -notmatch "$hash\.0") { throw "证书没有放进去：$certCheck" }
   Ok '证书已临时放好'
 
+  Test-Cancel
   # mitmproxy
   $mitmArgs = @('-s', (Join-Path $Here 'kitsuna_capture.py'), '--set', "kitsuna_out=$Out", '--listen-host', '127.0.0.1', '--listen-port', "$Port",
     '--allow-hosts', '(^|\.)fate-go\.jp(:\d+)?$', '--set', 'termlog_verbosity=info')
   $env:PYTHONUNBUFFERED = '1'  # 日志马上写出来，脚本才能及时看到游戏的连接
-  $mitm = Start-Process -FilePath $script:MitmExe -ArgumentList $mitmArgs -PassThru -NoNewWindow -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err"
+  $mitm = [KitsunaCaptureJob]::new($script:MitmExe, $mitmArgs, $logFile)
   Start-Sleep -Seconds 2
   if ($mitm.HasExited) { throw "mitmproxy 没能启动，看 $logFile.err" }
   Ok "mitmproxy 已启动（端口 $Port，日志 $logFile）"
@@ -217,6 +245,7 @@ try {
   Invoke-Adb @('shell', "settings put global http_proxy 127.0.0.1:$Port") | Out-Null
   Ok '模拟器代理已指向 mitmproxy'
 
+  Test-Cancel
   # 重启 FGO
   Invoke-Adb @('shell', "am force-stop $Pkg") | Out-Null
   Invoke-Adb @('shell', "monkey -p $Pkg -c android.intent.category.LAUNCHER 1") | Out-Null
@@ -228,15 +257,16 @@ try {
   $sawGame = $false
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 2
-    if (Test-Path $doneFile) { break }
+    if (Test-Path -LiteralPath $doneFile) { break }
+    Test-Cancel
     if ($mitm.HasExited) { throw "mitmproxy 意外退出，看 $logFile" }
     if (-not $sawGame -and (Test-Path $logFile) -and (Select-String -Path $logFile -Pattern 'fate-go\.jp' -Quiet)) {
       $sawGame = $true
       Ok '已经看到游戏的连接经过代理，等登录…'
     }
   }
-  if (Test-Path $doneFile) {
-    $saved = (Get-Content $doneFile -Raw).Trim()
+  if (Test-Path -LiteralPath $doneFile) {
+    $saved = (Get-Content -LiteralPath $doneFile -Encoding UTF8 -Raw).Trim()
     Say ''
     Say "抓到了：$saved" 'Green'
     Say '下一步：打开 Kitsuna（网页版或桌面版）→ 账号页登录 →“导入或刷新日服快照”→ 选这个文件。' 'Green'
@@ -251,8 +281,14 @@ try {
     Say "日志：$logFile"
     $exitCode = 2
   }
+} catch [OperationCanceledException] {
+  $exitCode = 3
 } finally {
-  if ($mitm -and -not $mitm.HasExited) { Stop-Process -Id $mitm.Id -Force -ErrorAction SilentlyContinue }
-  Restore-Device $oldProxy
+  try {
+    if ($mitm) { $mitm.Dispose() }
+  } finally {
+    Restore-Device $oldProxy
+  }
 }
+if ($exitCode -eq 3) { Say '已停止抓取，模拟器设置已恢复。' }
 exit $exitCode

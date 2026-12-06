@@ -34,12 +34,12 @@ function CaptureBox({onFile}){
           if(!line)continue;const m=JSON.parse(line);
           if(m.type==='log'){setLines(l=>[...l,m.text]);if(/登录到主界面/.test(m.text))setMsg('请到模拟器里点进游戏，登录到主界面。抓到后会自动结束。');}
           if(m.type==='done'){setMsg('抓到了，模拟器设置已恢复。下面是导入预览，确认后才会改账号。');onFile(new File([m.text],m.name,{type:'application/json'}));}
-          if(m.type==='error')setMsg('没有抓到：'+m.message+'（模拟器设置已恢复）');
+          if(m.type==='error')setMsg(m.message+' 请核对上方进度和下方日志。');
         }
       }
     }catch(e){setMsg('抓取出错：'+e.message);}finally{setBusy(false);}
   }
-  async function stop(){setMsg('正在停止并恢复模拟器设置…');await post('stop').catch(()=>{});setMsg('已停止，模拟器设置已恢复。');}
+  async function stop(){setMsg('正在停止并恢复模拟器设置…');try{const r=await(await post('stop')).json();setMsg(r.ok?'抓取已结束，请查看下方日志。':'请检查下方日志和模拟器设置。');}catch(e){setMsg('无法确认恢复状态，请检查模拟器设置。');}}
   return <details open><summary>从模拟器抓取</summary>
     <p class="small muted">先打开 MuMu 模拟器（第一次要打开 root、在模拟器里登录日服 FGO，见 tools/capture/README.md）。点“开始抓取”后，在模拟器里点进游戏、登录到主界面；抓到后自动恢复模拟器设置，并在下面显示导入预览。抓到的原始文件保留在 %LOCALAPPDATA%\FGO_Kitsuna\Captures。</p>
     <div class="row gap wrap">

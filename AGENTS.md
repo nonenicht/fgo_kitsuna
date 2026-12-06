@@ -46,6 +46,7 @@ node scripts/build-client.mjs   打包桌面版到 release/Kitsuna/（网页数�
 - 联合搜索（`src/solver/`）：改了 `search.js` 后跑 `npx vitest run tests/joint.test.js`（和暴力穷举对拍，`JOINT_SEEDS=60` 跑更多用例）。上界必须是真的上界：只能在“羁绊上界超不过各档第 N 名”时跳过前排；第二个队列只能影响先后。
 - 账号抓取（`tools/capture/`）：
   - mitmproxy 插件的日志只能写英文：在 Windows 上往 mitmproxy 日志里写中文，请求会卡住没有响应。
+  - `CaptureJob.cs` 必须和 `capture.ps1` 一起分发。改动后在 Windows 跑 `npm test -- tests/capture-lifecycle.test.js tests/client.test.js`。
   - `capture.ps1` 要保存成带 BOM 的 UTF-8（Windows PowerShell 5.1 才能读对中文）；PowerShell 变量名不分大小写，别用和参数同名的变量（`$check` 就是 `-Check`）。
   - 抓到的账号文件在 `tools/capture/captures/`，是个人数据，已在 .gitignore 里，不要提交。
   - 桌面版的“从模拟器抓取”和单独的抓号小程序用的也是 `capture.ps1`。改了它的参数或结束方式（done 文件），要同步 `scripts/client/capture.mjs` 和测试用的 `tests/fixtures/fake-capture.mjs`。自动测试里不要碰真的模拟器。
