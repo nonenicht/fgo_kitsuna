@@ -2,7 +2,7 @@
 //   网页文件（客户端自带的网页版产物；/data/data.json 换成当前在用的网页数据）
 //   /__profile   账号目录（沿用开发服务器的插件 scripts/profile-store.mjs）
 //   /__kitsuna   实战计算（沿用 scripts/local-solver.mjs）
-//   /__client    客户端自己的接口：alive（窗口还开着）、update（启动时的数据更新结果）
+//   /__client    客户端自己的接口：alive（窗口还开着）、update（启动时的数据更新结果）、capture（从模拟器抓取账号）
 // 两个插件原来挂在 Vite 上，这里给它们一个同样接口的小适配器，行为和 npm run dev 一致。
 import http from 'node:http';
 import fs from 'node:fs';
@@ -28,8 +28,9 @@ const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  *   update()    启动时的数据更新（返回 Promise）
  *   onAlive()   页面报平安时调用
  *   onActive(b) 实战计算开始 / 结束
+ *   capture     账号抓取（scripts/client/capture.mjs 的 captureRunner），没有就不提供
  */
-export function createService({ webRoot, siteData, clientInfo, spawnWorker, update, onAlive, onActive, log = () => {} }) {
+export function createService({ webRoot, siteData, clientInfo, spawnWorker, update, onAlive, onActive, capture, log = () => {} }) {
   const routes = [];
   const server = http.createServer(handle);
   let port = 0;
@@ -88,7 +89,8 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
       res.statusCode = 403;
       return res.end('{}');
     }
-    await readBody(req).catch(() => ({}));
+    const body = await readBody(req).catch(() => ({}));
+    if (req.url === '/capture' && capture) return captureApi(body, res);
     if (req.url === '/alive') {
       onAlive?.();
       return res.end('{}');
@@ -102,6 +104,24 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
     }
     res.statusCode = 404;
     res.end('{}');
+  }
+
+  // 账号抓取。op：check（只检查环境）、start（抓取，逐行返回进度，最后返回抓到的文件内容）、stop（中途停止并恢复模拟器）
+  async function captureApi(body, res) {
+    const op = body?.op;
+    if (op === 'check') return res.end(JSON.stringify(await capture.check().catch((e) => ({ ok: false, lines: [e.message] }))));
+    if (op === 'stop') return res.end(JSON.stringify(await capture.stop()));
+    if (op !== 'start') { res.statusCode = 400; return res.end('{}'); }
+    if (capture.busy()) { res.statusCode = 409; return res.end(JSON.stringify({ error: '已经在抓取了' })); }
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    const send = (m) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(m) + '\n'); };
+    let finished = false;
+    // 页面关了或刷新了：停掉抓取，恢复模拟器设置
+    res.on('close', () => { if (!finished && capture.busy()) capture.stop().catch(() => {}); });
+    const r = await capture.start((text) => send({ type: 'log', text })).catch((e) => ({ ok: false, lines: [e.message] }));
+    finished = true;
+    send(r.ok ? { type: 'done', name: r.name, text: r.text } : { type: 'error', message: r.lines.at(-1) ?? '抓取没有成功' });
+    res.end();
   }
 
   function serveFile(req, res, url) {
@@ -167,7 +187,9 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
       }
       throw Error('本机端口都被占用：' + [].concat(ports).join('、'));
     },
-    close() {
+    async close() {
+      // 关窗口时还在抓取：先停掉并恢复模拟器设置
+      if (capture?.busy()) await capture.stop().catch(() => {});
       return new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); });
     },
   };

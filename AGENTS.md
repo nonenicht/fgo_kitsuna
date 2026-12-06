@@ -48,6 +48,7 @@ node scripts/build-client.mjs   打包桌面版到 release/Kitsuna/（网页数�
   - mitmproxy 插件的日志只能写英文：在 Windows 上往 mitmproxy 日志里写中文，请求会卡住没有响应。
   - `capture.ps1` 要保存成带 BOM 的 UTF-8（Windows PowerShell 5.1 才能读对中文）；PowerShell 变量名不分大小写，别用和参数同名的变量（`$check` 就是 `-Check`）。
   - 抓到的账号文件在 `tools/capture/captures/`，是个人数据，已在 .gitignore 里，不要提交。
+  - 桌面版的“从模拟器抓取”和单独的抓号小程序用的也是 `capture.ps1`。改了它的参数或结束方式（done 文件），要同步 `scripts/client/capture.mjs` 和测试用的 `tests/fixtures/fake-capture.mjs`。自动测试里不要碰真的模拟器。
 - 桌面版（`scripts/client/`，见 ARCHITECTURE 第 20 节）：
   - 改了 `data.json` 的结构（增删或改动前端、求解器要用的字段），要把 `src/dataFormat.js` 的 `DATA_FORMAT` 加 1。否则旧客户端会下载到读不懂的新数据。
   - 打包后源文件不在了。新加“用 `import.meta.url` 读源码文件”的地方，要像 `checkpoint.js` 的 `codeDigest()` 那样，打包时先算好再用 `define` 写进去。

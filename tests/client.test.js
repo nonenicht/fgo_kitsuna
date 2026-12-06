@@ -284,3 +284,88 @@ describe('本机服务', () => {
     expect(lines.at(-1)).toEqual({ type: 'done', result: { stats: { stopReason: 'cancelled' } } });
   });
 });
+
+describe('账号抓取（桌面版）', () => {
+  const fake = path.join(process.cwd(), 'tests/fixtures/fake-capture.mjs');
+  let captureRunner;
+  beforeAll(async () => { ({ captureRunner } = await import('../scripts/client/capture.mjs')); });
+  // 用假的抓取脚本代替 powershell + capture.ps1，不碰模拟器
+  const make = () => {
+    const out = tmp(), mark = tmp();
+    process.env.FAKE_CAPTURE_MARK = mark;
+    return { out, mark, cap: captureRunner({ script: 'unused', outDir: out, command: [process.execPath, fake] }) };
+  };
+
+  it('检查环境；抓到后返回文件内容，原始文件留在输出目录', async () => {
+    const { out, cap } = make();
+    process.env.FAKE_CAPTURE = 'ok';
+    expect((await cap.check()).ok).toBe(true);
+    process.env.FAKE_CAPTURE = 'notready';
+    expect((await cap.check()).ok).toBe(false);
+    process.env.FAKE_CAPTURE = 'ok';
+    const seen = [];
+    const r = await cap.start((l) => seen.push(l));
+    expect(r).toMatchObject({ ok: true, name: 'kitsuna-account-test.json' });
+    expect(JSON.parse(r.text).kitsunaCapture).toBe(1);
+    expect(seen.some((l) => /登录到主界面/.test(l))).toBe(true);
+    expect(fs.existsSync(path.join(out, 'kitsuna-account-test.json'))).toBe(true);
+    expect(cap.busy()).toBe(false);
+  });
+
+  it('没抓到、或者 done 文件指向输出目录外面：都不算成功', async () => {
+    const { cap } = make();
+    process.env.FAKE_CAPTURE = 'fail';
+    expect((await cap.start()).ok).toBe(false);
+    process.env.FAKE_CAPTURE = 'outside';
+    expect((await cap.start()).ok).toBe(false);
+  });
+
+  it('中途停止：结束脚本，再恢复模拟器设置；同时只能抓一次', async () => {
+    const { mark, cap } = make();
+    process.env.FAKE_CAPTURE = 'hang';
+    const p = cap.start();
+    await new Promise((r) => setTimeout(r, 600));
+    expect(cap.busy()).toBe(true);
+    await expect(cap.start()).rejects.toThrow(/已经在抓取/);
+    await cap.stop();
+    expect((await p).ok).toBe(false);
+    expect(fs.existsSync(path.join(mark, 'restored'))).toBe(true);
+    expect(cap.busy()).toBe(false);
+  });
+
+  it('本机服务的抓取接口：同源 POST，逐行返回进度，最后返回文件内容', async () => {
+    process.env.KITSUNA_HOME = tmp();
+    const { createService } = await import('../scripts/client/service.mjs');
+    const web = tmp();
+    fs.writeFileSync(path.join(web, 'index.html'), '<html><head></head></html>');
+    const { cap } = make();
+    const service = createService({ webRoot: web, siteData: () => web, clientInfo: {}, update: async () => ({}), capture: cap });
+    const port = await service.listen([0]);
+    const self = `http://127.0.0.1:${port}`;
+    const post = (body, origin = self) => new Promise((resolve, reject) => {
+      const r = http.request({ host: '127.0.0.1', port, path: '/__client/capture', method: 'POST', agent: false,
+        headers: { host: `127.0.0.1:${port}`, origin, 'content-type': 'application/json' } }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (d) => { text += d; });
+        res.on('end', () => resolve({ status: res.statusCode, text }));
+      });
+      r.on('error', reject);
+      r.end(JSON.stringify(body));
+    });
+    try {
+      expect((await post({ op: 'start' }, 'http://evil.example')).status).toBe(403);
+      process.env.FAKE_CAPTURE = 'ok';
+      expect(JSON.parse((await post({ op: 'check' })).text).ok).toBe(true);
+      const r = await post({ op: 'start' });
+      const msgs = r.text.trim().split('\n').map((s) => JSON.parse(s));
+      expect(msgs.some((m) => m.type === 'log' && /登录到主界面/.test(m.text))).toBe(true);
+      expect(msgs.at(-1)).toMatchObject({ type: 'done', name: 'kitsuna-account-test.json' });
+      expect(JSON.parse(msgs.at(-1).text).kitsunaCapture).toBe(1);
+      process.env.FAKE_CAPTURE = 'fail';
+      expect(JSON.parse((await post({ op: 'start' })).text.trim().split('\n').at(-1)).type).toBe('error');
+    } finally {
+      await service.close();
+    }
+  });
+});

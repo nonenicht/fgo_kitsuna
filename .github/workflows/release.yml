@@ -1,7 +1,8 @@
 # 构建 Windows 桌面版（免安装文件夹，压缩成 zip）。推送 v 开头的标签（例如 v0.2.0）时发布到 GitHub Releases；
 # 手动运行时只上传成构建产物（Actions 页面里下载）。
 # 发版前先把 package.json 的 version 改成和标签一致，客户端靠它判断有没有新版本。
-# 桌面版 = Node.js 单文件程序（Kitsuna.exe）+ 本机服务代码 + 网页 + Dart 编译的战斗引擎 + 引擎数据，见 scripts/build-client.mjs。
+# 桌面版 = Node.js 单文件程序（Kitsuna.exe）+ 本机服务代码 + 网页 + Dart 编译的战斗引擎 + 引擎数据 + 抓号工具（含 mitmproxy），见 scripts/build-client.mjs。
+# 同时发布单独的抓号小程序 Kitsuna-Capture-windows-x64.zip（网页版的账号页链接到 releases/latest/download/ 下的这个文件）。
 name: 构建 Windows 客户端
 
 on:
@@ -40,7 +41,21 @@ jobs:
         run: npm run data
         env:
           KITSUNA_DATA: .cache/engine-data
-      - name: 构建客户端
+      - name: 下载 mitmproxy（抓号工具用，官方 Windows 版，核对校验值）
+        shell: pwsh
+        env:
+          MITMPROXY_VERSION: 10.2.2
+          MITMPROXY_SHA256: '' # 发版前填上官方 zip 的 SHA-256（见 docs/ARCHITECTURE.md 第 20 节）
+        run: |
+          $zip = "mitmproxy-$env:MITMPROXY_VERSION-windows-x86_64.zip"
+          Invoke-WebRequest "https://downloads.mitmproxy.org/$env:MITMPROXY_VERSION/$zip" -OutFile $zip
+          $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if (-not $env:MITMPROXY_SHA256 -or $h -ne $env:MITMPROXY_SHA256) { throw "mitmproxy 校验值不对或没填：$h" }
+          Expand-Archive $zip -DestinationPath .cache/mitmproxy
+          $exe = Get-ChildItem .cache/mitmproxy -Recurse -Filter mitmdump.exe | Select-Object -First 1
+          if (-not $exe) { throw 'zip 里没有 mitmdump.exe' }
+          "MITMPROXY_DIR=$($exe.DirectoryName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: 构建客户端和抓号小程序
         run: node scripts/build-client.mjs --zip
         env:
           KITSUNA_DATA: .cache/engine-data

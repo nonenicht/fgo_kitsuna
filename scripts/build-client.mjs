@@ -5,6 +5,8 @@
 //   KITSUNA_SITE_DATA_DIR 网页数据目录（默认 public/data），打包时换掉网页产物里的 data/
 //   KITSUNA_ENGINE   已编好的引擎 exe（引擎源码比它新时自动重新编译到 .cache/client/）
 //   KITSUNA_DATA     Chaldea 数据 dist（打包成客户端自带的引擎数据）
+//   MITMPROXY_DIR    mitmproxy 官方 Windows 版里 mitmdump.exe 所在的文件夹（旁边要有 _internal），默认本机安装位置
+// 另外生成单独的抓号小程序 release/Kitsuna-Capture/（--zip 时压缩成 Kitsuna-Capture-windows-x64.zip）。
 //   DART             dart.exe（重新编译引擎时用）
 //   VITE_GITHUB_REPO owner/仓库名（检查更新用；不设就读 git 的 origin）
 import fs from 'node:fs';
@@ -120,6 +122,55 @@ fs.mkdirSync(dataOut, { recursive: true });
 for (const f of [...Object.keys(chaldeaVer.files), 'version.json']) fs.copyFileSync(path.join(chaldeaDir, f), path.join(dataOut, f));
 fs.writeFileSync(path.join(dataOut, MANIFEST), JSON.stringify(buildManifest(dataOut)));
 
+// ---------- 6b. 账号抓取：脚本 + mitmproxy ----------
+// SPEC 第 10 节 2026-12-07：mitmproxy 打包进桌面版（app/capture/）；网页版用单独的抓号小程序（release/Kitsuna-Capture/）。
+// mitmproxy 用官方 Windows 版的 mitmdump.exe 和旁边的 _internal 文件夹（PyInstaller 打包，不用装 Python）。
+step('复制账号抓取工具和 mitmproxy');
+const mitmDir = process.env.MITMPROXY_DIR || 'C:/Program Files/mitmproxy/bin';
+if (!fs.existsSync(path.join(mitmDir, 'mitmdump.exe')) || !fs.existsSync(path.join(mitmDir, '_internal')))
+  throw Error(`找不到 mitmproxy：${mitmDir} 里要有 mitmdump.exe 和 _internal 文件夹。用 MITMPROXY_DIR 指定。`);
+function putCapture(dest) {
+  fs.mkdirSync(path.join(dest, 'mitmproxy'), { recursive: true });
+  for (const f of ['capture.ps1', 'kitsuna_capture.py']) fs.copyFileSync(r('tools', 'capture', f), path.join(dest, f));
+  fs.copyFileSync(path.join(mitmDir, 'mitmdump.exe'), path.join(dest, 'mitmproxy', 'mitmdump.exe'));
+  fs.cpSync(path.join(mitmDir, '_internal'), path.join(dest, 'mitmproxy', '_internal'), { recursive: true });
+  fs.copyFileSync(r('tools', 'capture', 'mitmproxy-LICENSE.txt'), path.join(dest, 'mitmproxy', 'LICENSE.txt'));
+}
+putCapture(path.join(OUT, 'app', 'capture'));
+const CAP = r('release', 'Kitsuna-Capture');
+fs.rmSync(CAP, { recursive: true, force: true });
+putCapture(CAP);
+fs.writeFileSync(path.join(CAP, 'capture.cmd'), [
+  '@echo off', 'rem 双击运行 Kitsuna 抓号小程序（参数原样传给 capture.ps1，例如 capture.cmd -Check）', 'chcp 65001 >nul',
+  'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0capture.ps1" -Open %*', 'pause', '',
+].join('\r\n'));
+fs.writeFileSync(path.join(CAP, '使用说明.txt'), [
+  'Kitsuna 抓号小程序（日服 FGO，Windows + MuMu 模拟器）',
+  '',
+  '作用：在模拟器里登录 FGO 时，把服务器发回的账号数据存成一个文件，再导入 Kitsuna（网页版或桌面版）。',
+  '不需要也不会保存密码、引继码。mitmproxy 已经带在 mitmproxy 文件夹里，不用另装。',
+  '',
+  '第一次（只做一次）：',
+  '  1. 在 MuMu 模拟器里装好日服 FGO，并登录你自己的账号（手机上的账号先用游戏里的“引き継ぎ”转到模拟器）。',
+  '  2. 打开 MuMu 的 root。在 PowerShell 里运行下面两行（MuMu 装在别处时改路径）：',
+  "     & 'C:\\Program Files\\Netease\\MuMuPlayer-12.0\\nx_main\\MuMuManager.exe' setting -v 0 -k root_permission -val true",
+  "     & 'C:\\Program Files\\Netease\\MuMuPlayer-12.0\\nx_main\\MuMuManager.exe' control -v 0 restart",
+  '     模拟器里弹出“是否允许 root”时点允许。',
+  '  3. 可以先检查环境：在这个文件夹的地址栏输入 cmd 回车，运行 capture.cmd -Check，全部显示 [好] 就行。',
+  '',
+  '每次：',
+  '  1. 打开 MuMu 模拟器。',
+  '  2. 双击 capture.cmd。它会先检查环境，再列出要临时改动的地方，输入 y 确认。',
+  '  3. 到模拟器里点进游戏，登录到主界面。',
+  '  4. 抓到后自动恢复模拟器设置，并打开文件所在的文件夹（captures 里的 kitsuna-account-日期.json）。',
+  '  5. 打开 Kitsuna 的账号页，登录后在“导入或刷新日服快照”里选这个文件，预览确认后导入。',
+  '',
+  '万一中途被强行关掉：运行 capture.cmd -Restore，把模拟器的代理和证书恢复原样（重启模拟器也会恢复证书）。',
+  '抓到的文件里是完整的登录数据，请妥善保管，不要发给别人。',
+  'mitmproxy 是 MIT 许可证，见 mitmproxy\\LICENSE.txt。',
+  '',
+].join('\r\n'), 'utf8');
+
 // ---------- 7. Kitsuna.exe（Node.js 单文件程序） ----------
 step('生成 Kitsuna.exe');
 fs.mkdirSync(WORK, { recursive: true });
@@ -141,6 +192,8 @@ fs.writeFileSync(path.join(OUT, '使用说明.txt'), [
   '      网页数据和引擎数据是一对，要么一起更新，要么都不换（只下好一份时先不换，下次启动再试）。',
   '联网：某个关卡第一次实战计算时，要从 Atlas Academy 下载这一关的敌人数据，之后存在本机，没网也能算。',
   '账号：和网页版的账号各存一份，不会自动同步。一边点“安全导出”，另一边点“选择加密备份”，输入原用户名和密码恢复。',
+  '抓号：账号页“从模拟器抓取”。先打开 MuMu 模拟器（第一次要打开 root、登录日服 FGO），点“开始抓取”后在模拟器里登录。',
+  '      mitmproxy 已带在 app\\capture\\mitmproxy（MIT 许可证）。抓到的原始文件保留在 %LOCALAPPDATA%\\FGO_Kitsuna\\Captures。',
   '账号和设置存在 %LOCALAPPDATA%\\FGO_Kitsuna\\（换电脑时复制 Accounts 文件夹，或在“账号”页导出加密文件）。',
   '出问题时看 %LOCALAPPDATA%\\FGO_Kitsuna\\logs\\client.log。',
   '',
@@ -155,6 +208,11 @@ if (ZIP) {
   fs.rmSync(zip, { force: true });
   execFileSync('powershell.exe', ['-NoProfile', '-Command', `Compress-Archive -Path '${OUT}' -DestinationPath '${zip}' -CompressionLevel Optimal`], { stdio: 'inherit' });
   console.log('  ' + path.relative(ROOT, zip) + '  ' + (fs.statSync(zip).size / 1048576).toFixed(1) + ' MB');
+  // 抓号小程序的文件名不带版本号，网页版用 releases/latest/download/ 这个固定地址下载
+  const capZip = r('release', 'Kitsuna-Capture-windows-x64.zip');
+  fs.rmSync(capZip, { force: true });
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', `Compress-Archive -Path '${CAP}' -DestinationPath '${capZip}' -CompressionLevel Optimal`], { stdio: 'inherit' });
+  console.log('  ' + path.relative(ROOT, capZip) + '  ' + (fs.statSync(capZip).size / 1048576).toFixed(1) + ' MB');
 }
 console.log('完成：' + OUT);
 

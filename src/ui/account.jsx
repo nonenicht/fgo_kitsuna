@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useState} from 'preact/hooks';
-import {idbGet,idbSet,idbDelete} from '../data.js';
+import {idbGet,idbSet,idbDelete,IS_CLIENT,REPO} from '../data.js';
 import {loadAccount,deleteAccount} from '../account/store.js';
 import {loadSettings,importSettings} from '../store.js';
 import {candidates,importText} from '../account/import.js';
@@ -10,6 +10,61 @@ import {Roster} from './roster.jsx';
 function JsonPreview({value}){
   const [visible,setVisible]=useState(false);
   return visible?<pre class="profile-scroll">{JSON.stringify(value,null,1)}</pre>:<button onClick={()=>setVisible(true)}>展开完整内容</button>;
+}
+// 桌面版：从模拟器抓取账号（本机服务运行 capture.ps1，见 scripts/client/capture.mjs）。抓到的文件交给 onFile 走正常的导入预览。
+function CaptureBox({onFile}){
+  const [lines,setLines]=useState([]),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+  const post=op=>fetch('/__client/capture',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op})});
+  async function check(){
+    setBusy(true);setMsg('正在检查…');
+    try{const r=await(await post('check')).json();setLines(r.lines??[]);setMsg(r.ok?'环境都准备好了，可以抓取。':'环境还没准备好，按上面标“不行”的提示处理后再检查。');}
+    catch(e){setMsg('检查失败：'+e.message);}finally{setBusy(false);}
+  }
+  async function start(){
+    if(!confirm('接下来会临时改动模拟器，结束时（包括出错、停止）自动恢复：\n1. 把 mitmproxy 的证书临时放进系统证书目录（只在内存里，重启模拟器也会消失）\n2. 把模拟器的代理指向本机的 mitmproxy（只拦截 fate-go.jp，其他连接原样放行）\n3. 重启 FGO\n这段时间不要用模拟器登录别的重要账号。开始吗？'))return;
+    setBusy(true);setLines([]);setMsg('正在准备模拟器…');
+    try{
+      const res=await post('start');
+      if(!res.ok)throw Error((await res.json().catch(()=>({}))).error??'HTTP '+res.status);
+      const reader=res.body.getReader(),dec=new TextDecoder();let buf='';
+      for(;;){
+        const {value,done}=await reader.read();if(done)break;
+        const parts=(buf+dec.decode(value,{stream:true})).split('\n');buf=parts.pop();
+        for(const line of parts){
+          if(!line)continue;const m=JSON.parse(line);
+          if(m.type==='log'){setLines(l=>[...l,m.text]);if(/登录到主界面/.test(m.text))setMsg('请到模拟器里点进游戏，登录到主界面。抓到后会自动结束。');}
+          if(m.type==='done'){setMsg('抓到了，模拟器设置已恢复。下面是导入预览，确认后才会改账号。');onFile(new File([m.text],m.name,{type:'application/json'}));}
+          if(m.type==='error')setMsg('没有抓到：'+m.message+'（模拟器设置已恢复）');
+        }
+      }
+    }catch(e){setMsg('抓取出错：'+e.message);}finally{setBusy(false);}
+  }
+  async function stop(){setMsg('正在停止并恢复模拟器设置…');await post('stop').catch(()=>{});setMsg('已停止，模拟器设置已恢复。');}
+  return <details open><summary>从模拟器抓取</summary>
+    <p class="small muted">先打开 MuMu 模拟器（第一次要打开 root、在模拟器里登录日服 FGO，见 tools/capture/README.md）。点“开始抓取”后，在模拟器里点进游戏、登录到主界面；抓到后自动恢复模拟器设置，并在下面显示导入预览。抓到的原始文件保留在 %LOCALAPPDATA%\FGO_Kitsuna\Captures。</p>
+    <div class="row gap wrap">
+      <button onClick={check} disabled={busy}>检查环境</button>
+      <button class="primary" onClick={start} disabled={busy}>开始抓取</button>
+      {busy&&<button onClick={stop}>停止并恢复模拟器</button>}
+    </div>
+    {msg&&<p>{msg}</p>}
+    {lines.length>0&&<pre class="profile-scroll">{lines.join('\n')}</pre>}
+  </details>;
+}
+// 网页版：不能启动程序，提供单独的抓号小程序（GitHub Releases 里的 Kitsuna-Capture-windows-x64.zip）
+function CaptureHelp(){
+  const zip=REPO?'https://github.com/'+REPO+'/releases/latest/download/Kitsuna-Capture-windows-x64.zip':null;
+  const guide=REPO?'https://github.com/'+REPO+'/blob/main/tools/capture/README.md':null;
+  return <details><summary>从模拟器抓取（抓号小程序）</summary>
+    <p class="small muted">网页不能直接控制模拟器，要用单独的抓号小程序（Windows，已带 mitmproxy，不用另装）。</p>
+    <ol class="small">
+      <li>第一次：准备 MuMu 模拟器（打开 root，在模拟器里登录日服 FGO），步骤见{guide?<a href={guide} target="_blank" rel="noopener">说明</a>:'仓库 tools/capture/README.md'}。</li>
+      <li>下载{zip?<a href={zip}>抓号小程序</a>:'GitHub Releases 里的 Kitsuna-Capture-windows-x64.zip'}，解压到任意文件夹。</li>
+      <li>打开模拟器，双击 capture.cmd，确认后在模拟器里点进游戏、登录到主界面。</li>
+      <li>抓到后会自动恢复模拟器设置，并打开文件所在的文件夹。</li>
+      <li>回到这里，用上面的“选择文件”选那个 kitsuna-account-日期.json，预览确认后导入。</li>
+    </ol>
+  </details>;
 }
 const count=x=>Object.keys(x??{}).length;
 const summary=a=>count(a.servants)+' 骑 · 礼装 '+count(a.ces)+' 种 · 纹章 '+(a.commandCodes?count(a.commandCodes)+' 种':'未知')+' · 御主礼装 '+count(a.mysticCodes)+' 件 · 冠位 '+a.grands.length+' 骑';
@@ -55,6 +110,7 @@ function Importer({session,data,setAll}){
             <button onClick={()=>run(async()=>{await idbDelete(key);H(null);})}>解除文件关联</button></>}
         </>}
       </div>
+      {IS_CLIENT?window.__KITSUNA_CLIENT__?.capture&&<CaptureBox onFile={f=>run(()=>read(f))}/>:<CaptureHelp/>}
       <details><summary>迁入旧版未绑定的账号或设置</summary>
         <p>旧版快照和设置分开预览。旧设置可能包含“默认全持有”，默认只迁移关卡、助战、形态和编队等选项，持有、绊和冠位以当前账号为准。旧版明文仍留在原位置，核对后可自行移除。</p>
         <button onClick={()=>run(async()=>{const old=await loadAccount();if(!old)throw Error('没有旧快照');reset();O(candidates(data,JSON.stringify(old)));})}>预览旧快照</button>

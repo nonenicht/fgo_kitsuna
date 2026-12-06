@@ -7,6 +7,7 @@
 //   app/bondWorker.js           羁绊优化线程
 //   app/client.json             版本号、更新地址、引擎对应的 Chaldea 版本、数据格式
 //   app/web/                    网页（含自带的网页数据 data/）
+//   app/capture/                账号抓取脚本和 mitmproxy（mitmproxy/mitmdump.exe），抓到的文件存在 <本机目录>/Captures
 //   engine/kitsuna-engine.exe   战斗引擎
 //   data/engine/                自带的引擎数据（Chaldea dist + manifest.json）
 import fs from 'node:fs';
@@ -18,6 +19,7 @@ import { fork, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createService } from './service.mjs';
 import { dataStore } from './data-store.mjs';
+import { captureRunner } from './capture.mjs';
 
 const PORTS = [47615, 47616, 47617, 47618, 47619]; // 端口固定，页面的本地设置（按网址保存）才不会丢
 const IDLE_MS = 5 * 60 * 1000; // 页面 5 分钟没报平安、也没有计算在跑，就退出
@@ -108,10 +110,14 @@ async function main() {
 
   // ---------- 本机服务 ----------
   let lastAlive = Date.now(), solving = false, quitting = false;
+  const captureScript = path.join(appDir, 'capture', 'capture.ps1');
+  const capture = fs.existsSync(captureScript)
+    ? captureRunner({ script: captureScript, outDir: path.join(home, 'Captures'), log }) : null;
   const service = createService({
     webRoot,
     siteData: () => store.site().dir,
-    clientInfo: { version: info.version },
+    clientInfo: { version: info.version, capture: !!capture },
+    capture,
     update: () => store.update(),
     onAlive: () => { lastAlive = Date.now(); },
     onActive: (b) => { solving = b; lastAlive = Date.now(); },

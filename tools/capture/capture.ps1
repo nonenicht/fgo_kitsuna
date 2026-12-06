@@ -25,7 +25,8 @@ param(
   [string]$Out = '',                    # 保存目录，默认 tools\capture\captures
   [int]$TimeoutMinutes = 15,
   [string]$Adb = '',
-  [string]$Mitmdump = ''
+  [string]$Mitmdump = '',
+  [switch]$Open                         # 抓到后打开文件所在的文件夹（单独的抓号小程序用）
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +58,9 @@ function Find-Adb {
 }
 function Find-Mitmdump {
   if ($Mitmdump) { return $Mitmdump }
+  # 桌面版和单独的抓号小程序把 mitmproxy 放在脚本旁边的 mitmproxy 文件夹里
+  $b = Join-Path $Here 'mitmproxy\mitmdump.exe'
+  if (Test-Path $b) { return $b }
   $c = 'C:\Program Files\mitmproxy\bin\mitmdump.exe'
   if (Test-Path $c) { return $c }
   $cmd = Get-Command mitmdump -ErrorAction SilentlyContinue
@@ -235,7 +239,8 @@ try {
     $saved = (Get-Content $doneFile -Raw).Trim()
     Say ''
     Say "抓到了：$saved" 'Green'
-    Say '下一步：打开 Kitsuna → 设置 → 账号导入 → 选这个文件。' 'Green'
+    Say '下一步：打开 Kitsuna（网页版或桌面版）→ 账号页登录 →“导入或刷新日服快照”→ 选这个文件。' 'Green'
+    if ($Open) { Start-Process -FilePath 'explorer.exe' -ArgumentList "/select,`"$saved`"" }
   } else {
     Say ''
     if ($sawGame) {

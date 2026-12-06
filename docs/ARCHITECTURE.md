@@ -477,6 +477,21 @@ $env:KITSUNA_SITE_DATA_DIR = 'D:\fgo_kitsuna\.cache\client\site-data'; node scri
 
 ### 20.6 测试
 
-- `tests/client.test.js`：数据更新（格式不同、已是最新、校验不通过、只下载变了的文件、需要新版程序、文件名带路径、网页数据和引擎数据配对切换、只下好一份时两份都不换、选较新而且配套的一对、清理旧目录）和本机服务（插入客户端标记、Host 检查、不能跳出网页目录、同源 POST、复用两个插件）。不开引擎，不连网。
+- `tests/client.test.js`：数据更新（格式不同、已是最新、校验不通过、只下载变了的文件、需要新版程序、文件名带路径、网页数据和引擎数据配对切换、只下好一份时两份都不换、选较新而且配套的一对、清理旧目录）、本机服务（插入客户端标记、Host 检查、不能跳出网页目录、同源 POST、复用两个插件）和账号抓取（用 `tests/fixtures/fake-capture.mjs` 代替 powershell 和模拟器：检查环境、抓到后返回文件、没抓到、done 文件指向输出目录外、中途停止并恢复、同时只能抓一次、服务的抓取接口）。不开引擎，不连网。
 - 手动测打包结果时**一定要设 `KITSUNA_HOME`**，指向临时目录，别碰用户真实的 `%LOCALAPPDATA%\FGO_Kitsuna`。`KITSUNA_NO_WINDOW=1` 不开 Edge 窗口，只起服务，可以用浏览器打开 `http://127.0.0.1:47615/` 检查。`KITSUNA_UPDATE_BASE` 指向本机假的 Pages，可以测下载和切换。
 - 2026-12-07 实测：打包后的 exe 能注册本地档案、跑实战计算（子进程、羁绊线程、两个引擎都正常，榜单能显示），关窗口后自动退出，第二次打开只会让第一个实例再开窗口；假 Pages 上的新网页数据和引擎数据能下载并切换，页面先打开、更新后完成时当场切换并提示。
+
+### 20.7 账号抓取：`scripts/client/capture.mjs`、`tools/capture/`
+
+用户决定（SPEC 第 10 节 2026-12-07）：桌面版里做成账号页的按钮，mitmproxy 打包进去；网页版另给单独的抓号小程序；抓到的原始文件保留在本机。前提不变：用户先打开 MuMu 模拟器，root 和日服 FGO 登录按 `tools/capture/README.md` 准备好（只做一次）。
+
+- **同一个脚本**：桌面版、抓号小程序和仓库里的 `tools/capture` 都用 `capture.ps1` + `kitsuna_capture.py`（第 18 节）。脚本先找旁边的 `mitmproxy\mitmdump.exe`（打包带的），再找本机安装的 mitmproxy。`-Open` 让抓到后打开文件所在文件夹（抓号小程序用）。
+- **桌面版**：`app/capture/` 放脚本和 mitmproxy。本机服务的 `POST /__client/capture`（同源检查和其他 `/__client` 接口一样）：
+  - `{ op: 'check' }`：运行 `capture.ps1 -Check`，只检查，不改模拟器，返回 `{ ok, lines }`。
+  - `{ op: 'start' }`：运行 `capture.ps1 -Yes -Out <本机目录>\Captures`，逐行返回 `{ type: 'log', text }`，最后返回 `{ type: 'done', name, text }`（抓到的文件内容）或 `{ type: 'error', message }`。同一时间只能抓一次。done 文件指向输出目录外面的不认。
+  - `{ op: 'stop' }`：`taskkill /T` 结束脚本（连同 mitmproxy），再运行 `-Restore` 恢复模拟器的代理和证书。页面关掉、刷新（连接断开）或关窗口退出时也会这样做。
+  - 页面（`src/ui/account.jsx` 的 `CaptureBox`）：开始前用确认框列出对模拟器的临时改动。抓到后把文件交给原来的导入流程（`candidates` → 预览 → “先备份，再替换快照”），确认后才改账号。`window.__KITSUNA_CLIENT__.capture` 为真时才显示（客户端里有 `app/capture/capture.ps1`）。
+- **网页版**：`CaptureHelp` 给出抓号小程序的下载地址 `https://github.com/<仓库>/releases/latest/download/Kitsuna-Capture-windows-x64.zip`（文件名不带版本号，地址才固定）和步骤；抓到后用原来的“选择文件”导入。
+- **打包**（`build-client.mjs` 第 6b 步）：mitmproxy 取 `MITMPROXY_DIR`（默认本机 `C:\Program Files\mitmproxy\bin`）里的 `mitmdump.exe` 和 `_internal\`，连同 `tools/capture/mitmproxy-LICENSE.txt`（MIT）放进 `app/capture/mitmproxy/` 和 `release/Kitsuna-Capture/mitmproxy/`。抓号小程序另有 `capture.cmd`（带 `-Open`）和 `使用说明.txt`。`--zip` 时多压一个 `Kitsuna-Capture-windows-x64.zip`。
+- **GitHub Actions**（`release.yml`）：下载官方 `mitmproxy-<版本>-windows-x86_64.zip`（现在 10.2.2，和本机测试用的相同），核对 SHA-256（`MITMPROXY_SHA256`，发版前要填好，没填会报错停止），解压后找到 `mitmdump.exe` 所在文件夹设为 `MITMPROXY_DIR`。两个 zip 都发布到 Releases。
+- mitmproxy 生成的证书在 `%USERPROFILE%\.mitmproxy`（和单独安装时一样）。

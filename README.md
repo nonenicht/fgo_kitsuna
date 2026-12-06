@@ -33,6 +33,14 @@
 
 导出文件里包括持有、练度、绊、礼装、冠位、各页设置和全图鉴下的改动。
 
+### 从模拟器抓取账号
+
+**准备（只做一次）**：在 MuMu 模拟器里装好日服 FGO 并登录自己的账号，打开模拟器的 root。步骤见 [tools/capture/README.md](tools/capture/README.md)。mitmproxy 已经随程序打包，不用另装。
+
+- **桌面版**：账号页登录 →“从模拟器抓取”→“检查环境”→“开始抓取”→ 在模拟器里点进游戏、登录到主界面。抓到后自动恢复模拟器设置，下面显示导入预览，确认后才改账号。原始文件保留在 `%LOCALAPPDATA%\FGO_Kitsuna\Captures`。
+- **网页版**：网页不能直接控制模拟器。到 [Releases](https://github.com/nonenicht/fgo_kitsuna/releases/latest) 下载抓号小程序 `Kitsuna-Capture-windows-x64.zip`，解压后双击 `capture.cmd`，确认后在模拟器里登录。抓到后它会打开文件所在的文件夹；回到网页的账号页，在“导入或刷新日服快照”里选这个文件。
+- 抓取期间会临时改动模拟器（临时证书和代理，只拦截 FGO 的服务器），结束、出错或停止时都会恢复。抓到的文件里是完整的登录数据，请妥善保管。
+
 ## 说明文档
 
 开发时运行 `npm run dev`。参见 [逐项实现和边界](docs/V7-implementation.md)、[V7 用户验收清单及缺失关卡](docs/V7-acceptance.md)、[培养和精细降配](docs/training.md)、[活动点数](docs/event-points.md) 与 [JP 数据范围](engine/tool/coverage.md)。历史测速针对当时的候选范围。
