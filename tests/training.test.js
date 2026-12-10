@@ -1,5 +1,5 @@
 import { describe,it,expect } from 'vitest';
-import { createTraining,trainingCost,dominates } from '../src/solver/training.js';
+import { createTraining,trainingCost,dominates,snapFou,normalizeLimits,LIMIT_PRESETS,limitsAllowTraining,onlyCodes } from '../src/solver/training.js';
 import { minimizeTraining } from '../src/solver/refineTraining.js';
 import { auditInventoryLayout } from '../src/solver/auditInventory.js';
 import { inventory } from '../src/solver/inventory.js';
@@ -10,58 +10,85 @@ const sv=(x={})=>({svtId:1,lv:120,tdLv:1,skillLvs:[10,10,10],appendLvs:[10,10,10
 const create=(account={},options={})=>createTraining({account,options:{expanded:true,...options}});
 const valid={ok:true,status:'pass',proofModel:'hands-v1',replayVerified:true,coveragePercent:100,strategy:{branches:[]}};
 const no={ok:true,status:'exhausted',proofModel:'hands-v1'};
-describe('培养可行域',()=>{
-  it('已有高练度、助战、宝具和锁定项保持原值，各档增量不重复',()=>{
-    const trainer=create({training:{locks:{1:['skillLvs.0','hpFou']},caps:{1:{'skillLvs.1':9,lv:91}}}});
-    const a=sv({lv:89,skillLvs:[5,8,10],hpFou:200}),b=sv({lv:1,support:true}),base=[a,b,null];
-    const all=[...trainer.variants(base,'high')];
+describe('培养可行域（按单项上限，SPEC 第 10 节 2026-12-07）',()=>{
+  it('上限低于现有练度时按现有值，绝不降级；助战、宝具和锁定项保持原值',()=>{
+    const trainer=create({training:{locks:{1:['skillLvs.0','hpFou']},caps:{1:{'skillLvs.1':9,lv:91}}}},
+      {limits:{lv:100,skillLvs:[10,10,10],atkFou:1000,hpFou:1000}});
+    const a=sv({lv:89,skillLvs:[5,8,10],hpFou:200,atkFou:1500}),b=sv({lv:1,support:true}),base=[a,b,null];
+    const all=[...trainer.variants(base,'custom')];
+    // 等级 89→90/91（单骑上限 91），技能 2 8→9（单骑上限 9）；ATK 芙芙 1500 高于上限 1000，保持 1500
     expect(all.length).toBe(6);
-    expect(all.map(x=>x.tier).sort()).toEqual(['current','t1','t1','t1','t1x','t1x']);
+    expect(all.map(x=>x.tier).sort()).toEqual(['current','custom','custom','custom','custom','custom']);
     for(const {team,tier} of all){
       expect(team[1]).toEqual(b);
-      expect(team[0]).toMatchObject({tdLv:1,hpFou:200});
+      expect(team[0]).toMatchObject({tdLv:1,hpFou:200,atkFou:1500});
       expect(team[0].skillLvs[0]).toBe(5);
       expect(trainer.identify(base,team)).toBe(tier);
     }
-    expect(trainer.preset(a,'high').sv).toMatchObject({lv:91,hpFou:200,skillLvs:[5,9,10]});
+    expect(trainer.preset(a,'custom').sv).toMatchObject({lv:91,hpFou:200,atkFou:1500,skillLvs:[5,9,10]});
     expect(a.lv).toBe(89);
+    // 已经 120 级的从者，等级上限设成 100 也按 120 算
+    const high=sv({lv:120});
+    expect(create({}, {limits:{lv:100}}).preset(high,'custom').sv.lv).toBe(120);
   });
-  it('任意三个 Append 可在基础档提高，第四个归额外档',()=>{
-    const t=create(),base=[sv({appendLvs:[9,9,9,9,9]})];
-    const all=[...t.variants(base,'high')];
-    expect(all.length).toBe(32);
-    expect(all.filter(x=>x.tier==='t1x').length).toBe(6);
-    expect(all.find(x=>x.team[0].appendLvs.join('')==='99101010').tier).toBe('t1');
+  it('Append 按栏位分别设上限，不再限制只能升三个；栏位外的改动不在范围内',()=>{
+    const t=create({}, {limits:{appendLvs:[10,10,10,10,null]}}),base=[sv({appendLvs:[9,9,9,9,9]})];
+    const all=[...t.variants(base,'custom')];
+    expect(all.length).toBe(16);
+    expect(all.some(x=>x.team[0].appendLvs.join(',')==='10,10,10,10,9')).toBe(true);
+    expect(all.every(x=>x.team[0].appendLvs[4]===9)).toBe(true);
+    expect(all.every(x=>t.identify(base,x.team)===x.tier)).toBe(true);
+    expect(t.identify(base,[sv({appendLvs:[9,9,9,9,10]})])).toBeNull();
+  });
+  it('芙芙可到 3000，格子和 Laplace 一样：1000 以下每格 10，1000–2000 每格 20，2000 以上每格 100',()=>{
+    const t=create({}, {limits:{atkFou:3000}}),base=[sv({atkFou:1980})];
+    const values=[...t.variants(base,'custom')].map(x=>x.team[0].atkFou).sort((a,b)=>a-b);
+    expect(values).toEqual([1980,2000,...Array.from({length:10},(_,i)=>2100+i*100)]);
+    expect([snapFou(5),snapFou(1015),snapFou(2050),snapFou(3500)]).toEqual([10,1020,2100,3000]);
+    expect(()=>normalizeLimits({atkFou:2050})).toThrow();
+    expect(()=>normalizeLimits({cardStrengthens:30})).toThrow();
+  });
+  it('多项上限的组合一个不漏、一个不重：数目等于各项可取值个数之积',()=>{
+    const t=create({}, {limits:{lv:120,skillLvs:[10,null,null],atkFou:3000}});
+    const base=[sv({lv:118,skillLvs:[9,10,10],atkFou:2900})];
+    const all=[...t.variants(base,'custom')];
+    expect(all.length).toBe(3*2*2);
+    expect(new Set(all.map(x=>JSON.stringify(x.team))).size).toBe(all.length);
     expect(all.every(x=>t.identify(base,x.team)===x.tier)).toBe(true);
   });
-  it('金芙芙、过百等级和逐卡强化可独立或组合投入',()=>{
-    const t=create(),base=[sv({lv:119,atkFou:1980,cardStrengthens:[480,500,500,500,500]})];
-    const all=[...t.variants(base,'high','t1x')];
-    expect(all.length).toBe(7);
-    expect(all.every(x=>t.identify(base,x.team)==='high')).toBe(true);
+  it('原来三档的常规预设：填入对应上限后，拉满的结果和原档完全相同',()=>{
+    const s=sv({lv:70,skillLvs:[4,4,4],appendLvs:[0,0,0,0,0],atkFou:500,hpFou:500,cardStrengthens:[0,0,0,0,0]});
+    const fill=k=>createTraining({options:{limits:LIMIT_PRESETS[k]}}).preset(s,'custom').sv;
+    expect(fill('t1')).toMatchObject({lv:90,skillLvs:[10,10,10],appendLvs:[10,10,10,0,0],atkFou:1000,hpFou:1000,cardStrengthens:[0,0,0,0,0]});
+    expect(fill('t1x')).toMatchObject({lv:100,skillLvs:[10,10,10],appendLvs:[10,10,10,10,10],atkFou:1000,hpFou:1000,cardStrengthens:[0,0,0,0,0]});
+    expect(fill('high')).toMatchObject({lv:120,appendLvs:[10,10,10,10,10],atkFou:2000,hpFou:2000,cardStrengthens:[500,500,500,500,500]});
+    expect(fill('max')).toMatchObject({lv:120,atkFou:3000,hpFou:3000});
+    expect(fill('none')).toEqual(s);
+    expect(limitsAllowTraining(LIMIT_PRESETS.none)).toBe(false);
+    expect(limitsAllowTraining(LIMIT_PRESETS.t1)).toBe(true);
   });
-  it('按物理礼装副本突破档查上限，锁定报酬位，预设模式保持原等级',()=>{
+  it('礼装等级只在勾选时提高，按物理礼装副本突破档查上限，锁定报酬位',()=>{
     const base=[sv({ce:{id:9400010,lv:9,limitCount:0},equip3:{id:9400020,lv:9,limitCount:1}})];
-    const t=create({training:{ceLocks:{9400020:['lv']}}});
-    expect(t.preset(base[0],'t1').sv.ce.lv).toBe(10);
-    expect(createTraining().preset(base[0],'t1').sv.ce.lv).toBe(9);
-    const all=[...t.variants(base,'t1')];
+    const t=create({training:{ceLocks:{9400020:['lv']}}},{limits:{ce:true}});
+    expect(t.preset(base[0],'custom').sv.ce.lv).toBe(10);
+    expect(createTraining().preset(base[0],'custom').sv.ce.lv).toBe(9);
+    const all=[...t.variants(base,'custom')];
     expect(all.length).toBe(2);
     expect(all[1].team[0].equip3.lv).toBe(9);
   });
   it('同色卡按卡位分配，跨人移动时必须从原位卸下，锁定的场外副本保留',()=>{
     const base=[sv({commandCodes:[11,null,null,null,null]}),sv({svtId:2})];
     const account={commandCodes:{11:2},servants:{3:{commandCodes:[11]}},training:{locks:{3:['commandCodes'],2:['commandCodes.1']}}};
-    const t=create(account),all=[...t.variants(base,'t1')];
+    const t=create(account),all=[...t.variants(base,'custom')];
     expect(all.length).toBe(10); // 九个可移动卡位或卸下
     expect(all.some(x=>x.team[1].commandCodes[0]===11&&x.team[0].commandCodes[0]===null)).toBe(true);
     expect(all.every(x=>x.team[1].commandCodes[1]===null&&t.identify(base,x.team)===x.tier)).toBe(true);
     expect(t.identify(base,[base[0],sv({svtId:2,commandCodes:[11,null,null,null,null]})])).toBeNull();
-    expect([...create(account,{codeSource:'fixed'}).variants(base,'high')]).toHaveLength(1);
+    expect([...create(account,{codeSource:'fixed'}).variants(base,'custom')]).toHaveLength(1);
   });
   it('独立库存允许纹章与数值变化同时发生，固定条件不允许变更',()=>{
     const t=create({}, {codeSource:'custom',codes:{5:1}}),base=[sv({skillLvs:[9,10,10]})];
-    const all=[...t.variants(base,'high')];
+    const all=[...t.variants(base,'custom')];
     expect(all.length).toBe(12);
     expect(all.every(x=>t.identify(base,x.team)===x.tier)).toBe(true);
     expect(t.identify(base,[{...base[0],tdLv:2}])).toBeNull();
@@ -79,9 +106,22 @@ describe('按真实战斗判定协议进行精细降配',()=>{
     },{hintPlan:[{wave:1,nps:[0]}]});
     expect(calls).toContain('proveHands');
     expect(result.rows).toHaveLength(2);
-    expect(result).toMatchObject({complete:true,lowestTier:'t1',lowestTierProven:true,withinTierProven:true});
+    expect(result).toMatchObject({complete:true,lowestTier:'custom',lowestTierProven:true,withinTierProven:true});
     expect(dominates(...result.rows.map(x=>x.cost))).toBe(false);
     expect(result.rows.every(x=>Object.keys(trainingCost(base,x.team)).length===1)).toBe(true);
+  });
+  it('纹章不算培养：只调整纹章就能过时只留这一套，不和数值培养并列（SPEC 第 10 节 2026-12-07）',async()=>{
+    const base=[sv({skillLvs:[9,10,10]})];
+    const moved=[{...base[0],commandCodes:[5,null,null,null,null]}];
+    expect(trainingCost(base,moved)).toEqual({});
+    expect(onlyCodes(base,moved)).toBe(true);
+    expect(onlyCodes(base,[{...moved[0],skillLvs:[10,10,10]}])).toBe(false);
+    const result=await minimizeTraining({base,trainer:create({},{codeSource:'custom',codes:{5:1}}),request:{options:{coverage:100}},
+      engine:{request:async q=>q.team[0].commandCodes.includes(5)||q.team[0].skillLvs[0]===10?valid:no}});
+    expect(result.rows).toHaveLength(1);
+    expect(trainingCost(base,result.rows[0].team)).toEqual({});
+    expect(onlyCodes(base,result.rows[0].team)).toBe(true);
+    expect(result.complete).toBe(true);
   });
   it('分片恢复，未决的较低档不能被标为最低，未重放的通过不入榜',async()=>{
     const base=[sv({skillLvs:[8,10,10]})];

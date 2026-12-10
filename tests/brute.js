@@ -5,6 +5,9 @@ export function bruteForce(inp) {
   const cells0 = inp.cells;
   const empties = [];
   cells0.forEach((c, i) => { if (!c) empties.push(i); });
+  // 程序选从者、礼装指定的格子：只能由己方成员站，站的人普通礼装位就是指定的礼装
+  const anyCells = [];
+  cells0.forEach((c, i) => { if (c?.kind === 'ownAny') anyCells.push(i); });
   const lockedIds = cells0.filter((c) => c?.kind === 'own').map((c) => c.id);
   const forced = (inp.forced ?? []).filter((id) => !lockedIds.includes(id));
   const pool = inp.pool.filter((id) => !lockedIds.includes(id) && !forced.includes(id));
@@ -74,19 +77,22 @@ export function bruteForce(inp) {
   for (const sub of subsets(pool)) {
     const team = [...forced, ...sub];
     const units = hasSupport ? team.map((id) => ({ id })) : [...team.map((id) => ({ id })), { support: true }];
-    if (units.length > empties.length) continue;
+    if (units.length > empties.length + anyCells.length) continue;
     if (lockedIds.length + team.length > Math.min(5, inp.maxOwn ?? 5)) continue;
     // 放进空格：只关心前排/后排，所以按“每个单位选一个空格”的组合枚举，去掉同排内的排列
     const place = (k, used, cells) => {
-      if (k === units.length) { tryLayout(cells); return; }
-      for (const e of empties) {
+      if (k === units.length) { if (anyCells.every((i) => cells[i]?.kind === 'own')) tryLayout(cells); return; }
+      for (const e of [...empties, ...anyCells]) {
         if (used.has(e)) continue;
         // 同排对称性：同排里只用编号递增的格子
         const u = units[k];
-        const c = u.support ? { kind: 'support', ces: Array(supSlots).fill('auto') } : { kind: 'own', id: u.id, form: null, ces: ['auto', 'auto'] };
+        const any = anyCells.includes(e);
+        if (any && u.support) continue;
+        const c = u.support ? { kind: 'support', ces: Array(supSlots).fill('auto') }
+          : { kind: 'own', id: u.id, form: null, ces: [any ? cells0[e].ces?.[0] ?? null : 'auto', 'auto'] };
         used.add(e); cells[e] = c;
         place(k + 1, used, cells);
-        used.delete(e); cells[e] = null;
+        used.delete(e); cells[e] = any ? cells0[e] : null;
       }
     };
     place(0, new Set(), cells0.map((c) => (c ? { ...c } : null)));

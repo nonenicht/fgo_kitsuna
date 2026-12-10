@@ -46,6 +46,14 @@ try{
   const one=await probe(704700,94146507);
   assert.equal(one.waves.length,1);
   assert.ok(one.damage>0);
+  // 全多敌面只加一次首卡采样，且首面最强敌人并非第一只。
+  if(process.argv.includes('--multi-face')){
+    const multi=await probe(705000,93040103);
+    assert.ok(multi.waves.every(w=>w.length>1));
+    assert.equal(multi.profile.faceTarget[0],multi.waves[0].indexOf(Math.max(...multi.waves[0])));
+    assert.equal(multi.profile.faces[0].filter(m=>m.critical).reduce((n,m)=>n+m.count,0),5);
+    assert.ok(multi.profile.faces.slice(1).every(rows=>!rows.length));
+  }
   console.log('probe regression passed');
 }finally{p.kill()}
 

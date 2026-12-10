@@ -26,6 +26,8 @@ try {
   assert.equal(hint.status,'hint',JSON.stringify(hint));
   assert.equal(hint.replayVerified,false);
   assert.equal(hint.plan.length,3);
+  assert.equal(hint.examples.length,1+hint.alternatives.length);
+  assert.ok(hint.examples[0].length===3&&hint.examples[0].every(cards=>cards.length===3));
   console.log('逐面建议',hint.ms,'ms',JSON.stringify(hint.plan));
   let cursor,total=0,ms=0,sawReplay=false,pass;
   for(let i=0;i<250;i++){

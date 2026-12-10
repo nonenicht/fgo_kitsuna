@@ -62,6 +62,7 @@ footer { margin-top: 24px; }
 .cell { border: 1px dashed var(--line); border-radius: 8px; padding: 8px; min-height: 92px; display: flex; flex-direction: column; gap: 4px; background: #fafbfd; }
 .cell.own { border-style: solid; background: var(--own); }
 .cell.support { border-style: solid; background: var(--sup); }
+.cell.ownAny { border-style: solid; background: var(--own); }
 .cell-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
 .cell-body { display: flex; flex-direction: column; gap: 4px; }
 .cell .slot { text-align: left; font-size: 12px; padding: 2px 6px; }
@@ -189,3 +190,196 @@ label.button:hover { border-color: var(--accent); }
 .milestone-list { max-height: min(28vh, 250px); overflow: auto; }
 .milestone-list > div { border-top: 1px solid var(--line); padding: 6px 0; }
 .milestone-list small { color: var(--muted); }
+/* 实战打法图标（src/ui/icons.jsx，参照拉普拉斯的战斗记录） */
+.svt-icon { display: inline-flex; }
+.skill-icon { border-radius: 6px; background: #2b2f3a; flex: none; }
+.acts { display: inline-flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.act { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px 2px 2px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.act .arrow { color: var(--muted); }
+.enemy-target, .mc-tag { font-size: 12px; padding: 1px 5px; border-radius: 5px; color: #fff; background: #8a4b4b; }
+.mc-tag { background: #4b5a8a; }
+.cmd-card { position: relative; display: inline-flex; border: 1px solid var(--line); border-radius: 7px; background: #fff; padding: 1px; }
+.cmd-card .face { border-radius: 5px; }
+.cmd-letter { position: absolute; left: -2px; top: -4px; font-size: 20px; font-weight: 900; line-height: 1; font-family: Arial, sans-serif;
+  text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff; }
+.cmd-letter.buster { color: #d93a3a; }
+.cmd-letter.quick { color: #1f9a45; }
+.cmd-letter.arts { color: #2563d6; }
+.cmd-atk, .cmd-code, .cmd-crit, .cmd-index, .np-badge { position: absolute; font-size: 10px; line-height: 1; padding: 1px 3px; border-radius: 3px; color: #fff; }
+.cmd-atk { right: -3px; top: -4px; background: #c0392b; }
+.cmd-code { right: -3px; bottom: -3px; background: #6b4fa0; }
+.cmd-crit { left: -3px; bottom: -3px; background: #d98a00; }
+.cmd-index { right: -3px; bottom: -3px; background: rgba(0,0,0,.6); }
+.cmd-code + .cmd-index { bottom: 10px; }
+.np-badge { left: 0; right: 0; bottom: 0; text-align: center; background: rgba(160,110,0,.9); }
+.cards { display: inline-flex; gap: 4px; align-items: center; }
+.cards .sep { color: var(--muted); }
+.hand-pick { display: flex; flex-wrap: wrap; gap: 4px; }
+.hand-pick button { padding: 0; border: none; background: none; cursor: pointer; opacity: .45; }
+.hand-pick button.on { opacity: 1; outline: 2px solid #222; border-radius: 8px; }
+.hand-pick button:disabled { cursor: not-allowed; opacity: .2; }
+.playbook-wave { border-top: 1px solid var(--line); padding: 6px 0; }
+.playbook-rule { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.playbook-rule .when { font-size: 13px; color: var(--muted); }
+.playbook { margin: 6px 0 10px; }
+.lit { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; }
+.fill-slot { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 36px; border: 1px dashed var(--muted); border-radius: 6px; font-size: 12px; color: var(--muted); }
+.cmd-letter.inline { position: static; font-size: 18px; }
+.svt-icon { position: relative; }
+.sup-tag { position: absolute; left: -3px; bottom: -3px; font-size: 10px; line-height: 1; padding: 1px 2px; border-radius: 3px; color: #5a4300; background: #ffd75e; }
+.cmd-card .sup-tag { left: auto; right: -3px; top: 12px; bottom: auto; }
+
+/* ---- “?”提示和设置行（SPEC 第 10 节 2026-12-07：说明收进问号） ---- */
+.help { position: relative; display: inline-flex; vertical-align: middle; margin-left: 4px; }
+.help-q { width: 17px; height: 17px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--muted);
+  font-size: 11px; line-height: 15px; text-align: center; cursor: help; }
+.help-q:hover, .help-q:focus-visible { border-color: var(--accent); color: var(--accent); }
+.help-tip { display: none; position: absolute; left: 22px; top: -4px; z-index: 30; width: max-content; max-width: 320px;
+  background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.6;
+  color: var(--ink); font-weight: normal; box-shadow: 0 6px 18px rgba(31, 36, 51, .12); white-space: normal; text-align: left; }
+.help:hover .help-tip, .help.open .help-tip, .help-q:focus-visible + .help-tip { display: block; }
+.field { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 5px 0; }
+.field-label { color: var(--ink); white-space: nowrap; }
+.field-control { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.chip.ok { background: #e8f5ec; color: #1d6b3a; }
+.chip.up { background: #fff4e0; color: #8a5300; }
+.chip.warn-chip { background: #fff4e0; color: #8a5300; }
+.chip.info { background: #eef1f7; color: var(--muted); }
+
+/* ---- 培养上限面板 ---- */
+.training-options > fieldset { border: none; padding: 4px 0 0; margin: 0; }
+.preset-row { margin: 4px 0 6px; }
+.rule-note { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+.rule-note b { color: var(--ink); font-weight: 600; }
+.limit-group { border-top: 1px solid var(--line); padding: 6px 0 2px; }
+.limit-group-name { font-size: 12.5px; color: var(--muted); margin: 2px 0 4px; }
+.limit-row { display: grid; grid-template-columns: 22px 190px minmax(120px, 360px) 80px; gap: 10px; align-items: center; padding: 3px 0; }
+.limit-row.off .limit-val { color: var(--muted); }
+.limit-row.off input[type=range] { opacity: .35; }
+.limit-name { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.limit-name b { font-weight: 600; }
+.limit-val { font-size: 12.5px; color: var(--accent); margin-left: auto; }
+.limit-row input[type=range] { width: 100%; accent-color: var(--accent); }
+.limit-row input[type=number] { width: 80px; }
+.limit-preview { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 4px; }
+.code-stock { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 4px 0 4px 132px; }
+
+/* ---- 打法（新写法：开技能 / 选敌人 / 出卡 / 补卡顺序，规则写成“如果……否则……”） ---- */
+.pb-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.pb-title > b { font-size: 15px; }
+.pb-wave { border-top: 1px solid var(--line); padding: 8px 0 6px; }
+.pb-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.pb-rule { padding: 2px 0 4px; }
+.pb-rule.cond { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
+.pb-when { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
+.pb-when > b { font-weight: 600; }
+.pb-share { font-size: 12px; color: var(--muted); background: #eef1f7; border-radius: 10px; padding: 0 8px; }
+.pb-line { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 8px; padding: 2px 0; }
+.pb-line > *:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pb-line.sub .pb-tag { color: var(--muted); }
+.pb-tag { font-size: 12.5px; color: var(--ink); white-space: nowrap; display: inline-flex; align-items: center; }
+.act-step { display: inline-flex; align-items: center; gap: 2px; }
+.act-no { font-size: 10.5px; min-width: 15px; height: 15px; line-height: 15px; text-align: center; border-radius: 8px;
+  background: var(--accent); color: #fff; }
+
+.pb-fills { margin: 2px 0 0 0; }
+.pb-fill-rule { border-left: 2px dashed var(--line); padding-left: 8px; margin: 4px 0; }
+.case-tag { font-size: 11.5px; background: #eef2ff; color: var(--accent); border-radius: 10px; padding: 0 8px; white-space: nowrap; }
+
+/* ---- 第 4 节分组和折叠（SPEC 第 10 节 2026-12-07 的改版示意） ---- */
+.sec-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.sec-title h2 { margin: 0; }
+.grp { border-top: 1px solid var(--line); padding: 10px 0 4px; margin-top: 8px; }
+.grp-title { font-size: 13px; color: var(--muted); margin: 0 0 4px; letter-spacing: .05em; }
+details.fold { border-top: 1px solid var(--line); padding: 8px 0; margin: 0; }
+details.fold > summary { cursor: pointer; display: flex; justify-content: space-between; gap: 12px; font-weight: 600; list-style: none; }
+details.fold > summary::before { content: '▸'; color: var(--muted); margin-right: 6px; }
+details.fold[open] > summary::before { content: '▾'; }
+.fold-note { font-size: 12.5px; color: var(--muted); font-weight: normal; text-align: right; margin-left: auto; }
+.grp .borrow-settings { border-block: none; margin: 4px 0 0; padding: 0; }
+details.fold > :not(summary) { margin-top: 6px; }
+.run-row { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 8px; }
+.warn-banner { background: #fff4e0; border-color: #f0d48a; color: #8a5300; }
+.auto-refine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 0; }
+.auto-refine input[type=number] { width: 60px; }
+
+/* ---- 实战结果 ---- */
+.res-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.res-head > button { margin-left: auto; }
+.res-summary { margin: 6px 0 8px; }
+.battle-output details.plan { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 12px 0; background: #fff; }
+.battle-output details.plan > summary.plan-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: var(--ink); font-weight: normal; list-style: none; }
+.plan-head::before { content: '▸'; color: var(--muted); }
+details.plan[open] > .plan-head::before { content: '▾'; }
+.plan-rank { font-size: 13px; color: var(--muted); }
+.plan-bond { font-size: 22px; font-weight: 700; color: var(--accent); }
+.battle-output .plan-sec { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+.plan-sec > h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; letter-spacing: .05em; }
+.plan-mc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.plan-folds { margin-top: 6px; }
+.battle-output .plan-folds > details { margin-top: 4px; }
+.battle-output details.pb-details > summary, .battle-output details.refine > summary { color: var(--accent); }
+.mc-figs { display: flex; background: #dde2ee; }
+.auto-status { background: #eef2ff; border-radius: 8px; padding: 6px 10px; }
+
+/* ---- 精细降配对比表 ---- */
+.refine-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 4px; }
+.refine-scroll { overflow-x: auto; }
+.battle-output table.refine-table { width: auto; min-width: 60%; border-collapse: collapse; }
+.battle-output .refine-table th, .battle-output .refine-table td { text-align: left; padding: 5px 10px; vertical-align: top; }
+.battle-output .refine-table .c { text-align: center; white-space: nowrap; }
+.refine-table td.up { color: #8a5300; background: #fff8ec; }
+.refine-table .chip { display: inline-block; margin: 1px 2px; }
+.refine-table button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.refine-pick { border-left: 3px solid var(--accent); padding-left: 10px; margin-top: 8px; }
+.battle-output .refine-table td:first-child { white-space: nowrap; }
+.grid6.result .cell.empty { min-height: 0; padding: 4px 8px; }
+
+/* ---- 后排可换成（SPEC 第 10 节 2026-12-07） ---- */
+.battle-output details.rear-swaps { margin-top: 8px; }
+.battle-output details.rear-swaps > summary { color: var(--accent); }
+.rear-slot { border-top: 1px dashed var(--line); padding: 6px 0; }
+.rear-who { margin-bottom: 2px; }
+.swap-list { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.chip.swap { border: 1px solid var(--line); background: #fff; cursor: pointer; }
+.chip.swap.ok { background: #e8f5ec; border-color: #9fd3b0; color: #1d6b3a; }
+.chip.swap.bad { background: #fdecec; border-color: #f0b4b4; color: var(--warn); }
+.ok-mark { color: #1d6b3a; font-weight: 700; }
+
+/* ---- 名次之间的已验证方案（SPEC 第 10 节 2026-12-07）：缩进、浅底，和名次区分开 ---- */
+.battle-output details.between { margin: 6px 0 6px 28px; padding: 6px 12px; border: none; border-left: 3px solid #c9d3ee; background: #f6f8fd; border-radius: 6px; }
+.battle-output details.between > summary { font-weight: 600; color: var(--muted); font-size: 13px; }
+.battle-output details.between details.plan { background: #fff; }
+
+/* ---- 选关卡：单阶段的整行可点，活动名带日文（SPEC 第 10 节 2026-12-07） ---- */
+.quest-row.pickable { cursor: pointer; }
+.quest-row.pickable:hover, .quest-row.pickable:focus-visible { background: var(--sel); outline: none; }
+.war-head .war-jp { color: var(--muted); font-weight: normal; font-size: 11.5px; margin-left: 8px; }
+.ev-tag { margin-left: 6px; font-size: 11px; padding: 0 6px; }
+
+.ref-editor fieldset { border:0; min-width:0; padding:10px 0; }
+.ref-member { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:7px 0; }
+.ref-member b { min-width:5em; }
+.ref-pick { position:relative; flex:1 1 170px; min-width:0; }
+.ref-pick input { width:100%; }
+.ref-options { position:absolute; z-index:12; width:100%; max-height:240px; overflow:auto; background:white; box-shadow:0 3px 16px #0003; }
+.ref-options button { display:block; width:100%; text-align:left; }
+.ref-turn { padding:12px; margin:10px 0; border:1px solid var(--line); border-radius:10px; }
+.ref-turn .row,.ref-step { margin:8px 0; }
+.ref-step details { font-size:.9em; margin-bottom:10px; }
+
+/* 从者分层（候选从者页） */
+.tier-editor { margin-bottom: 14px; }
+.tier-box { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.tier-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
+.tier-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--own); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+.tier-rules { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.build-editor .changed { border-color: var(--accent); background: #eef4ff; }
+/* 新实战计算的精细降配（src/ui/practical-refine.jsx） */
+.prf { display: grid; gap: 10px; margin-top: 8px; }
+.prf-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+.prf-row { display: flex; align-items: center; gap: 8px; }
+.prf-row > span { width: 72px; font-size: 13px; }
+.prf-row input[type=range] { flex: 1; }
+.prf-row input[type=number] { width: 80px; }
+.prf button.on { background: var(--accent-soft, #e8eefc); border-color: var(--accent, #3b5bdb); }

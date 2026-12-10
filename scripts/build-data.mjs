@@ -96,6 +96,10 @@ function buildCEs(equips, ceNames) {
         if (sk.condLimitCount >= 4) mlb = eff; else base = eff;
       }
     }
+    // 活动加成礼装：技能里写了活动编号（掉落、点数、特攻等只在那个活动里生效的效果）
+    const events = new Set();
+    for (const sk of e.skills ?? []) for (const fn of sk.functions ?? []) for (const v of fn.svals ?? []) if (v.EventId > 0) events.add(v.EventId);
+    if (events.size) ce.ev = [...events].sort((a, b) => a - b);
     if (base || mlb) {
       ce.bond = { base: base ?? mlb, mlb: mlb ?? base };
       if (e.collectionNo === TEA_TIME_NO) ce.bond.supportMul = 3;
@@ -182,6 +186,7 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       traits: [...allTraits].sort((a, b) => a - b),
       forms: [...groups.values()].map((g) => ({ label: compressLabels(g.labels), t: g.t, appearances: g.appearances })),
       face: s.extraAssets?.faces?.ascension?.['1'] ?? null,
+      ...iconsOf(s),
       ...(evTraits.size ? { evTraits: [...evTraits].sort((a, b) => a - b) } : {}),
     };
     if (w?.mcLink) sv.mc = w.mcLink;
@@ -190,6 +195,21 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
   }
   out.sort((a, b) => a.no - b.no);
   return out;
+}
+
+// 实战打法用图标显示（SPEC 第 10 节 2026-12-07）。都是可选字段，旧客户端读到会忽略，界面缺了就退回文字。
+//   si：三个主动技能的图标编号（static.atlasacademy.io/JP/SkillIcons/skill_<5 位编号>.png），每个技能位取最新强化版本
+//   np：宝具色卡 1 蓝（Arts）2 红（Buster）3 绿（Quick），取最新版本
+function skillIconNo(url) {
+  const m = /\/JP\/SkillIcons\/skill_(\d+)\.png$/.exec(url ?? '');
+  return m ? +m[1] : null;
+}
+function iconsOf(s) {
+  const latest = (list, num) => list.filter((x) => x.num === num).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0];
+  const si = [1, 2, 3].map((n) => skillIconNo(latest(s.skills ?? [], n)?.icon));
+  const td = [...(s.noblePhantasms ?? [])].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0];
+  const np = +td?.card;
+  return { ...(si.some((x) => x != null) ? { si } : {}), ...([1, 2, 3].includes(np) ? { np } : {}) };
 }
 
 function compressLabels(labels) {
@@ -320,6 +340,8 @@ async function buildQuests(wars, names, phaseDetails) {
     }
     const wjp = (w.longName || w.name).replace(/\n/g, ' ').trim();
     warsOut[w.id] = { jp: wjp, cat: warCategory(w) };
+    // 活动编号：选这个活动的关卡时，礼装列表把本活动的加成礼装排在最前面（SPEC 第 10 节 2026-12-07）
+    if (w.eventId > 0) warsOut[w.id].ev = w.eventId;
     const wcn = cnOf(warNames, w.longName) ?? cnOf(warNames, w.name) ?? cnOf(eventNames, w.eventName);
     if (wcn) warsOut[w.id].cn = wcn.replace(/\n/g, ' ');
   }
@@ -373,6 +395,10 @@ async function buildCharMap(texts) {
 // ---------- 主流程 ----------
 async function main() {
   console.log('读取 Atlas Academy 数据…');
+  // 先记下 Atlas 日服数据的版本，写进 version.json。GitHub 每小时检查时拿它和上游比（scripts/check-upstream.mjs）。
+  // 在下载数据之前取：中途 Atlas 更新了，记下的是旧版本，下个小时会再生成一次，不会漏掉。
+  const atlasInfo = (await fetchJson(`${ATLAS}/info`, 'atlas_info.json'))?.JP;
+  const atlas = atlasInfo?.hash ? { hash: atlasInfo.hash, timestamp: atlasInfo.timestamp } : undefined;
   const [nice, basic, equips, wars] = await Promise.all([
     fetchJson(`${ATLAS}/export/JP/nice_servant.json`, 'nice_servant.json'),
     fetchJson(`${ATLAS}/export/JP/basic_servant.json`, 'basic_servant.json'),
@@ -439,8 +465,20 @@ async function main() {
   const classBoards = {};
   for (const b of (await load('classBoards')).flat()) classBoards[b.id] = (b.classes ?? []).map((c) => c.classId);
 
+  // 魔术礼装：三个技能的图标编号（实战打法用图标显示，见 iconsOf）、中文名、男女主角的立绘
+  // （结果里鼠标移到礼装名上显示，和从者礼装的卡面一样，SPEC 第 10 节 2026-12-07）
+  const skillIcon = new Map((await load('baseSkills')).flat().map((b) => [b.id, skillIconNo(b.icon)]));
+  const mysticCodes = {};
+  for (const m of (await load('mysticCodes')).flat()) {
+    const fig = m.extraAssets?.masterFigure;
+    mysticCodes[m.id] = { name: m.name, cn: mapping.mc_names?.[m.name]?.CN ?? null,
+      skills: (m.skills ?? []).map((k) => skillIcon.get(k.id) ?? null),
+      figure: fig?.male && fig?.female ? [fig.male, fig.female] : null };
+    if (!mysticCodes[m.id].figure) warn(`魔术礼装 ${m.id} 没有立绘`);
+  }
+
   const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
-  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, charMap };
+  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
   const version = crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 12);
   // format：格式版本；chaldea：用到的 Chaldea 数据版本（桌面版的引擎数据要和它一致）
   const chaldea = { timestamp: ver.timestamp, minimalApp: ver.minimalApp };
@@ -451,7 +489,7 @@ async function main() {
   fs.writeFileSync(path.join(OUT_DIR, 'data.json'), text);
   // sha256：桌面版下载 data.json 后用它核对
   const sha256 = crypto.createHash('sha256').update(text).digest('hex');
-  fs.writeFileSync(path.join(OUT_DIR, 'version.json'), JSON.stringify({ version, generatedAt: data.generatedAt, format: DATA_FORMAT, chaldea, sha256 }));
+  fs.writeFileSync(path.join(OUT_DIR, 'version.json'), JSON.stringify({ version, generatedAt: data.generatedAt, format: DATA_FORMAT, chaldea, atlas, sha256 }));
   const nSvt = servants.length, nCe = ces.filter((c) => c.bond).length;
   console.log(`完成：从者 ${nSvt}，羁绊礼装 ${nCe}，关卡 ${quests.length}，版本 ${version}`);
   if (warnings.length) console.log(`警告 ${warnings.length} 条`);

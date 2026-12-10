@@ -24,7 +24,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const r = (...p) => path.join(ROOT, ...p);
 const ZIP = process.argv.includes('--zip');
 const pkg = JSON.parse(fs.readFileSync(r('package.json'), 'utf8'));
-const OUT = r('release', 'Kitsuna');
+// KITSUNA_CLIENT_OUT：换一个输出文件夹（只能在 release/ 里面），旧版还开着时不用删它正在用的文件
+const OUT = process.env.KITSUNA_CLIENT_OUT ? path.resolve(ROOT, process.env.KITSUNA_CLIENT_OUT) : r('release', 'Kitsuna');
+if (path.dirname(OUT) !== r('release')) throw Error('KITSUNA_CLIENT_OUT 必须是 release/ 下的一个文件夹：' + OUT);
 const WORK = r('.cache', 'client');
 const step = (msg) => console.log('▶ ' + msg);
 
@@ -95,6 +97,8 @@ await esbuild({
     main: r('scripts', 'client', 'main.mjs'),
     'solver-worker': r('scripts', 'local-solver-worker.mjs'),
     bondWorker: r('src', 'solver', 'bondWorker.js'),
+    // 新实战计算的羁绊上限线程（src/solver/practicalRun.js 用 new URL('./practicalBondWorker.js') 找它）
+    practicalBondWorker: r('src', 'solver', 'practicalBondWorker.js'),
   },
   outdir: path.join(OUT, 'app'),
   bundle: true, platform: 'node', format: 'esm', target: 'node22',
@@ -103,7 +107,7 @@ await esbuild({
   loader: { '.jsx': 'jsx' }, jsx: 'automatic', jsxImportSource: 'preact',
   logLevel: 'warning', legalComments: 'none',
 });
-for (const f of ['main.js', 'solver-worker.js', 'bondWorker.js']) {
+for (const f of ['main.js', 'solver-worker.js', 'bondWorker.js', 'practicalBondWorker.js']) {
   if (/__require\(/.test(fs.readFileSync(path.join(OUT, 'app', f), 'utf8'))) throw Error(f + ' 里有 CommonJS 的 require，打包后不能用');
 }
 fs.writeFileSync(path.join(OUT, 'app', 'package.json'), JSON.stringify({ type: 'module' }));
@@ -197,9 +201,9 @@ fs.writeFileSync(path.join(OUT, '使用说明.txt'), [
   '联网：某个关卡第一次实战计算时，要从 Atlas Academy 下载这一关的敌人数据，之后存在本机，没网也能算。',
   '账号：和网页版的账号各存一份，不会自动同步。一边点“安全导出”，另一边点“选择加密备份”，输入原用户名和密码恢复。',
   '抓号：账号页“从模拟器抓取”。先打开 MuMu 模拟器（第一次要打开 root、登录日服 FGO），点“开始抓取”后在模拟器里登录。',
-  '      mitmproxy 已带在 app\\capture\\mitmproxy（MIT 许可证）。抓到的原始文件保留在 %LOCALAPPDATA%\\FGO_Kitsuna\\Captures。',
-  '账号和设置存在 %LOCALAPPDATA%\\FGO_Kitsuna\\（换电脑时复制 Accounts 文件夹，或在“账号”页导出加密文件）。',
-  '出问题时看 %LOCALAPPDATA%\\FGO_Kitsuna\\logs\\client.log。',
+  '      mitmproxy 已带在 app\\capture\\mitmproxy（MIT 许可证）。抓到的原始文件保留在数据目录的 Captures 文件夹。',
+  '账号和设置存在数据目录，默认是 %LOCALAPPDATA%\\FGO_Kitsuna\\。可以在“账号”页“更改数据目录…”换到别的盘（换电脑时复制整个数据目录，或在“账号”页导出加密文件）。',
+  '出问题时看数据目录里的 logs\\client.log。',
   '',
   '整个文件夹要放在一起，不能只拷 Kitsuna.exe。',
   '战斗引擎改自 Chaldea（AGPL-3.0），许可证见 engine\\LICENSE.txt。',

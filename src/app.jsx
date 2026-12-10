@@ -3,7 +3,8 @@ import { ProfilePanel } from './ui/profile.jsx';
 import { effective, settingsPatch } from './account/profile.js';
 import './profile.css';
 import { useSettings } from './store.js';
-import { buildInput } from './core/input.js';
+import { buildInput, questCategory } from './core/input.js';
+import { withQuestCandidates } from './solver/practicalSettings.js';
 import { checkAppUpdate, checkClientUpdate, IS_CLIENT, FULL, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
 import { phaseOf } from './core/quest.js';
 import { QuestPicker, TeamGrid } from './ui/team.jsx';
@@ -12,6 +13,7 @@ import { Results } from './ui/results.jsx';
 import { JointPanel } from './ui/joint.jsx';
 import { AccountSettings } from './ui/account.jsx';
 import { ServantPickerModal, Face, svtName } from './ui/common.jsx';
+import { Help } from './ui/help.jsx';
 import { isOwnedSvt, svtAllowed, grandCandidates, activeGrand } from './core/input.js';
 
 const TABS = [
@@ -102,7 +104,7 @@ export function App({ initialData }) {
         {tab === 'svt' && <ServantSettings data={data} s={s} update={update} />}
         {tab === 'ce' && <CESettings data={data} s={s} update={update} />}
         {tab === 'grand' && <GrandSettings data={data} s={s} update={update} />}
-        {tab === 'cand' && <CandidateSettings data={data} s={s} update={update} quest={quest} />}
+        {tab === 'cand' && <CandidateSettings data={data} s={s} update={update} quest={quest} account={account} />}
         {tab === 'backup' && !session && <BackupSettings s={s} update={update} />}
       </main>
       <footer class="muted small">
@@ -152,11 +154,12 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
   const calc = () => {
     setErr('');
     const grandId=quest?.kind==='grand'?activeGrand(s,quest):null;
-    const ownCEs=s.cells.flatMap(c=>c?.kind==='own'?(c.ces??[]).slice(0,c.id===grandId?2:1):[]).filter(Number.isInteger);
+    const ownCEs=s.cells.flatMap(c=>c?.kind==='own'?(c.ces??[]).slice(0,c.id===grandId?2:1):c?.kind==='ownAny'?(c.ces??[]).slice(0,1):[]).filter(Number.isInteger);
     if(new Set(ownCEs).size!==ownCEs.length){
       setErr('仅羁绊计算每种己方礼装最多一张。如要分别使用多个副本，请运行实战搜索。');return;
     }
-    const b = buildInput(data, s, restr);
+    // 候选从者按“这个关卡”的设置（SPEC 第 10 节 2026-12-10）
+    const b = buildInput(data, withQuestCandidates(s, { data, account, quest, questCategory }), restr);
     if (b.error) { setErr(b.error); return; }
     workerRef.current?.terminate();
     const w = new Worker(new URL('./core/worker.js', import.meta.url), { type: 'module' });
@@ -221,12 +224,14 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
           <label>显示前 <input type="number" min="1" max="20" value={s.topN} onInput={(e) => update({ topN: Math.min(20, Math.max(1, +e.currentTarget.value || 1)) })} style={{ width: '4em' }} /> 套方案</label>
           <label><input type="checkbox" checked={s.teapot} onChange={(e) => update({ teapot: e.currentTarget.checked })} /> 茶壶（羁绊 ×2，只影响显示）</label>
           <label><input type="checkbox" checked={s.allowB15} onChange={(e) => update({ allowB15: e.currentTarget.checked })} /> 允许程序加入绊15从者</label>
+          <Help>绊15 的从者会给全队 +25%（标成“已到上限”的自己不再获得羁绊）。不勾时，程序不会自己加入绊15 从者；你在编队里锁定的照样用。</Help>
           <label>助战礼装
             <select value={s.supportMode} onChange={(e) => update({ supportMode: e.currentTarget.value })}>
               <option value="all">A：所有羁绊礼装</option>
               <option value="list">B：只用好友能借到的（在“礼装”页勾选）</option>
             </select>
           </label>
+          <Help>A：假设好友的助战带什么羁绊礼装都借得到。B：只用你在“礼装”页勾选的好友礼装。</Help>
         </div>
         <div class="row gap">
           {busy ? <button onClick={stop}>停止（{elapsed.toFixed(1)} 秒）</button> : <button class="primary" onClick={calc}>{FULL ? '只算羁绊' : '计算'}</button>}

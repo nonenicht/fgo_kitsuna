@@ -1,3 +1,6 @@
+import {ClearRoutes} from './clear-routes.jsx';
+import {SearchHistory} from './search-history.jsx';
+import { ReferenceEditor } from './reference-view.jsx';
 import { PointBuffSettings } from './point-buffs.jsx';
 import { describePoints,pointEvent } from '../solver/pointBuffs.js';
 import { DEFAULT_BATTLE_OPTIONS, EXTRA_LABELS, describeExtra, normalizeBattleOptions, parseRandom } from '../solver/battleOptions.js';
@@ -7,15 +10,29 @@ import notices from './phase-notices.json';
 import { skillLabel, unpackUpdates } from './hand-strategy.js';
 import { ReplayHands } from './battle-details.jsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { Fragment } from 'preact';
+import { placeArchive } from './archive-place.js';
 import { createPortal } from 'preact/compat';
 import { TIER_NAMES, TIERS } from '../solver/tiers.js';
-import { TrainingOptions,TrainingRefine } from './training.jsx';
+import { AutoRefineOptions,TrainingOptions,TrainingRefine,CeFloors,refineChip } from './training.jsx';
+import { Field,Help } from './help.jsx';
+import { pinned,canRefine,refineOf,refineRunning,startRefine,stopRefine,useRefine } from './refine-store.js';
+import { onlyCodes } from '../solver/training.js';
+import { RearSwaps } from './rear-swaps.jsx';
+import { SimplePlan } from './simple-plan.jsx';
+import { PracticalRefine } from './practical-refine.jsx';
+import { coverageLabel } from './hand-strategy.js';
 import { AppearanceOptions,Equipment,Trace,ScoreDetails } from './battle-details.jsx';
 import { DEFAULT_SETTINGS, svtAllowed } from '../core/input.js';
-import { ceLabel, Modal, ServantList, svtName } from './common.jsx';
+import { ceLabel, CEName, Face, MCName, mcName, Modal, questEvent, ServantList, svtName } from './common.jsx';
+import { fieldTeam, NpIcon, SkillActions } from './icons.jsx';
 import { AppliedBuild, BorrowSettings } from './borrow.jsx';
 import { supportOptions } from './support-options.js';
 import { LOCAL_SERVICE } from '../data.js';
+import { QuestCandidates, BenchExtraRows, CodesEditor, StopSpeed, PracticalResults } from './practical-options.jsx';
+import { supportIds, supportRange, withQuestCandidates } from '../solver/practicalSettings.js';
+import { questCategory } from '../core/input.js';
+import { TIER_NAMES as LAYER_NAMES, tierLists, normalizeRules } from '../solver/servantTiers.js';
 
 function releaseLabel(data,c){
   const q=data.quests.find(q=>q.id===c.condId);
@@ -34,12 +51,20 @@ const scopeNames = grand => ({
   supportFront: grand ? '双冠首发' : '助战首发',
   supportBack: grand ? '己方冠位首发 · 助战后排' : '助战后排',
 });
+// “目标榜单”能选的榜。助战首发、助战后排不再单独作为目标（用户 2026-12-09）：
+// 和“助战位置”选前排或后排、或在编队里锁定助战格是一回事。两个分类榜照样显示结果。
+const targetChoices = grand => {
+  const { supportFront, supportBack, ...rest } = scopeNames(grand);
+  return rest;
+};
 const percent = n => n == null ? '—' : n.toLocaleString('zh-CN', { maximumSignificantDigits: 6 }) + '%';
 const thresholds = [10, 5, 1];
 const elapsed = m => m ? (m.ms / 1000).toFixed(1) + ' 秒' : '尚未达到';
 const gapStatus = b => b?.proven ? '已证最优' : b?.gap === 0 ? '本人已证，同分排序待定' : '尚未证明';
-const tierNames = { ...TIER_NAMES, all: '全部四档' };
+const tierNames = { ...TIER_NAMES, all: '全部' };
 const stopNames = {
+  memory:'内存压力过高，已停止并保留榜单',
+  interrupted:'求解异常，保留最后收到的榜单',
   npProven: '已完成当前战斗模型内的目标证明',
   cancelled: '已手动停止，保留停止时的结果',
   blocked: '仍有无法判定的战斗输入，证明受阻', proven: '已达到证明目标', budget: '已到时间上限', exhausted: '现有搜索任务已用完', running: '搜索中',
@@ -71,7 +96,7 @@ async function runLocal(input, signal, receive) {
     for (const line of lines) {
       const msg = JSON.parse(line);
       if (msg.type === 'error') throw Error(msg.message);
-      if (msg.result) msg.result = unpack(msg);
+      if (msg.result&&!input.routeReview) msg.result = unpack(msg);
       receive(msg);
       if (msg.type === 'done') return;
     }
@@ -79,9 +104,9 @@ async function runLocal(input, signal, receive) {
 }
 
 export function JointPanel({ data, s, update, quest, restr, goTab, account, consumeAll, onFavorite }) {
-  const [picker, setPicker] = useState(false);
+  const [picker, setPicker] = useState(false), [pickerLayer, setPickerLayer] = useState(-1);
   const [bonusPicker, setBonusPicker] = useState(false);
-  const [run, setRun] = useState(null);
+  const [run, setRun] = useState(null), [practicalRun, setPracticalRun] = useState(null);
   const [status, setStatus] = useState('');
   const [err, setErr] = useState('');
   const [start, setStart] = useState(null);
@@ -108,11 +133,33 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   const rosterKey = grand ? 'grand:' + quest.grand.key : scope;
   const profile = s.borrowProfiles?.[scope] ?? {};
   const roster = s.borrowRosters?.[rosterKey] ?? (s.borrowRosters ? {} : { ids: s.battleSupports, row: s.battleRow });
-  const ids = roster.ids ?? [];
+  // 助战范围（用户 2026-12-10）：账号已有角色 / 全角色，再加减；或只用我选的（原来的名单）
+  const range = supportRange(roster);
+  const ids = range.ids;
   const saveRoster = patch => update({ borrowRosters: { ...s.borrowRosters, [rosterKey]: { ...roster, ...patch } } });
-  const toggle = id => saveRoster({ ids: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] });
+  const ownedSvt = id => !!account?.servants?.[id];
   const legal = data.servants.filter(x => !quest || svtAllowed(quest, x, restr));
-  const eligible = ids.length ? legal.filter(x => ids.includes(x.id)) : legal;
+  const restricted = range.base !== 'all' || range.add.length > 0 || range.remove.length > 0;
+  const allowed = new Set(supportIds({ ...roster, base: range.base }, legal, ownedSvt));
+  const eligible = restricted ? legal.filter(x => allowed.has(x.id)) : legal;
+  // 分层（账号里有的按规则，加上手动放进来的）：选助战名单时可以按层看、整层加入
+  const layers = tierLists({ servants: legal, owned: ownedSvt, tdLvOf: id => account?.servants?.[id]?.tdLv, rules: normalizeRules(s.tierRules), manual: s.tierManual });
+  const layerOf = new Map(layers.flatMap((l, i) => l.map(x => [x.id, i])));
+  const addLayer = i => {
+    const more = layers[i].map(x => x.id);
+    if (range.base === 'custom') return saveRoster({ base: 'custom', ids: [...new Set([...ids, ...more])] });
+    const remove = range.remove.filter(x => !more.includes(x));
+    const add = [...new Set([...range.add, ...more.filter(x => !(range.base === 'all' || ownedSvt(x)))])];
+    saveRoster({ base: range.base, add, remove });
+  };
+  // 名单里点一下：只用我选的就增删名单；从账号已有 / 全角色开始的，记成“加入”或“去掉”
+  const toggle = id => {
+    if (range.base === 'custom') return saveRoster({ base: 'custom', ids: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] });
+    const inBase = range.base === 'all' || ownedSvt(id);
+    const add = range.add.filter(x => x !== id), remove = range.remove.filter(x => x !== id);
+    if (allowed.has(id)) { if (inBase) remove.push(id); } else if (!inBase) add.push(id);
+    saveRoster({ base: range.base, add, remove });
+  };
   const params = { ...DEFAULT_BATTLE_OPTIONS, random:'0.900', ...s.battleParams };
   const setParam = (key,value) => update({ battleParams:{ ...params,[key]:value } });
   const bonusDraft = s.battleExtraBuffs?.[quest?.id] ?? {};
@@ -123,9 +170,12 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   }
   const minutes = s.battleMinutes ?? 15;
   const unlimited = s.battleTimeCap !== true;
-  const targets = scopeNames(grand);
-  const targetScope = s.battleTargets?.[scope] ?? 'all';
-  const targetTier = s.battleTargetTier ?? 'all';
+  const targets = targetChoices(grand);
+  // 以前存下的“助战首发”“助战后排”已不能选，按“全部适用榜单”算；要限定站位请用“助战位置”。
+  const savedTarget = s.battleTargets?.[scope];
+  const targetScope = savedTarget in targets ? savedTarget : 'all';
+  // 只出一个榜：按上限培养（SPEC 第 10 节 2026-12-07）。每条结果标明是否需要培养。
+  const targetTier = 'custom';
   const substitutes = s.checkSupports ? +(s.supportChecks ?? 5) : 0;
   const fixedSlot = s.cells.findIndex(c => c?.kind === 'support');
   const row = fixedSlot >= 0 ? (fixedSlot < 3 ? 'front' : 'back') : (roster.row ?? '');
@@ -190,13 +240,21 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       const checkpointId=resume?s.checkpointId:crypto.randomUUID();
       if (job.requested) { setStatus('已停止，尚未启动求解'); return; }
       if (!account) throw Error('请先在账号页导入并保存日服账号，建议同时更新设置');
-      const locks = { ...options, ...(ids.length && { supportIds: ids }), ...(row && { supportRow: row }) };
+      const locks = { ...options, ...(restricted && { supportIds: [...allowed] }), ...(row && { supportRow: row }) };
       // 求解只用本次生效的设置。其他职阶和未启用的草稿不传给后台线程。
-      const settings = Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(k => [k, s[k]]));
-      Object.assign(settings,{actualAppearance:!!s.actualAppearance,topN:s.battleTopN??s.topN,enemyHash,costumes:s.costumes??[],battleForms:s.battleForms??{},rankMode:s.rankMode??'party',battleCEs:s.battleCEs??[],training:s.training??{}});
+      // 候选从者按“这个关卡”的设置（SPEC 第 10 节 2026-12-10）
+      const sq = withQuestCandidates(s, { data, account, quest, questCategory });
+      const settings = Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(k => [k, sq[k]]));
+      Object.assign(settings,{actualAppearance:!!s.actualAppearance,topN:s.battleTopN??s.topN,enemyHash,costumes:s.costumes??[],battleForms:s.battleForms??{},rankMode:'party',battleCEs:s.battleCEs??[],training:s.training??{}});
       
+      const reference=s.referenceByQuest?.[fieldKey];
+      if(reference?.enabled)settings.reference=reference;
       const snapshot=battleAccount(account);
-      const input = { checkpointId,resume,compactStrategies:true, battleOptions, runToken: job.runToken, account:snapshot, settings, locks, minutes: unlimited ? null : +minutes, unlimited, targetScope, targetTier, substitutes, restr, version: data.generatedAt };
+      // 新实战计算（普通多面本）要的设置：候选从者、分层、培养 / 计算基准、可借助战、御主礼装、打法方案、停止条件和速度
+      const practical = grand ? null : { s: Object.fromEntries(['questCandidates','tierRules','tierManual','tierConfigs','training','benchOverrides',
+        'borrowRosters','borrowProfiles','practicalCodes','practicalPlansOff','stopAfter','practicalEngines','bondThreads','keepFreeGB','battleTopN','topN'].map(k => [k, s[k]])) };
+      if (practical) setPracticalRun(null);
+      const input = { checkpointId,resume,compactStrategies:true, battleOptions, practical, runToken: job.runToken, account:snapshot, settings, locks, minutes: unlimited ? null : +minutes, unlimited, targetScope, targetTier, substitutes, restr, version: data.generatedAt };
       consumeAll?.();
       await runLocal(input, c.signal, msg => {
         if (controller.current !== job || c.signal.aborted) return;
@@ -204,12 +262,22 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
         job.ready = true;
         if (job.requested && msg.type !== 'done') void requestStop(job);
         if (!job.requested && msg.type === 'status') setStatus(msg.message);
+        // 新实战计算：羁绊榜每一条用原来的结果区显示（PracticalBoard → Plan）；进度、备选榜、打法方案另外显示
+        if (msg.result?.practical) {
+          setPracticalRun(old => ({ ...old, ...msg.result.practical, ctx: { profileName: account.profileName, account: snapshot, settings: s, locks,
+            imported: account.importedAt, searchSettings: settings, restr, unlimited, minutes: +minutes } }));
+          if (msg.type === 'done') setStatus(c.signal.aborted || job.requested ? '已停止，保留当前榜单' : '本次计算已结束');
+          return;
+        }
         if (msg.result) {
-          if(!received&&!resume)update({checkpointId,checkpointHistory:[...new Set([checkpointId,s.checkpointId,...(s.checkpointHistory??[])].filter(Boolean))].slice(0,20)});
+          if(!received&&!resume)update({checkpointId,checkpointHistory:[...new Set([checkpointId,s.checkpointId,...(s.checkpointHistory??[])].filter(Boolean))]});
           received = true;
-          setRun({ profileName:account.profileName,account:snapshot,result: msg.result, settings: s, locks, imported: account.importedAt, targetTier, unlimited, minutes: +minutes });
+          setRun({ profileName:account.profileName,account:snapshot,result: msg.result, settings: s, locks, imported: account.importedAt, targetTier, unlimited, minutes: +minutes,
+            searchSettings: settings, restr });
         }
         if (msg.type === 'done') setStatus(msg.result.substitutesCancelled ? '已停止替代助战复核，保留搜索结果' :
+          msg.result.stats.stopReason==='interrupted' ? '求解异常，已保留最近榜单。'+msg.result.stats.failure+'。详情见数据目录 logs/solver.log' :
+          msg.result.stats.stopReason==='memory' ? stopNames.memory :
           msg.result.stats.stopReason === 'cancelled' ? '已停止，当前榜单可保存' : '本次搜索已结束');
       });
     } catch (e) {
@@ -229,90 +297,118 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     grand && !s.grandSupport2 ? '冠位战实战计算目前只支持双礼装冠位助战' :
     s.checkSupports && (!Number.isSafeInteger(substitutes) || substitutes <= 0) ? '请输入正整数复核数量' :
     (!Number.isSafeInteger(s.battleTopN??s.topN)||(s.battleTopN??s.topN)<1)?'请输入正整数名次数量' :
-    !(targetTier in tierNames) ? '请重新选择目标培养档' :
     !(targetScope in targets) ? '请重新选择目标榜单' :
     !unlimited && !(+minutes > 0) ? '请输入正数分钟' : !quest.kind && !restr ? '需要先读取关卡编成限制' : '');
+  const extraCount = Object.keys(bonusDraft).length;
+  const pointCount = Object.keys(s.questPointBuffs?.[quest?.id] ?? {}).length;
   return <section class="card joint">
-    <h2>4. 实战计算 · 本机 Laplace</h2>
+    <div class="sec-title"><h2>4. 实战计算</h2><span class="small muted">用本机 Laplace 引擎找能通关、羁绊最高的打法</span>
+      <Help>沿用上面的计算目标、关卡和六格编队。编队里留空的位置由程序安排；选定的从者或助战位可以分别锁定礼装。
+        {account?.rosterMode === 'all' ? '本次已选择全图鉴。' : '己方用当前本机账号的持有和练度。'}候选从者和礼装还受上面的筛选限制。
+        按固定首发计算，带入真实后排，不换人、不补位。羁绊按不用茶壶显示。</Help></div>
+    <p class="small">新搜索只收录已独立验证的简明打法。每面每条路线至多判断一次，跨面最多记甲、乙两路。普通卡只看从者、颜色、数量和位置。标为任意的卡可以自由选。最优差距按此范围计算。</p>
     {notices[phaseKey]?.map(line=><p class="warn">{line}</p>)}
-    <p>沿用上方计算目标。{s.mode === 'target' ? '优先提高' + (s.targetId ? name(data, s.targetId) : '指定己方从者') + '的羁绊，同分时优先全队总和。' : '优先提高全队羁绊总和。'}</p>
-    <p><b>{account?.rosterMode==='all'?'本次已主动选择全图鉴。':'己方使用当前本机账号。'}</b>候选从者和礼装受账号持有情况及当前筛选限制。当前配置按已有练度计算。其他档位允许假设培养，结果会列出需要提升的项目。助战独立设置。</p>
-    <p>沿用上面的六格编队。选定己方从者或助战位后，可分别锁定礼装。留空的队伍位置由程序安排。</p>
-    <div class="row gap wrap">
-      <b>可借助战</b>
-      {!ids.length && <span class="muted">不限角色</span>}
-      {ids.map(id => <button class="borrow" title="移出候选" onClick={() => toggle(id)}>
-        {name(data, id)} ×
-      </button>)}
-      <button onClick={() => setPicker(true)}>选择可借名单</button>
-      {!!ids.length && <button class="ghost" onClick={() => saveRoster({ ids: [] })}>恢复不限角色</button>}
-      <label>助战位置 <select disabled={fixedSlot >= 0} value={row} onChange={e => saveRoster({ row: e.currentTarget.value })}>
-        <option value="">前后排都算</option><option value="front">前排</option><option value="back">后排</option>
-      </select></label>
-      {fixedSlot >= 0 && <span>已在编队锁定{slot(fixedSlot)}</span>}
+    <p class="small">{s.mode === 'target' ? '优先提高' + (s.targetId ? name(data, s.targetId) : '指定己方从者') + '的羁绊，同分时比全队总和。' : '优先提高全队羁绊总和。'}</p>
+
+    <div class="grp"><p class="grp-title">算什么</p>
+      <Field label="目标榜单" help="按哪个榜判断什么时候算完。其他榜照样显示。“全部允许编队”包含所有站位。多面本选“全部适用榜单”时只追全局榜第一名（助战前排、后排一起比），分类榜只显示顺带找到的结果。只想算助战在前排或后排，用下面的“助战位置”，或在编队里锁定助战格。">
+        <select value={targetScope} onChange={e => update({ battleTargets: { ...s.battleTargets, [scope]: e.currentTarget.value } })}>
+          {Object.entries(targets).map(([value, label]) => <option value={value}>{label}</option>)}
+        </select></Field>
+      <Field label="名次" help="单面本：证明前几名，数字越大越慢。多面本：只追第一名，这里只决定榜上留几个。可以和纯羁绊榜的长度不同。">
+        <input type="number" min="1" step="1" value={s.battleTopN??s.topN} onChange={e=>update({battleTopN:e.currentTarget.value===''?null:+e.currentTarget.value})}/> 名
+        <button class="ghost" onClick={()=>update({battleTopN:null})}>跟随纯羁绊榜</button></Field>
+      <Field label="时间上限" help="到时间就停，返回已验证的方案和剩余差距。不限时可能算很久，有些名次也可能证明不了。任何时候都可以点停止，保留当前结果。">
+        <select value={unlimited ? '' : 'cap'} onChange={e => update({ battleTimeCap: e.currentTarget.value === 'cap' })}>
+          <option value="">不限时</option><option value="cap">设上限</option></select>
+        {!unlimited && <><input type="number" min="0.01" step="any" value={minutes} onInput={e => update({ battleMinutes: e.currentTarget.value })} /> 分钟</>}</Field>
+      <p class="small muted">相同前排从者只占一个名次。同名人数计入组合，站位和助战身份不拆分。不同配置分别验算，保留羁绊最高的合格配置。</p>
+      {!grand && <StopSpeed s={s} update={update} />}
     </div>
-    <p class="small muted">选一骑即锁定助战，选多骑则只从名单中借。名单不保证每一骑都能替换上场。冠位战按职阶分别保存可借名单。</p>
-    <BorrowSettings key={rosterKey} data={data} eligible={eligible} grand={grand} fixedCEs={s.cells[fixedSlot]?.ces}
-      profile={profile} save={v => update({ borrowProfiles: { ...s.borrowProfiles, [scope]: v } })} />
-    <p class="small muted">按固定首发计算。新版引擎带入真实后排，不允许换人或补位。羁绊按不使用茶壶显示。每套结果可展开查看采用的助战配置。</p>
-    <div class="row gap wrap">
-      <label><input type="checkbox" checked={!!s.checkSupports} onChange={e => update({ checkSupports: e.currentTarget.checked })} /> 搜索后复核替代助战</label>
-      {s.checkSupports && <label>每套最多另试 <input type="number" min="1" value={s.supportChecks ?? 5} onInput={e => update({ supportChecks: e.currentTarget.value })} /> 骑</label>}
-      <span class="small muted">只复核当前配置的榜首，沿用原队伍与操作。额外耗时不计入搜索上限。</span>
+
+    <div class="grp"><p class="grp-title">参与的从者</p>
+      <QuestCandidates data={data} s={s} update={update} quest={quest} account={account} />
     </div>
-    <div class="row gap wrap">
-      <b>本关额外战斗加成</b>
-      <button disabled={!quest} onClick={()=>setBonusPicker(true)}>搜索并添加从者</button>
+
+    <div class="grp"><p class="grp-title">助战</p>
+      <Field label="可借助战" help="从“账号已有角色”或“全角色”开始，可以再加、再去掉；也可以“只用我选的”（选一骑就固定借这骑）。名单里的每一骑不一定都能替换上场。冠位战按职阶分别保存。">
+        <label><input type="radio" checked={range.base === 'own'} onChange={() => saveRoster({ base: 'own' })} /> 账号已有角色</label>{' '}
+        <label><input type="radio" checked={range.base === 'all'} onChange={() => saveRoster({ base: 'all' })} /> 全角色</label>{' '}
+        <label><input type="radio" checked={range.base === 'custom'} onChange={() => saveRoster({ base: 'custom' })} /> 只用我选的</label>{' '}
+        <span class="muted small">现在可借 {eligible.length} 骑</span>
+        <div>
+          {range.base === 'custom' ? (ids.length ? ids.map(id => <button class="borrow" title="移出" onClick={() => toggle(id)}>{name(data, id)} ×</button>) : <span class="muted">还没选</span>)
+            : <>{range.add.map(id => <button class="borrow" title="取消加入" onClick={() => toggle(id)}>+ {name(data, id)} ×</button>)}
+              {range.remove.map(id => <button class="borrow" title="取消去掉" onClick={() => saveRoster({ remove: range.remove.filter(x => x !== id) })}>− {name(data, id)} ×</button>)}</>}
+          <button onClick={() => setPicker(true)}>{range.base === 'custom' ? '选择可借名单' : '加入或去掉…'}</button>
+          {(range.add.length > 0 || range.remove.length > 0 || ids.length > 0) && <button class="ghost" onClick={() => saveRoster(range.base === 'custom' ? { ids: [] } : { add: [], remove: [] })}>清空调整</button>}
+        </div></Field>
+      <Field label="助战位置" help="“前后排都算”：两种站位一起比，取羁绊高的。单面本还会分别证明助战在前排、在后排的榜；多面本只追全局第一名，分类榜只显示顺带找到的结果。选前排或后排，就只算那一种站位。">
+        {fixedSlot >= 0 ? <span>已在编队锁定{slot(fixedSlot)}</span> : <select value={row} onChange={e => saveRoster({ row: e.currentTarget.value })}>
+          <option value="">前后排都算</option><option value="front">前排</option><option value="back">后排</option>
+        </select>}</Field>
+      <Field label="替代助战" help="搜索后，用原队伍和原打法另试几骑助战，看换成谁也能过。只复核“无需培养”的榜首。额外耗时不算在时间上限里。">
+        <label><input type="checkbox" checked={!!s.checkSupports} onChange={e => update({ checkSupports: e.currentTarget.checked })} /> 搜索后复核</label>
+        {s.checkSupports && <label>每套最多另试 <input type="number" min="1" value={s.supportChecks ?? 5} onInput={e => update({ supportChecks: e.currentTarget.value })} /> 骑</label>}</Field>
+      <BorrowSettings key={rosterKey} data={data} eligible={eligible} grand={grand} fixedCEs={s.cells[fixedSlot]?.ces} eventId={questEvent(data, quest)}
+        profile={profile} save={v => update({ borrowProfiles: { ...s.borrowProfiles, [scope]: v } })} />
     </div>
-    <p class="small muted">保留本地数据中的自动活动、场地和礼装效果。开始计算后可在结果里查看已探测的活动技能。这里只填额外加成，避免重复计算。按关卡保存，同一从者的己方和助战共用。各项可留空，填百分数，最多一位小数。</p>
-    <p class="small muted">全色卡和对应单色加成相加。宝具特攻倍率填写额外百分点，例如基础 100% 时填 50，按 150% 计算。己方和助战均按满职阶技能盘计算，冠位战中生效的冠位还按满冠位技能盘和最大冠位统计计算。</p>
-    {Object.keys(s.battleEventBonus?.[quest?.id]??{}).length>0 && <p class="warn">本关保留了旧版手动活动设置。新版已恢复自动活动效果，旧值不会叠加。请核对后仅填写额外部分。</p>}
-    {Object.entries(bonusDraft).map(([id,values])=><div key={id} class="card">
-      <div class="row gap"><b>{name(data,+id)}</b><button class="ghost" onClick={()=>setBonus(id,null)}>移除</button></div>
-      <div class="row gap wrap">{Object.entries(EXTRA_LABELS).map(([key,label])=><label key={key}>
-        {label} <input type="number" min="0" max="1000" step="0.1" placeholder="0" value={values[key]??''}
-          onInput={e=>setBonus(id,{...values,[key]:e.currentTarget.validity.badInput?'无效':e.currentTarget.value})} />
-        {key==='npSpecial'?' 个百分点':'%'}
-      </label>)}</div>
-    </div>)}
-    <div class="row gap wrap">
-      <label>整场发牌覆盖
-        <select value={params.coverage} onChange={e=>setParam('coverage',+e.currentTarget.value)}>
-          <option value={100}>100% · 全部合法路径</option>
-          <option value={95}>至少 95%</option>
-        </select>
-      </label>
-      <label>固定伤害乱数 <input type="number" min="0.900" max="1.100" step="0.001"
-        value={params.random} onInput={e=>setParam('random',e.currentTarget.value)} /></label>
-      <label>概率效果判定门槛（%） <input type="number" min="0" max="100" step="1" value={params.probability} onInput={e=>setParam('probability',e.currentTarget.value)}/></label>
-      {['critAll','critFocus'].map((k,i)=><label>{i?'集星暴击':'全体暴击'}所需星数 <input type="number"
-        min="0" max="50" step="1" value={params[k]} onInput={e=>setParam(k,e.currentTarget.value)} /></label>)}
+
+    {!grand && <div class="grp"><p class="grp-title">御主礼装和打法</p>
+      <CodesEditor data={data} s={s} update={update} account={account} />
+      <p class="small muted">打法方案：开算时先读本，列出这个关卡的几套方案并全部试。要关掉某几套，读本后在这里勾掉（下次开算生效）。</p>
+    </div>}
+
+    <div class="grp"><p class="grp-title">培养</p>
+      <TrainingOptions data={data} account={account} value={s.training} onChange={training=>update({training})} disabled={busy}
+        preview={s.cells.filter(c=>c?.kind==='own'&&c.id&&account?.servants?.[c.id]).map(c=>({name:name(data,c.id),sv:{...account.servants[c.id],svtId:c.id}}))}
+        extra={!grand&&<BenchExtraRows data={data} s={s} update={update} account={account}/>}/>
+      <AutoRefineOptions value={s.autoRefine} onChange={autoRefine => update({ autoRefine })} topN={s.battleTopN ?? s.topN} disabled={busy} />
     </div>
-    <p class="small muted">概率门槛对双方固定，按引擎修正后的触发率判定。填 0 时使用最小正门槛 0.1%。</p>
-    <p class="small muted">覆盖率按整场合法发牌及洗牌路径的概率计算。每次决策只看当时已知信息。伤害乱数在本次搜索中固定，常规范围为 0.900 到 1.099，1.100 仅供手动测试。覆盖率只描述所设模拟条件，不能保证实战胜率。</p>
-    <p class="small muted">达到全体门槛时，所有可暴击的普通卡按暴击计算。低于集星门槛时均按不暴击计算。两者之间仅考虑本手有相对集星优势的牌，最多每十颗星一张，跨过名额的并列组全部略过。</p>
-    <PointBuffSettings questId={quest?.id} saved={s.questPointBuffs} disabled={busy} onChange={questPointBuffs=>update({questPointBuffs})}/>
-    {battleOptions?.random===1100 && <p class="warn">当前使用手动测试值 1.100，超出常规游戏范围。</p>}
-    <div class="row gap wrap">
-      <label>目标榜单 <select value={targetScope} onChange={e => update({ battleTargets: { ...s.battleTargets, [scope]: e.currentTarget.value } })}>
-        {Object.entries(targets).map(([value, label]) => <option value={value}>{label}</option>)}
-      </select></label>
-      <label>目标培养档 <select value={targetTier} onChange={e => update({ battleTargetTier: e.currentTarget.value })}>
-        {['all', ...TIERS].map(k => <option value={k}>{tierNames[k]}</option>)}
-      </select></label>
-      <label>实战前 <input type="number" min="1" step="1" value={s.battleTopN??s.topN} onChange={e=>update({battleTopN:e.currentTarget.value===''?null:+e.currentTarget.value})}/> 名</label>
-      <button onClick={()=>update({battleTopN:null})}>跟随纯羁绊榜长度</button>
-    </div>
-    <details open={!!variants[phaseKey]||!!enemyHash}><summary>敌方版本 · {enemyHash||'默认'}</summary>
-      <label>本次只计算一个版本 <input disabled={busy} list="enemy-versions" value={enemyHash??''} placeholder="留空按默认版本" onChange={e=>update({enemyChoices:{...s.enemyChoices,[phaseKey]:e.currentTarget.value.trim()}})}/></label>
-      <datalist id="enemy-versions">{variants[phaseKey]?.hashes.map(h=><option value={h}/>)}</datalist>
-      <p>可输入该阶段的 Atlas enemyHash。{variants[phaseKey]&&'本地目录列出 '+variants[phaseKey].hashes.length+' 个版本，默认 '+variants[phaseKey].current+'。'}覆盖率只针对所选敌人的发牌。首次选择缺少的版本可能需要联网。</p>
+
+    <details class="fold"><summary>额外战斗加成<span class="fold-note">{extraCount ? extraCount + ' 骑已填' : '未设置'}{pointCount ? ' · 活动点数 ' + pointCount + ' 组' : ''}</span></summary>
+      <div class="row gap wrap">
+        <button disabled={!quest} onClick={()=>setBonusPicker(true)}>添加从者</button>
+        <Help>活动、场地和礼装的效果程序会自动算，这里只填额外的加成，避免重复。按关卡保存，同一骑的己方和助战共用。
+          各项可以留空，填百分数，最多一位小数。全色卡和单色加成相加。宝具特攻倍率填额外的百分点，例如原本 100% 时填 50，按 150% 算。
+          己方和助战都按满职阶技能盘算；冠位战里生效的冠位，还按满冠位技能盘和最大冠位统计算。开始计算后，可以在结果里看到探测到的活动技能。</Help>
+      </div>
+      {Object.keys(s.battleEventBonus?.[quest?.id]??{}).length>0 && <p class="warn">本关保留了旧版手动活动设置。新版已恢复自动活动效果，旧值不会叠加。请核对后只填额外部分。</p>}
+      {Object.entries(bonusDraft).map(([id,values])=><div key={id} class="card">
+        <div class="row gap"><b>{name(data,+id)}</b><button class="ghost" onClick={()=>setBonus(id,null)}>移除</button></div>
+        <div class="row gap wrap">{Object.entries(EXTRA_LABELS).map(([key,label])=><label key={key}>
+          {label} <input type="number" min="0" max="1000" step="0.1" placeholder="0" value={values[key]??''}
+            onInput={e=>setBonus(id,{...values,[key]:e.currentTarget.validity.badInput?'无效':e.currentTarget.value})} />
+          {key==='npSpecial'?' 个百分点':'%'}
+        </label>)}</div>
+      </div>)}
+      <PointBuffSettings questId={quest?.id} saved={s.questPointBuffs} disabled={busy} onChange={questPointBuffs=>update({questPointBuffs})}/>
     </details>
-    <div class="card">
-      <button disabled={busy||reading||!quest} onClick={inspect}>{reading?'正在读取场地…':'读取本关场地进度条件'}</button>
-      <span class="small">通常无需操作。缺数据时可能联网。涉及任务或商店进度的关卡会在开算时提示补填。</span>
-      {fields[fieldKey]?.mechanics?.fieldAi&&<p>本版本有场地脚本。{fields[fieldKey].mechanics.fieldAiIds?.map((ids,i)=>ids.length?' 第 '+(i+1)+' 面 '+ids.join('、')+'。':'')} 进度已填也可能遇到无法判定的动态效果。此时仍保留未决上界。</p>}
-      {groups?.length===0&&<p>本版本没有需要手填的场地进度条件。</p>}
+
+    <details class="fold"><summary>发牌与概率<span class="fold-note">覆盖 {params.coverage}% · 乱数 {params.random} · 概率门槛 {params.probability}% · 暴击 {params.critAll}/{params.critFocus} 星</span></summary>
+      <Field label="整场发牌覆盖" help="按整场所有合法发牌和洗牌路径的概率算。每一步只看当时能看到的信息。选 100% 时，有一手打不过这套打法就不算过关。覆盖率只描述这里设的模拟条件，不能保证实战胜率。">
+        <select value={params.coverage} onChange={e=>setParam('coverage',+e.currentTarget.value)}>
+          <option value={100}>100% · 全部合法发牌</option>
+          <option value={95}>至少 95%</option>
+        </select></Field>
+      <Field label="固定伤害乱数" help="一次搜索里固定不变。游戏里的范围是 0.900 到 1.099。1.100 只用来手动测试。">
+        <input type="number" min="0.900" max="1.100" step="0.001" value={params.random} onInput={e=>setParam('random',e.currentTarget.value)} /></Field>
+      <Field label="概率效果门槛" help="有概率的效果，触发率达到这个值才算触发（按引擎修正后的触发率，双方一样）。填 0 时按最小的正门槛 0.1% 算。">
+        <input type="number" min="0" max="100" step="1" value={params.probability} onInput={e=>setParam('probability',e.currentTarget.value)}/> %</Field>
+      <Field label="暴击所需星数" help="星数达到“全体”门槛时，所有能暴击的普通卡都按暴击算；低于“集星”门槛时都不暴击；在两者之间时，只算这手牌里集星有优势的卡，每 10 颗星最多一张，跨过名额的并列卡都不算。">
+        <label>全体 <input type="number" min="0" max="50" step="1" value={params.critAll} onInput={e=>setParam('critAll',e.currentTarget.value)} /></label>
+        <label>集星 <input type="number" min="0" max="50" step="1" value={params.critFocus} onInput={e=>setParam('critFocus',e.currentTarget.value)} /></label></Field>
+      {battleOptions?.random===1100 && <p class="warn">现在用的是手动测试值 1.100，超出游戏里的范围。</p>}
+    </details>
+
+    <details class="fold" open={!!variants[phaseKey]||!!enemyHash}><summary>敌方版本与场地条件<span class="fold-note">{enemyHash||'默认版本'}{Object.keys(choices).length ? ' · 已假设 ' + Object.keys(choices).length + ' 组场地条件' : ''}</span></summary>
+      <Field label="敌方版本" help={'填这个阶段的 Atlas enemyHash，留空按默认版本。覆盖率只针对所选版本的敌人。第一次用某个版本可能要联网下载。' + (variants[phaseKey] ? '本地目录列出 ' + variants[phaseKey].hashes.length + ' 个版本，默认 ' + variants[phaseKey].current + '。' : '')}>
+        <input disabled={busy} list="enemy-versions" value={enemyHash??''} placeholder="留空按默认版本" onChange={e=>update({enemyChoices:{...s.enemyChoices,[phaseKey]:e.currentTarget.value.trim()}})}/>
+        <datalist id="enemy-versions">{variants[phaseKey]?.hashes.map(h=><option value={h}/>)}</datalist></Field>
+      <Field label="场地条件" help="通常不用管。缺数据时可能联网。和任务或商店进度有关的关卡，开算时会提示补填。">
+        <button disabled={busy||reading||!quest} onClick={inspect}>{reading?'正在读取场地…':'读取本关场地进度条件'}</button></Field>
+      {fields[fieldKey]?.mechanics?.fieldAi&&<p class="small">本版本有场地脚本。{fields[fieldKey].mechanics.fieldAiIds?.map((ids,i)=>ids.length?' 第 '+(i+1)+' 面 '+ids.join('、')+'。':'')} 进度填了也可能遇到判断不了的动态效果，这时相关上界照样保留。</p>}
+      {groups?.length===0&&<p class="small">本版本没有需要手填的场地进度条件。</p>}
       {groups?.map(g=><div key={g.id}><b>场地条件组 {g.id}</b>
         {Array.from(new Set(g.conditions?.map(c=>c.condGroup))).map((group,i)=><div class="small" key={group}>
           {i>0&&<strong>或</strong>}
@@ -324,38 +420,39 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
           saveChoices(next);
         }}><option value="">进度未知</option><option value="true">整组满足</option><option value="false">整组不满足</option></select>
       </div>)}
-      {Object.keys(choices).length>0&&<p>本次假设 {Object.entries(choices).map(([k,v])=>k+(v?' 满足':' 不满足')).join('、')} <button disabled={busy} onClick={()=>saveChoices({})}>清除本关进度假设</button></p>}
-    </div>
+      {Object.keys(choices).length>0&&<p class="small">本次假设 {Object.entries(choices).map(([k,v])=>k+(v?' 满足':' 不满足')).join('、')} <button disabled={busy} onClick={()=>saveChoices({})}>清除本关进度假设</button></p>}
+    </details>
     <AppearanceOptions data={data} s={s} update={update} disabled={busy}/>
-    <Equipment data={data} account={account} s={s} update={update} disabled={busy}/>
-    <TrainingOptions data={data} value={s.training} onChange={training=>update({training})} disabled={busy}/>
-    <label>榜单分组 <select disabled={busy} value={s.rankMode??'party'} onChange={e=>update({rankMode:e.currentTarget.value})}>
-      <option value="party">按参战成员分组，区分前排助战身份</option>
-      <option value="six">按完整六格编成、实际助战和装备排名</option>
-      <option value="legacy">沿用旧版前排与助战礼装分组</option>
-    </select></label>
-    <div class="row gap wrap">
-      <label><input type="checkbox" checked={!unlimited} onChange={e => update({ battleTimeCap: e.currentTarget.checked })} /> 设置时间上限</label>
-      {unlimited ? <span>不限时</span> : <label>最多 <input type="number" min="0.01" step="any" value={minutes} onInput={e => update({ battleMinutes: e.currentTarget.value })} /> 分钟</label>}
+    <Equipment data={data} account={account} s={s} update={update} disabled={busy} eventId={questEvent(data, quest)}/>
+
+    <ReferenceEditor key={fieldKey} supports={eligible} data={{...data,servants:legal}} account={account} grand={quest?.kind==='grand'} original={s.cells}
+      value={s.referenceByQuest?.[fieldKey]} disabled={busy}
+      onChange={value=>update({referenceByQuest:{...s.referenceByQuest,[fieldKey]:value}})}/>
+    <div class="run-row">
+      {!busy && disabled && <p class="banner warn-banner">{disabled}</p>}
+      <div class="row gap wrap">
+        {busy ? <button disabled={stopping} onClick={() => requestStop(controller.current)}>{stopping ? '正在停止' : '停止并保留结果'}（{seconds} 秒）</button> :
+          <button class="primary" disabled={!!disabled} onClick={()=>calculate(false)}>计算通关方案</button>}
+        {!busy&&s.checkpointId&&<button disabled={!!disabled} onClick={()=>calculate(true)}>继续上次计算</button>}
+        <button class="link" onClick={() => goTab('account')}>管理本机账号</button>
+        <Help>某一关第一次实战计算时，要从 Atlas Academy 下载这一关的敌人数据（有场地效果的还有场地 AI），之后存在本机，没网也能算。
+          没下载过又没网时，这一关会显示无法加载，按未验证处理。</Help>
+      </div>
+      {!busy&&<details class="fold"><summary>断点续算<span class="fold-note">{s.checkpointId ? '编号 ' + s.checkpointId.slice(0, 8) + '…' : '没有记录'}</span></summary>
+        <Field label="本机断点编号" help="本机加密保存已验证的方案和战斗分片。继续时要用原来的账号、关卡、数据和配置，可以改本次的时间。羁绊队列会重建，上界可能暂时放宽。开始新的计算会换一个编号。">
+          <input list="recent-checkpoints" value={s.checkpointId??''} onChange={e=>update({checkpointId:e.currentTarget.value.trim()})}/>
+          <datalist id="recent-checkpoints">{(s.checkpointHistory??[]).map(id=><option value={id}/>)}</datalist></Field>
+      </details>}
     </div>
-    <p class="small muted">可独立指定实战榜长度。按所选榜单和培养档判断何时结束。默认要求四个培养档各自证明前 {s.battleTopN??s.topN} 名，所有档位共用本次选择的己方候选池。也可只选一个培养档作为停止目标，其他档位仍会展示。限制编队请使用上面的锁定设置。
-      程序会验证当前手牌模型。若只在模型内完成证明，程序会停止并注明适用范围。
-      点数差为该名次上界减已验证分数。百分比用点数差除以本榜启动时的纯羁绊榜首上界，再乘 100。这个分母在搜索中固定。榜首或全部指定名次首次进入 10%、5%、1% 范围时会弹出提示，计算继续进行。可随时停止并保留当前结果。
-      {unlimited ? '不限时可能运行很久。即使现有任务全部完成，也可能有无法证明的名次。' : '到时会返回已验证方案和剩余差距。'}
-    </p>
-    <div class="row gap wrap">
-      {busy ? <button disabled={stopping} onClick={() => requestStop(controller.current)}>{stopping ? '正在停止' : '停止并保留结果'}（{seconds} 秒）</button> :
-        <button class="primary" disabled={!!disabled} onClick={()=>calculate(false)}>按当前编队计算通关方案</button>}
-      {!busy&&<label>本机断点编号 <input list="recent-checkpoints" value={s.checkpointId??''} onChange={e=>update({checkpointId:e.currentTarget.value.trim()})}/><datalist id="recent-checkpoints">{(s.checkpointHistory??[]).map(id=><option value={id}/>)}</datalist></label>}
-      {!busy&&s.checkpointId&&<button disabled={!!disabled} onClick={()=>calculate(true)}>继续上次计算</button>}
-      <button class="link" onClick={() => goTab('account')}>管理本机账号</button>
-      <span class="small muted">本机加密保存已验证解和战斗分片。继续时须使用原账号、关卡、数据及配置，可调整本次时间。羁绊队列会重建，上界可能暂时放宽。开始新计算会切换续算记录。</span>
-    </div>
-    <p class="small muted">需要联网的情况：某个关卡第一次实战计算时，要从 Atlas Academy 下载这一关的敌人数据（有场地效果的关卡还有场地 AI），之后存在本机，没网也能算。没下载过又没网时，这一关会显示无法加载、按未验证处理。</p>
-    <div role="status">{busy ? status : [status, disabled].filter(Boolean).join(' · ')}</div>
+    <ClearRoutes data={data} id={s.checkpointId} ids={s.checkpointHistory} runLocal={runLocal} busy={busy}/>
+    <SearchHistory key={s.checkpointId??'old'} data={data} initial={s.checkpointId}/>
+    <div role="status">{status}</div>
+    {run?.result?.stats?.history&&<SearchHistory key={run.result.stats.history.id+'-live'} data={data} live={run.result.stats.history}/>}
     {err && <p class="warn" role="alert">{err}</p>}
+    <PracticalResults data={data} s={s} update={update} quest={quest} run={practicalRun} />
+    {practicalRun?.board && <PracticalBoard data={data} p={practicalRun} busy={busy} onFavorite={onFavorite} />}
     {run && <>
-      <p class="muted small">下方结果使用启动时的配置。更改条件后请重新计算。</p>
+      <p class="muted small">下面的结果用的是开始计算时的设置。改了条件请重新计算。</p>
       <Boards onFavorite={onFavorite} data={data} run={run} busy={busy} stopping={stopping} stop={() => requestStop(controller.current)} />
     </>}
     {bonusPicker && <Modal title="选择需要额外加成的从者" wide onClose={()=>setBonusPicker(false)}>
@@ -364,11 +461,14 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     </Modal>}
     {picker && <Modal title="选择能借到的助战" wide onClose={() => setPicker(false)}>
       <div class="row gap wrap">
-        <b>{ids.length ? '只借选中的 ' + ids.length + ' 骑' : '不限角色，可借全部合法助战'}</b>
-        <button onClick={() => saveRoster({ ids: [] })}>不限角色</button>
+        <b>{'现在可借 ' + eligible.length + ' 骑（点一下加入或去掉）'}</b>
+        {/* 自己设名单时能直接按层看、整层加入（用户 2026-12-10） */}
+        <span>看：<select value={pickerLayer} onChange={e => setPickerLayer(+e.currentTarget.value)}>
+          <option value={-1}>全部</option>{LAYER_NAMES.map((n, i) => <option value={i}>{n}（{layers[i].length}）</option>)}</select></span>
+        {LAYER_NAMES.map((n, i) => <button onClick={() => addLayer(i)}>整层加入{n}</button>)}
         <button class="primary" onClick={() => setPicker(false)}>完成</button>
       </div>
-      <ServantList servants={legal} isSelected={id => ids.includes(id)} onToggle={toggle} onPick={toggle} />
+      <ServantList servants={pickerLayer < 0 ? legal : legal.filter(x => layerOf.get(x.id) === pickerLayer)} isSelected={id => (restricted ? allowed.has(id) : true)} onToggle={toggle} onPick={toggle} />
     </Modal>}
   </section>;
 }
@@ -417,7 +517,7 @@ function MilestoneNotice({ result, busy, stopping, stop }) {
   </aside>, document.body);
 }
 
-function Boards({ onFavorite,data, run, busy, stopping, stop }) {
+export function Boards({ onFavorite,data, run, busy, stopping, stop }) {
   const { result, locks, imported } = run;
   const p = result.preferred ?? {};
   const boards = [
@@ -427,7 +527,8 @@ function Boards({ onFavorite,data, run, busy, stopping, stop }) {
     ['global', '全部允许编队', result],
   ].filter(([, , b]) => b);
   const targetTier = result.stats.targetTier ?? run.targetTier;
-  const [tier, setTier] = useState(targetTier === 'all' ? 'current' : targetTier);
+  // 只显示一个榜：按上限培养。旧版保存的结果可能还是四档，取最高的那一档。
+  const tier = result.tiers.custom ? 'custom' : Object.keys(result.tiers).at(-1);
   const [focus, setFocus] = useState(null);
   // 全局排名保持不变。优先显示己方冠位首发；同分时直接展示可以把助战留在后排的方案。
   const own = p.ownGrand?.tiers[tier]?.results[0];
@@ -443,7 +544,12 @@ function Boards({ onFavorite,data, run, busy, stopping, stop }) {
   const scope = stats.targetScope ?? 'all';
   const rank = stats.targetRank ?? run.settings.topN;
   const goal = scopeNames(!!p.ownGrand)[scope] ?? scope;
-  const chosen = boards.find(([k]) => k === (focus ?? scope)) ?? boards.find(([k]) => k === preferred);
+  const requested = boards.find(([k]) => k === (focus ?? scope)) ?? boards.find(([k]) => k === preferred);
+  const globalBest = result.tiers[tier]?.results[0];
+  // A selected sub-board may still be empty. Show the verified global result
+  // immediately, without attributing it to that scope or overriding a manual tab.
+  const fallback = focus == null && !!globalBest && !requested[2].tiers[tier].results.length;
+  const chosen = fallback ? boards.find(([k])=>k==='global') : requested;
   const current = chosen[2].tiers[tier];
   // 助战首发榜首减助战后排榜首的羁绊差（按当前培养档；只有分站位搜索时才有）
   const diff = result.frontMinusBack?.[tier];
@@ -455,81 +561,80 @@ function Boards({ onFavorite,data, run, busy, stopping, stop }) {
   const firstBound = current.rankBounds[0];
   const stamp = (n, kind, np = false) => elapsed(localEvents.find(m =>
     m.percent === n && m.kind === kind && (np || m.model !== 'np')));
+  // 算完后自动做精细降配（SPEC 第 10 节 2026-12-07）。只在主搜索自己结束后开始；你点了停止的不自动开始，给一个按钮。
+  // 自动降配按名次串行，手动降配和打法审核可以与主搜索并行。
+  const autoCfg = run.settings.autoRefine;
+  const [auto, setAuto] = useState(null);
+  const autoRef = useRef(null);
+  const autoBusy = !!auto && !auto.done && !auto.stopped;
+  const finished = !busy && !run.interrupted && stats.stopReason !== 'running';
+  const autoCount = Math.max(1, Math.min(autoCfg?.count ?? 5, rank));
+  async function runAuto() {
+    const token = {};
+    autoRef.current = token;
+    const home = boards.find(([k]) => k === scope) ?? chosen;
+    const list = home[2].tiers[tier].results.slice(0, autoCount);
+    for (let i = 0; i < list.length; i++) {
+      if (autoRef.current !== token) return;
+      const e = list[i];
+      setAuto({ list, at: i });
+      if (e.lowestTier === 'current' || !canRefine(e) || refineOf(e)?.result) continue;
+      const { alternatives, ...entry } = e;
+      await startRefine(e, { account: run.account, data, entry, quest: result.quest, training: run.settings.training,
+        locks, ceiling: e.lowestTier, minutes: autoCfg?.minutes ?? null });
+    }
+    if (autoRef.current === token) { autoRef.current = null; setAuto({ list, at: list.length, done: true }); }
+  }
+  function stopAuto() {
+    const cur = auto?.list?.[auto.at];
+    autoRef.current = null;
+    setAuto(a => a && { ...a, stopped: true });
+    if (cur) stopRefine(cur);
+  }
+  useEffect(() => {
+    if (finished && !refineRunning() && autoCfg?.on && run.account && !auto && !['cancelled','interrupted','memory'].includes(stats.stopReason)) runAuto();
+  }, [finished,refineRunning()]);
+  // 开始新的计算时（这块结果被换掉）停掉还在做的自动降配
+  const placed = placeArchive(current.results, result.verifiedArchive, chosen[0], tier,result.rankMode==='party');
+  useRefine(null);
+  const extraProps = { run, busy, onFavorite, data, params, autoBusy };
+  const attached=pinned(run.account);
+  const autoNow = useRef(null);
+  autoNow.current = autoBusy ? auto.list[auto.at] : null;
+  useEffect(() => () => { autoRef.current = null; if (autoNow.current) stopRefine(autoNow.current); }, []);
+  const provenCount = current.rankBounds.filter(x => x.proven).length, npProvenCount = current.rankBounds.filter(x => x.npProven).length;
   return <div class="battle-output">
+    {proof?.reference && <p role="status" class={proof.reference.state==='miss'?'warn':'small'}>{proof.reference.message}</p>}
+    {globalBest && <div class="res-summary" role="status">
+      <b>已验证通关 · 全部允许编队第 1 名 {number(globalBest.bond)}</b>
+      {stats.firstPassMs!=null && ' · 首解 '+(stats.firstPassMs/1000).toFixed(2)+' 秒'}
+      {busy && ' · 搜索继续，排名会更新'}
+      {fallback && <p>目标分榜暂时没有通关方案，先展示全局榜。搜索目标未改变。</p>}
+      <button onClick={()=>{setFocus('global');requestAnimationFrame(()=>document.querySelector('.battle-output details[data-first]')?.scrollIntoView({block:'start'}));}}>查看全局第 1 名</button>
+    </div>}
     <MilestoneNotice result={result} busy={busy} stopping={stopping} stop={stop} />
-    <div class="row gap wrap">
+    <div class="res-head">
       <b>{result.quest.name} · 阶段 {result.quest.phase}</b>
-      <span class="muted small">已搜索 {Math.round(result.stats.ms / 1000)} 秒 · {result.stats.fronts} 种前排</span>
+      {reason && <span class={'chip ' + (busy ? 'info' : 'ok')}>{reason}</span>}
+      <span class="muted small">已搜索 {Math.round(result.stats.ms / 1000)} 秒 · {result.stats.fronts} 种前排 · {run.unlimited ? '不限时' : '上限 ' + run.minutes + ' 分钟'}</span>
       <button onClick={() => download(result)}>保存榜单 JSON</button>
     </div>
-    <div class="banner">
-      <b>{target ? name(data, result.objective.targetId) + '个人羁绊' : '全队羁绊'} · 全部允许编队的纯羁绊最高值 {number(result.initialUpper)}</b>
-      {params && <div>整场发牌覆盖要求 {params.coverage}% · 伤害乱数 {(params.random/1000).toFixed(3)}
-        {params.random===1100 && '（手动测试）'} · 概率门槛 {params.probability??100}% · 全体 / 集星暴击门槛 {params.critAll} / {params.critFocus} 星</div>}
-      {params?.fullBoards && <div>职阶盘全开。冠位战中生效的冠位按满冠位盘、最大统计计算。</div>}
-      {pointEvent(result.quest.id)&&<div>活动点数 · {describePoints(result.quest.id,params?.pointBuffs)}</div>}
-      {params && !params.manualEvent && <>
-        <div>额外战斗加成 · {Object.entries(params.extraBuffs??{}).map(([id,v])=>name(data,+id)+' '+describeExtra(v)).join('；') || '未填写'}</div>
-        <EventSkills data={data} rows={result.eventSkills??[]} />
-      </>}
-      {params?.manualEvent && <div>本关手动活动攻击加成 · {Object.entries(params.eventBonus).map(([id,n])=>name(data,+id)+' +'+n+'%').join('、') || '全部 0%'}。场地及礼装另计。</div>}
-      <div>{chosen[1]} · {current.name} · 纯羁绊最高 {number(chosen[2].initialUpper)} · 已验证最高 {number(current.results[0]?.bond)}</div>
-      <div>一般上界 {number(firstBound?.upper ?? current.remainingUpper)} · 差距 {number(firstBound?.gap)} 点（{percent(firstBound?.gapPercent)}）</div>
-      {proof?.enabled && <div>{model}上界 {number(firstBound?.npUpper ?? current.npRemainingUpper)} · 差距 {number(firstBound?.npGap)} 点（{percent(firstBound?.npGapPercent)}）</div>}
-      {target && <div class="small">上界与进度按本人羁绊计算。本人差距为零后仍比较全队总和，两个目标均确定才标记已证最优。</div>}
-    </div>
-    <p><b>{reason}</b> · {run.unlimited ? '不限时' : '上限 ' + run.minutes + ' 分钟'} · {goal} · {tierNames[targetTier]}前 {rank} 名
-      {' · '}{stats.stopReason === 'npProven' ? '已完成所选模型的名次证明' : stats.goalProven ? '当前范围内目标分数已证最优' : '目标尚未全部证明'}</p>
-    <p class="small muted">己方按本次账号和筛选取材。当前配置不追加培养，其他档可沿用低档方案。助战按本次可借名单和助战设定计算。</p>
-    {proof?.enabled ? <div class="banner">
-      <b>{model}验证</b> · {proof.active ? '已进入逐项验证阶段' : '尚未进入逐项验证阶段'}
-      {proof.boundChecks != null && <div>数学约束检查 {number(proof.boundChecks)} 次 · 排除 {number(proof.boundRejected)} 次 · 未能判断 {number(proof.boundUnknown)} 次</div>}
-      {proof.layouts != null && <div>额外布局 {number(proof.layouts)} 个</div>}
-      {stats.waveSearch?.attempts>0 && <div>逐面快搜 {stats.waveSearch.attempts} 次 · 最远通过 {stats.waveSearch.cleared} 面 · 找到 {stats.waveSearch.hints} 条操作建议 · 整场手牌复核通过 {stats.waveSearch.certified} 次</div>}
-      {stats.waveSearch?.checkSlices>0 && <div>操作复核累计 {stats.waveSearch.checkSlices} 段 · {stats.waveSearch.checkNodes} 个节点 · 尚未完成 {stats.waveSearch.checking} 条</div>}
-      {proof.hands && !proof.priority && proof.waitMs!=null && <div>快搜与完整证明并行。目标名次已 {Math.floor(proof.idleMs/1000)} 秒未提高。按当前差距，连续 {proof.waitMs/1000} 秒未提高后优先证明。</div>}
-      {proof.priority && <div>已{proof.priorityMs!=null?'在第 '+(proof.priorityMs/1000).toFixed(1)+' 秒':''}进入证明优先阶段。已找到的操作仍会分时复核，空闲进程可继续快搜。</div>}
-      {!proof.priority && proof.exactShare != null && <div>当前计划用于精确搜索的比例 {percent(100 * proof.exactShare)}</div>}
-      <div>已启动 {number(proof.slices)} 段搜索 · {number(proof.nodes)} 个操作节点 · 已穷尽 {number(proof.exhausted)} 个固定配置 · 异常未决 {number(proof.unknown)} 个 · 已完成 {number(proof.closed)} 个前排与培养档组合的检查</div>
-      <div class="small">按本次合法首发顺序、允许的礼装及手动锁定、所选培养范围和战斗判定验证。证明限于引擎支持的操作和技能版本，每面一回合，不覆盖换人或补位。未决项仍保留在相应上界中，可能在未证明最优时结束。</div>
-    </div> : <p class="small muted">本次未启用战斗模型的进一步验证。</p>}
-    <div class="small muted">启动账号 {run.profileName} · {run.account?.rosterMode==="all"?"全图鉴":"持有池"} · 本关己方候选 {stats.pool} 骑 · 可借 {stats.supports} 骑</div>
-    <div class="small muted">启动时可借 {locks.supportIds?.map(id => name(data, id)).join('、') ?? '全部合法助战'}
-      {locks.supportRow && ' · 助战固定' + (locks.supportRow === 'front' ? '前排' : '后排')}
-      {imported && ' · 账号导入时间 ' + new Date(imported).toLocaleString('zh-CN')}</div>
-    {locks.supportCEs?.map((ids, i) => ids && <div class="small">助战{i ? '报酬位' : '普通位'}候选 {ids.map(id => ceLabel(data, id)).join('、')}</div>)}
-    {run.settings.cells.some(Boolean) && <div class="small">本次锁定 {run.settings.cells.map((c, i) => {
-      if (!c) return null;
-      const ces = (c.ces ?? []).filter(v => v !== 'auto').map(v => ceLabel(data, v));
-      return slot(i) + ' ' + (c.kind === 'support' ? '助战' : name(data, c.id)) + (ces.length ? '（' + ces.join(' / ') + '）' : '');
-    }).filter(Boolean).join('、')}</div>}
-    <div class="row gap wrap">{Object.entries(result.tiers).map(([k, t]) =>
-      <button class={'tab' + (k === tier ? ' on' : '')} onClick={() => setTier(k)}>{t.name}</button>)}</div>
-    {params?.fieldReleases&&<p>启动时场地条件 {Object.entries(params.fieldReleases).map(([k,v])=>k+(v?' 满足':' 不满足')).join('、')}</p>}
-    <div class="small">敌方版本 {result.quest.enemyHash??'默认'} · {result.quest.actualAppearance?"未锁定者只用实际再临外观":"按允许的外观搜索"} · JP · 数据 {result.source?.version??data.generatedAt} · {result.trainingExpanded?'已展开档内培养':'仅常规培养预设'}</div>
-    {result.checkpoint&&<div class="small">本机断点 {result.checkpoint.id} · 恢复 {result.checkpoint.restored} 条见证 · 复用 {result.checkpoint.reused} 次 · 继续 {result.checkpoint.continued} 个战斗输入</div>}
-    {stats.requestTiming&&<>
-      <div class="small">本次已用 {(stats.ms/1000).toFixed(1)} 秒 · {stats.budgetMs==null?'不限时':'剩余预算 '+(Math.max(0,stats.budgetMs-stats.ms)/1000).toFixed(1)+' 秒'} · {stats.firstPassMs==null?'暂无通过方案':(result.checkpoint?.restored?'恢复首条已保存方案 ':'首条可用方案 ')+(stats.firstPassMs/1000).toFixed(2)+' 秒'}</div>
-      <details><summary>战斗请求分项耗时 · 累计 {(stats.requestTiming.totalMs/1000).toFixed(2)} 秒</summary>
-        <p class="small">{stats.requestTiming.basis==='worker'?'按本次实际发给战斗进程的请求计时，含通信，不含排队、断点复用和羁绊计算。':'按本次请求响应时间计时，含等待。'}并行请求分别累计，所以总和可超过实际用时。一次请求可只处理一个分片，续算出结论后将先前分片一并归类。请求数不能当作队伍数，快搜耗时也不能预测证明还需多久。</p>
-        <table><thead><tr><th>本次请求结果</th><th>次数</th><th>累计秒</th></tr></thead><tbody>
-          {Object.entries({probe:'能力探测',bound:'数学约束快速排除',exhausted:'穷尽后排除',pass:'完整复核通过',hint:'找到打法提示',miss:'快搜未找到，仍未决',pending:'已算分片，尚无结论',unknown:'未决或超时',error:'请求出错',active:'进行中或停止时尚未返回'}).map(([k,label])=>{
-            const row=stats.requestTiming.byOutcome[k];
-            return row&&<tr key={k}><td>{label}</td><td>{number(row.count)}</td><td>{(row.ms/1000).toFixed(3)}</td></tr>;
-          })}
-        </tbody></table>
-      </details>
-    </>}
-    {result.rearCatalog&&<details><summary>后排影响与本关机制</summary>
-      <p>按实际六格结算。清单表示可能涉及的效果，是否改变通关要看具体操作。</p>
-      <pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify({questMechanics:result.rearCatalog.questMechanics,examples:result.rearCatalog.examples,reasons:result.rearCatalog.reasons},null,2)}</pre>
-    </details>}
+    <p class="res-summary"><b>{goal}</b> · 前 {rank} 名 · 已找到 {current.results.length} 名 · 已证明 {provenCount} 名{proof?.enabled && !proof.practical && '（' + model + '内 ' + npProvenCount + ' 名）'} ·{' '}
+      {proof?.practical?'实用搜索 · 仅列独立复核通过的打法。差距按纯羁绊上界计算，不承诺全局最优。':stats.stopReason === 'npProven' ? '已完成所选模型的名次证明' : stats.goalProven ? '目标分数已证最优' : '目标还没全部证明'}
+      <Help>“已证明”是指上界已经降到和这一名的羁绊相同，范围内不可能有更高的方案。只在模型内证明时，结论只适用于引擎支持的操作：每面一回合，不换人、不补位。
+        同分的阵容可能没有全部列出。没找到通关方案不代表一定无解。</Help></p>
+    {!!(proof?.waiting || proof?.rechecks || proof?.superseded) && <p class="small">
+      {stats.stopReason!=='running'?'未决项处理记录':proof.repairing?'常规搜索已结束，复查记录':'未决项保留上界，优先继续常规搜索'} · 待复查 {proof.waiting} · 已判定 {proof.recovered} · 已被排名排除 {proof.superseded} · 复查片数 {proof.rechecks}
+      {proof.lastDeferred && <><br/>最近未决 · {number(proof.lastDeferred.score)} · {proof.lastDeferred.team.map(id=>name(data,id)).join('、')} · {proof.lastDeferred.reason}</>}
+      <br/>{Object.entries(proof.causes??{}).map(([k,v])=>k+' '+v).join(' · ')}
+    </p>}
     {!!proof?.blockers?.length && <details open={stats.stopReason==='blocked'} class="warn">
       <summary>有 {proof.unknown} 个输入无法判定。相关上界仍保留，下面列出前 {proof.blockers.length} 个。</summary>
       {proof.blockers.map(b=><div>{b.tier} · 羁绊 {number(b.score)} · {b.team.map(id=>name(data,id)).join('、')} · {b.reason}</div>)}
     </details>}
     {!!result.stats.error && <p class="warn">有 {result.stats.error} 次引擎错误，相关分支仍未决。{result.stats.engineErrors?.join('。')}</p>}
-    <table><thead><tr><th>查看方案</th><th>纯羁绊最高</th><th>已验证最高</th><th>{proof?.enabled?model:""}上界</th><th>榜首差距</th><th>一般上界已证</th>{proof?.enabled && <th>{model}已证</th>}</tr></thead>
+    <table><thead><tr><th>榜单<Help>点榜名切换下面显示的方案。</Help></th><th>纯羁绊最高</th><th>已验证最高</th><th>{proof?.enabled?model:""}上界</th>
+      <th>榜首差距<Help>点数差 = 上界 − 已验证羁绊。百分比 = 点数差 ÷ 本榜开始时的纯羁绊最高值 × 100，这个分母在搜索中不变。</Help></th><th>已证名次</th>{proof?.enabled && <th>{model}内已证</th>}</tr></thead>
       <tbody>{boards.map(([k, title, board]) => {
         const t = board.tiers[tier], bound = t.rankBounds[0];
         return <tr class={chosen[0] === k ? 'selected' : ''}>
@@ -544,19 +649,8 @@ function Boards({ onFavorite,data, run, busy, stopping, stop }) {
         </tr>;
       })}</tbody>
     </table>
-    <p class="small muted">上界和证明只适用于本次锁定条件及当前模型。横线表示没有对应数值。未找到通关方案仍可能有解。</p>
-    {diff?.lower != null && diff?.upper != null && <p>{p.ownGrand ? '固定己方冠位首发时，' : ''}助战前排减后排的最高羁绊差在 {number(diff.lower)} 到 {number(diff.upper)} 之间。</p>}
-    <h3>{chosen[1]} · {current.name}</h3>
-    <p>本榜固定分母为首次计算的纯羁绊榜首上界 <b>{number(chosen[2].initialUpper)}</b>。下表记录从搜索启动到首次进入各范围的用时。</p>
-    <table>
-      <thead><tr><th>差距范围</th><th>榜首</th><th>前 {rank} 名全部</th>
-        {proof?.enabled && <th>{model} · 榜首</th>}{proof?.enabled && <th>{model} · 前 {rank} 名全部</th>}</tr></thead>
-      <tbody>{thresholds.map(n => <tr><td>≤ {n}%</td><td>{stamp(n, 'first')}</td><td>{stamp(n, 'all')}</td>
-        {proof?.enabled && <td>{stamp(n, 'first', true)}</td>}{proof?.enabled && <td>{stamp(n, 'all', true)}</td>}
-      </tr>)}</tbody>
-    </table>
-    <p>已找到 {current.results.length} / {rank} 名。一般上界已证 {current.rankBounds.filter(x=>x.proven).length} 名。
-      {proof?.enabled && model+'内已证 '+current.rankBounds.filter(x=>x.npProven).length+' 名。'}同分阵容可能未列全。</p>
+    {diff?.lower != null && diff?.upper != null && <p class="small">{p.ownGrand ? '固定己方冠位首发时，' : ''}助战前排减后排的最高羁绊差在 {number(diff.lower)} 到 {number(diff.upper)} 之间。</p>}
+    <h3>{chosen[1]} · 纯羁绊最高 {number(chosen[2].initialUpper)} · 已验证最高 {number(current.results[0]?.bond)}</h3>
     {!!current.results.length && <table>
       <thead><tr><th>名次</th><th>{target ? '本人 / 全队' : '已验证羁绊'}</th><th>该名次上界</th><th>点数差</th><th>百分比</th><th>状态</th>
         {hasNp(current) && <th>{model}上界 / 差距</th>}</tr></thead>
@@ -566,17 +660,133 @@ function Boards({ onFavorite,data, run, busy, stopping, stop }) {
           {hasNp(current) && <td>{number(b?.npUpper)} / {number(b?.npGap)}{' · ' + percent(b?.npGapPercent)}{b?.npProven ? ' · 模型内已证' : b?.npGap === 0 && ' · 同分排序待定'}{target && b?.npTotalUpper != null && ' · 全队上界 ' + number(b.npTotalUpper)}</td>}</tr>;
       })}</tbody>
     </table>}
-    {result.substituteError && <p class="warn">替代助战复核未完成。{result.substituteError}</p>}
+    {target && <p class="small muted">上界和进度按本人羁绊算。本人差距为零后再比全队总和，两个都确定才算已证最优。</p>}
+    {missing>0 && !proof?.practical && proof?.enabled && current.npRemainingUpper===null && chosen[2].initialUpper!=null &&
+      <p>本榜在{model}内没有更多候选，已验证 {current.results.length} 个名次。</p>}
+    {chosen[2].initialUpper==null && <p>还没有纯羁绊上限。如果初始化已经完成，说明这个站位没有合法编成。</p>}
+    {!current.results.length && current.npRemainingUpper!==null && <p>还没有验证通过的方案，暂时算不出差距。快搜已返回 {stats.completedVerifies} 次，其中 {stats.timeout} 次超时、{stats.notFound} 次没找到。未确认的路线可在清场记录中查看。</p>}
+    {result.substituteError && <p class="warn">替代助战复核没有完成。{result.substituteError}</p>}
     {tier === 'current' && result.substitutes?.filter(x => x.scope === chosen[0]).map(x =>
       <div class="banner">
-        <b>榜首已验证助战</b> {x.confirmed.map(id => name(data, id)).join('、') || '暂无'}
-        <div class="small">除原助战外尝试了 {x.attempted} 骑。未列出者仍可能用其他打法通关。{x.note}</div>
+        <b>榜首已验证的助战</b> {x.confirmed.map(id => name(data, id)).join('、') || '暂无'}
+        <div class="small">除了原助战，另试了 {x.attempted} 骑。没列出的也可能用别的打法通关。{x.note}</div>
       </div>)}
-    {missing>0 && proof?.enabled && current.npRemainingUpper===null && chosen[2].initialUpper!=null &&
-      <p>本榜在{model}内没有更多候选，已验证 {current.results.length} 个名次。</p>}
-    {chosen[2].initialUpper==null && <p>尚无纯羁绊上限。若初始化已完成，此站位没有合法编成。</p>}
-    {!current.results.length && current.npRemainingUpper!==null && <p>尚无已验证通关方案，缺少可行下界，暂不能计算差距。全局快搜已返回 {stats.completedVerifies} 次，其中 {stats.timeout} 次超时、{stats.notFound} 次未找到。数学检查未能排除时会继续验证。</p>}
-    {chosen[2].tiers[tier].results.map((e, i) => <Plan run={run} busy={busy} onFavorite={onFavorite} key={chosen[0] + tier + e.key} data={data} e={e} index={i} params={params} />)}
+    <details class="fold"><summary>本次计算条件<span class="fold-note">{params ? '覆盖 ' + params.coverage + '% · 乱数 ' + (params.random/1000).toFixed(3) : ''} · {run.profileName}</span></summary>
+      <div><b>{target ? name(data, result.objective.targetId) + '个人羁绊' : '全队羁绊'}</b> · 全部允许编队的纯羁绊最高值 {number(result.initialUpper)}</div>
+      {params && <div>整场发牌覆盖 {params.coverage}% · 伤害乱数 {(params.random/1000).toFixed(3)}
+        {params.random===1100 && '（手动测试）'} · 概率门槛 {params.probability??100}% · 全体 / 集星暴击门槛 {params.critAll} / {params.critFocus} 星</div>}
+      {params?.fullBoards && <div>职阶盘全开。冠位战中生效的冠位按满冠位盘、最大统计计算。</div>}
+      {pointEvent(result.quest.id)&&<div>活动点数 · {describePoints(result.quest.id,params?.pointBuffs)}</div>}
+      {params && !params.manualEvent && <>
+        <div>额外战斗加成 · {Object.entries(params.extraBuffs??{}).map(([id,v])=>name(data,+id)+' '+describeExtra(v)).join('；') || '未填写'}</div>
+        <EventSkills data={data} rows={result.eventSkills??[]} />
+      </>}
+      {params?.manualEvent && <div>本关手动活动攻击加成 · {Object.entries(params.eventBonus).map(([id,n])=>name(data,+id)+' +'+n+'%').join('、') || '全部 0%'}。场地及礼装另计。</div>}
+      <div>培养 · {tierNames[tier] ?? tier} · {result.trainingExpanded?'逐项尝试':'按上限直接验证'}</div>
+      <div>账号 {run.profileName} · {run.account?.rosterMode==="all"?"全图鉴":"持有池"} · 本关己方候选 {stats.pool} 骑 · 可借 {stats.supports} 骑
+        {imported && ' · 账号导入时间 ' + new Date(imported).toLocaleString('zh-CN')}</div>
+      <div>可借助战 {locks.supportIds?.map(id => name(data, id)).join('、') ?? '全部合法助战'}{locks.supportRow && ' · 助战固定' + (locks.supportRow === 'front' ? '前排' : '后排')}</div>
+      {locks.supportCEs?.map((ids, i) => ids && <div>助战{i ? '报酬位' : '普通位'}候选 {ids.map(id => ceLabel(data, id)).join('、')}</div>)}
+      {run.settings.cells.some(Boolean) && <div>本次锁定 {run.settings.cells.map((c, i) => {
+        if (!c) return null;
+        const ces = (c.ces ?? []).filter(v => v !== 'auto').map(v => ceLabel(data, v));
+        return slot(i) + ' ' + (c.kind === 'support' ? '助战' : c.kind === 'ownAny' ? '己方（程序选）' : name(data, c.id)) + (ces.length ? '（' + ces.join(' / ') + '）' : '');
+      }).filter(Boolean).join('、')}</div>}
+      {params?.fieldReleases&&<div>场地条件 {Object.entries(params.fieldReleases).map(([k,v])=>k+(v?' 满足':' 不满足')).join('、') || '无'}</div>}
+      <div>敌方版本 {result.quest.enemyHash??'默认'} · {result.quest.actualAppearance?"未锁定者只用实际再临外观":"按允许的外观搜索"} · JP · 数据 {result.source?.version??data.generatedAt}</div>
+    </details>
+    <details class="fold"><summary>搜索详情<span class="fold-note">{proof?.enabled ? model + '验证' : '没有启用战斗模型验证'}</span></summary>
+      {proof?.enabled ? <div>
+        <b>{model}验证</b> · {proof.active ? '已进入逐项验证阶段' : '尚未进入逐项验证阶段'}
+        {proof.boundChecks != null && <div>数学约束检查 {number(proof.boundChecks)} 次 · 排除 {number(proof.boundRejected)} 次 · 未能判断 {number(proof.boundUnknown)} 次</div>}
+        {proof.layouts != null && <div>额外布局 {number(proof.layouts)} 个</div>}
+        {proof?.practical&&<div>无宝具分面试跑 {stats.waveSearch?.cardTrials??0} 次，清场候选 {stats.waveSearch?.cardHints??0} 条。暴击主力名额 {Math.round(100*(stats.waveSearch?.cardShare??0.2))}%（按两条队列的试跑成绩调整）。主搜索检查纯宝具、任意补位和强制五张后的固定出牌。无宝具只允许单怪面，末面或开场超过 10 万 HP 时须强制五张。自然牌须达到全体暴击门槛，估伤不足的组合会低频试跑。当前批次 {stats.waveSearch?.batch?.size??0} 组 · {stats.waveSearch?.batch?.hold?"暂停新队，集中组内复核":"可发现新队"} · 转手动深度复核 {stats.waveSearch?.manualDepth??0} 条。已移交 {stats.waveSearch?.families??0} 组三人 · 本轮未找到简单打法并停止 {stats.waveSearch?.closedFamilies??0} 组 · 组内重排 {stats.waveSearch?.replans??0} 次 · 未通过的固定时序 {stats.waveSearch?.rejectedTemplates??0} 条。可在清场记录中单独检查指定卡和条件分支。</div>}
+        {proof?.practical&&<div>{stats.waveSearch?.reviewLoad?.hold?"积压中，优先复核并保留组内技能重排 · ":""}现成路线待检查 · 纯宝具 {stats.waveSearch?.purePending??0} · 任意补位 {stats.waveSearch?.ordinary??0} · 调整宝具位置 {stats.waveSearch?.positions??0} · 尚未派发的位置变体 {stats.waveSearch?.reviewLoad?.deferred??0} · 最终独立复核 {stats.waveSearch?.audit??0}</div>}
+        {proof?.practical&&stats.waveSearch?.service?.spent?.length===4&&<div>累计引擎秒（新组 / 复核 / 换衣与重排 / 回访） {stats.waveSearch.service.spent.map(x=>(x/1000).toFixed(1)).join(' / ')}</div>}
+        {Object.entries(stats.waveSearch?.bondChanges??{}).map(([tier,rows])=><details class="fold"><summary>本轮羁绊变化 · {tier}</summary>
+          <p>各组按首次通过及后续严格提高记录。榜首增量不含首解。耗时为该组三人自上次提升以来的引擎时间，含探索和失败尝试。</p>
+          {Object.entries(rows).map(([kind,x])=><div>{kind} · {x.count} 次 · 组内累计 +{x.delta} · 榜首累计 +{x.topDelta} · 首次 {Math.round(x.firstMs/1000)} 秒 · 累计 {(x.engineMs/1000).toFixed(1)} 引擎秒</div>)}
+        </details>)}
+        {proof?.practical&&stats.waveSearch?.service&&<div>组内礼装试跑 {stats.waveSearch.gearTrials??0} 次 · 缺口换礼装补不上、不再换礼装的分工 {stats.waveSearch.gearBlocked??0} 套 · 最近新组提名至取得计算槽 {stats.waveSearch.lastNominationWaitMs==null?'—':Math.round(stats.waveSearch.lastNominationWaitMs/1000)+' 秒'} · 自动复核分阶段优先，暂缓不代表无解</div>}
+        {stats.waveSearch?.attempts>0 && <div>逐面快搜 {stats.waveSearch.attempts} 次 · 最远通过 {stats.waveSearch.cleared} 面 · 找到 {stats.waveSearch.hints} 条操作建议 · 整场手牌复核通过 {stats.waveSearch.certified} 次</div>}
+        {proof?.practical&&stats.waveSearch?.service&&<div>引擎 {stats.waveSearch.workers} · 已实际尝试 {stats.waveSearch.service.started} 组 · 暂缓 {stats.waveSearch.service.paused} 组（仍可能有解） · 累计回访 {stats.waveSearch.service.returns} 次 · 距上次新组开工 {Math.floor(stats.waveSearch.service.sinceNewMs/1000)} 秒 · 探索 / 重点复核 / 回访耗时 {stats.waveSearch.service.spent.map(x=>Math.round(x/1000)).join(' / ')} 引擎秒</div>}
+        {stats.waveSearch?.solvedFamilies>0 && <div>已结束自动找打法 {stats.waveSearch.solvedFamilies} 组三人队。更高羁绊配置只复用或重放已通过的打法。</div>}
+        {stats.waveSearch && <div>合并重复复核 {stats.waveSearch.mergedReviews??0} 次 · 收到反例提示的模板 {stats.waveSearch.seeded??0} 个 · 按复核缺口重排 {stats.waveSearch.repairs??0} 次</div>}
+        {stats.waveSearch?.lastDeficit && <div>最近一次资源反馈 · 第 {stats.waveSearch.lastDeficit.wave} 面
+          {stats.waveSearch.lastDeficit.reason==='np'?' · 缺 '+(stats.waveSearch.lastDeficit.gap/100)+'% NP':''}
+          {stats.waveSearch.lastDeficit.remainingHp?' · 敌方剩余 HP '+stats.waveSearch.lastDeficit.remainingHp.join(' / '):''}
+          {stats.waveSearch.lastDeficit.stars!=null?' · 出卡前 '+stats.waveSearch.lastDeficit.stars+' 星':''}</div>}
+        {stats.waveSearch?.lastCheck && <div>最近复核 #{stats.waveSearch.lastCheck.route} · 累计调用 {(stats.waveSearch.lastCheck.serviceMs/1000).toFixed(1)} 秒 · 等待 {(stats.waveSearch.lastCheck.waitMs/1000).toFixed(1)} 秒 · {({pending:'待续算',unknown:'未确认'})[stats.waveSearch.lastCheck.status]??stats.waveSearch.lastCheck.status}</div>}
+        {!proof?.practical&&stats.waveSearch?.checkShare!=null && <div>复核运行 {stats.waveSearch.runningChecks} 条 · 排队 {stats.waveSearch.waitingChecks} 条 · 其中已进入独立重放 {stats.waveSearch.replaying} 条 · 复核目标算力 {Math.round(100*stats.waveSearch.checkShare)}%{stats.waveSearch.draining?' · 减少新试跑，优先消化积压，精确证明继续':''}</div>}
+        {stats.waveSearch?.pureStarted>0&&<div>纯宝具搜索 · 已入队 {stats.waveSearch.pureStarted} 个配置 · 已返回 {stats.waveSearch.pureSlices??0} 个计算时间片 · 待处理或进行中 {stats.waveSearch.purePending??0} · 已排完 {stats.waveSearch.pureExhausted??0} · 未决 {stats.waveSearch.pureUnknown??0} · 联合打法 {stats.waveSearch.merging??0} 组</div>}
+        {stats.waveSearch?.checkSlices>0 && <div>操作复核累计 {stats.waveSearch.checkSlices} 段 · {stats.waveSearch.checkNodes} 个节点 · 复核中的战斗配置 {stats.waveSearch.checking} 组</div>}
+        {proof.experience?.groups && <div>关底优先试队次数 · 克制且宝具特攻 {proof.experience.groups.both} · 仅克制 {proof.experience.groups.advantage} · 仅宝具特攻 {proof.experience.groups.special} · 其他 {proof.experience.groups.other}（按试伤分类，可重复）</div>}
+        {proof.leaderTurns>0 && <div>优先挑战榜首 {number(proof.leaderTurns)} 次。低分分支保留用于后续名次。</div>}
+        {proof.rearBondHits>0 && <div>复用相同后排羁绊子问题 {number(proof.rearBondHits)} 次。{result.rearCatalog?.frontOnly ? "相同前排共享战斗结论。" : "后排变化仍核对战斗。"}</div>}
+        {proof.doubleHelperTurns>0 && <div>双重命中且队友实际帮得上忙的调度 {number(proof.doubleHelperTurns)} 次。</div>}
+        {proof.matchupTurns>0 && <div>完整搜索按关底相性调度 {proof.matchupTurns} 次，其中前排可选克制且宝具特攻的有 {proof.doubleTurns??0} 次。调度次数不代表已排除的队伍数。</div>}
+        {!proof.practical && proof.hands && !proof.priority && proof.waitMs!=null && <div>快搜与完整证明并行。目标名次已 {Math.floor(proof.idleMs/1000)} 秒未提高。按当前差距，连续 {proof.waitMs/1000} 秒未提高后优先证明。</div>}
+        {proof.priority && <div>已{proof.priorityMs!=null?'在第 '+(proof.priorityMs/1000).toFixed(1)+' 秒':''}进入证明优先阶段。仍会分时快搜和复核操作。</div>}
+        {proof.exactShare != null && <div>当前计划用于精确搜索的比例 {percent(100 * proof.exactShare)}</div>}
+        <div>已启动 {number(proof.slices)} 段搜索 · {number(proof.nodes)} 个操作节点 · 已穷尽 {number(proof.exhausted)} 个固定配置 · 异常未决 {number(proof.unknown)} 个 · 已完成 {number(proof.closed)} 个前排与培养组合的检查</div>
+        <div class="small muted">按本次合法首发顺序、允许的礼装及手动锁定、所选培养范围和战斗判定验证。证明限于引擎支持的操作和技能版本，每面一回合，不覆盖换人或补位。未决项仍保留在相应上界中，可能在未证明最优时结束。</div>
+      </div> : <p class="small muted">本次没有启用战斗模型的进一步验证。</p>}
+      <p class="small">{chosen[1]}的差距用时：分母是本榜开始时的纯羁绊最高值 {number(chosen[2].initialUpper)}。下表是从开始到第一次进入各范围的用时。</p>
+      <table>
+        <thead><tr><th>差距范围</th><th>榜首</th><th>前 {rank} 名全部</th>
+          {proof?.enabled && <th>{model} · 榜首</th>}{proof?.enabled && <th>{model} · 前 {rank} 名全部</th>}</tr></thead>
+        <tbody>{thresholds.map(n => <tr><td>≤ {n}%</td><td>{stamp(n, 'first')}</td><td>{stamp(n, 'all')}</td>
+          {proof?.enabled && <td>{stamp(n, 'first', true)}</td>}{proof?.enabled && <td>{stamp(n, 'all', true)}</td>}
+        </tr>)}</tbody>
+      </table>
+      <div>一般上界 {number(firstBound?.upper ?? current.remainingUpper)} · 差距 {number(firstBound?.gap)} 点（{percent(firstBound?.gapPercent)}）
+        {proof?.enabled && !proof.practical && <> · {model}上界 {number(firstBound?.npUpper ?? current.npRemainingUpper)} · 差距 {number(firstBound?.npGap)} 点（{percent(firstBound?.npGapPercent)}）</>}</div>
+      {result.checkpoint&&<div class="small">本机断点 {result.checkpoint.id} · 恢复 {result.checkpoint.restored} 条见证 · 复用 {result.checkpoint.reused} 次 · 继续 {result.checkpoint.continued} 个战斗输入</div>}
+      {stats.requestTiming&&<>
+        <div class="small">本次已用 {(stats.ms/1000).toFixed(1)} 秒 · {stats.budgetMs==null?'不限时':'剩余预算 '+(Math.max(0,stats.budgetMs-stats.ms)/1000).toFixed(1)+' 秒'} · {stats.firstPassMs==null?'暂无通过方案':(result.checkpoint?.restored?'恢复首条已保存方案 ':'首条可用方案 ')+(stats.firstPassMs/1000).toFixed(2)+' 秒'}</div>
+        <details><summary>战斗请求分项耗时 · 累计 {(stats.requestTiming.totalMs/1000).toFixed(2)} 秒</summary>
+          <p class="small">{stats.requestTiming.basis==='worker'?'按本次实际发给战斗进程的请求计时，含通信，不含排队、断点复用和羁绊计算。':'按本次请求响应时间计时，含等待。'}并行请求分别累计，所以总和可超过实际用时。一次请求可只处理一个分片，续算出结论后将先前分片一并归类。请求数不能当作队伍数，快搜耗时也不能预测证明还需多久。</p>
+          <table><thead><tr><th>本次请求结果</th><th>次数</th><th>累计秒</th></tr></thead><tbody>
+            {Object.entries({probe:'能力探测',bound:'数学约束快速排除',exhausted:'穷尽后排除',pass:'完整复核通过',hint:'找到打法提示',miss:'快搜未找到，仍未决',pending:'已算分片，尚无结论',unknown:'未决或超时',error:'请求出错',active:'进行中或停止时尚未返回'}).map(([k,label])=>{
+              const row=stats.requestTiming.byOutcome[k];
+              return row&&<tr key={k}><td>{label}</td><td>{number(row.count)}</td><td>{(row.ms/1000).toFixed(3)}</td></tr>;
+            })}
+          </tbody></table>
+        </details>
+      </>}
+      {proof.recent?.length>0&&<details><summary>搜索记录 · 最近 {proof.recent.length} 条</summary>
+        <p>待派发经验任务 {proof.expertPending}。提名不代表已验证。以下分项按工作进程累计秒数，可能超过实际经过时间。</p>
+        <p>{['新组合','换搭档','手牌复核','证明'].map((k,i)=>k+' '+Math.round((proof.workerMs?.[i]??0)/1000)).join(' · ')}</p>
+        {[...proof.recent].reverse().map(x=><div class="small">{Math.floor(x.ms/1000)} 秒 · {x.stage} {x.why} {(x.ids??[]).filter(Boolean).map(id=>name(data,id)).join(' / ')} {x.support?'助战 '+name(data,x.support):''} {x.mc?'御主礼装 '+(data.mysticCodes?.[x.mc]?.cn??x.mc):''} {x.cleared!=null?'通过 '+x.cleared+' 面':''} {x.status} {x.count!=null?'新增 '+x.count+' 组':''}</div>)}
+      </details>}
+      {result.rearCatalog&&<details><summary>后排影响与本关机制</summary>
+        <p>{result.rearCatalog.frontOnly?'只模拟前三格。后排从者和礼装参与编队与羁绊计算，所有战斗效果均忽略。':'这份旧结果按实际六格模拟。'}</p>
+        <pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify({questMechanics:result.rearCatalog.questMechanics,examples:result.rearCatalog.examples,reasons:result.rearCatalog.reasons},null,2)}</pre>
+      </details>}
+    </details>
+    {autoCfg?.on && run.account && <div class="auto-status row gap wrap">
+      <b>自动精细降配</b>
+      <span>{auto ? (auto.done ? '前 ' + auto.list.length + ' 名已做完' : auto.stopped ? '已停止，做完的保留' : '正在做第 ' + (auto.at + 1) + ' 名（共 ' + auto.list.length + ' 名）')
+        : busy ? '主搜索结束后开始' : stats.stopReason === 'cancelled' || run.interrupted ? '主搜索是中途停止的，没有自动开始' : ''}</span>
+      {autoBusy && <button onClick={stopAuto}>停止自动降配</button>}
+      {!auto && !busy && <button onClick={runAuto}>现在开始（前 {autoCount} 名）</button>}
+    </div>}
+    {attached.length>0&&<details class="side-results"><summary>本次搜索的降配与打法任务（{attached.length}）</summary>
+      <p>按启动时的队伍保留。名次变化或停止主搜索后仍可查看。开始另一轮搜索或关闭窗口前，请先保存需要的结果。</p>
+      {attached.map((e,i)=><Plan {...extraProps} key={'side'+i} e={e} index={i} archived attached/>)}
+    </details>}
+    {placed.above.length > 0 && <ExtraPlans key={chosen[0] + tier + 'above'} title="比第 1 名羁绊还高、但没占名次的" list={placed.above} {...extraProps} />}
+    {current.results.map((e, i) => <Fragment key={chosen[0] + tier + e.key}>
+      <Plan run={run} busy={busy} onFavorite={onFavorite} key={chosen[0] + tier + e.key} data={data} e={e} index={i} params={params}
+        bound={current.rankBounds[i]} autoBusy={autoBusy} queued={autoBusy && auto.list.indexOf(e) > auto.at} />
+      {placed.between[i].length > 0 && <ExtraPlans key={chosen[0] + tier + 'gap' + i}
+        title={i + 1 < current.results.length ? '第 ' + (i + 1) + ' 名和第 ' + (i + 2) + ' 名之间' : '第 ' + (i + 1) + ' 名之后（羁绊不低于第 ' + (i + 1) + ' 名）'}
+        list={placed.between[i]} {...extraProps} />}
+    </Fragment>)}
+    {result.verifiedArchive ? (placed.below.length > 0
+      ? <ExtraPlans key={chosen[0] + tier + 'below'} title={'比第 ' + current.results.length + ' 名更低的'} list={placed.below} {...extraProps} />
+      : null)
+      : !!result.verifiedCount && <p class="small muted">各榜合计已记录 {result.verifiedCount} 套已验证配置。停止或完成后按前排组合归档，同组不重复占名次。</p>}
   </div>;
 }
 
@@ -599,36 +809,141 @@ function EventSkills({data,rows}) {
   </details>;
 }
 
-function Plan({data,e:best,index,params,run,busy,onFavorite}){
+// 搜索途中已经验证过、但没占名次的方案：羁绊不低于榜上最后一名的，按羁绊插在名次之间（placeArchive），
+// 每个空当一个可以展开的框；比最后一名还低的放在最下面。只是显示，不改名次和证明。搜索结束或停止后才有。
+function ExtraPlans({title,list,open:initial=false,...props}){
+  const [open,setOpen]=useState(initial),[page,setPage]=useState(0);
+  const size=10, last=Math.max(0,Math.ceil(list.length/size)-1), p=Math.min(last,page);
+  const range=list.length?number(list.at(-1).bond)+(list.at(-1).bond===list[0].bond?'':' – '+number(list[0].bond)):'';
+  return <details class="between" open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary>{title} · 另外 {list.length} 组已验证记录（羁绊 {range}）
+      <Help>搜索途中已经打仗验证过、能过关的方案，但没有占名次：多半是和某个名次属于同一套前排（同一组）的其他后排、礼装、魔术礼装或打法。
+        序号不是名次，也没有证明它们之间的先后。同分的方案只列出搜索中验证过的，不保证列全。</Help></summary>
+    {open&&<>
+      {last>0&&<div class="row gap"><button disabled={!p} onClick={()=>setPage(p-1)}>上一页</button> {p+1} / {last+1} <button disabled={p===last} onClick={()=>setPage(p+1)}>下一页</button></div>}
+      {list.slice(p*size,p*size+size).map((e,i)=><Plan {...props} key={e.archiveId} e={e} index={p*size+i} archived/>)}
+    </>}
+  </details>;
+}
+
+// 新实战计算的羁绊榜（SPEC 第 10 节 2026-12-10）：每一条用原来的结果区（Plan）显示，队伍、打法、培养、羁绊明细都和原来一样。
+function PracticalBoard({ data, p, busy, onFavorite }) {
+  // 新算法只模拟前排三人：后排换人、换礼装不影响战斗（“后排可换成”按只模拟前排的方式显示）
+  const run = { ...p.ctx, result: { quest: p.quest, rearCatalog: { frontOnly: true } } };
+  return <div class="battle-output">
+    <h3>羁绊榜（前 {p.boardSize} 名）{busy ? ' · 计算中，名次会更新' : ''}</h3>
+    <p class="muted small">下面的结果用的是开始计算时的设置。改了条件请重新计算。</p>
+    {p.board.length ? p.board.map((e, i) => <Plan key={e.key} run={run} busy={busy} onFavorite={onFavorite} data={data} e={e} index={i}
+      params={p.quest?.battleOptions} />) : <p class="muted">还没有按最弱牌规则通过的编成</p>}
+  </div>;
+}
+
+// 一条实战结果（SPEC 第 10 节 2026-12-07 的改版）：头部一行看名次、羁绊和状态；
+// 下面依次是队伍、打法、培养；羁绊明细、助战配置和战斗记录收在最后。
+function Plan({data,e:best,index,params,run,busy,onFavorite,archived=false,bound,queued=false,autoBusy=false,attached=false}){
   const [pick,setPick]=useState(0);
   const choices=[best,...(best.alternatives??[])];
   const e=choices[pick]??best;
   const {alternatives,...entry}=e;
   const support = e.support || e.layout.find(c => c?.kind === 'support')?.id;
-  return <details open={index === 0}>
-    <summary>第 {index + 1} 名 · 羁绊 {number(best.bond)}{best.totalBond != null && '（全队 ' + number(best.totalBond) + '）'} · {e.supFront ? '借 ' + name(data, support) + ' 首发' : e.supportRole==='verifiedRear'?'助战后排 · '+name(data,support):'助战后排，需匹配礼装'}</summary>
-    {choices.length>1&&<label>已验证配置 <select value={pick} onChange={x=>{setPick(+x.currentTarget.value)}}>
-      {choices.map((v,j)=><option value={j}>{j?'替代 '+j:'组内最佳'} · {v.bond} · {v.mysticCode?.name??'无礼装'}</option>)}
-    </select></label>}
-    {onFavorite&&<button onClick={()=>onFavorite({entry,quest:run.result.quest,locks:run.locks,version:data.generatedAt})}>收藏这套阵容和策略</button>}
-    <ScoreDetails entry={entry}/>
-    <ol class="battle-team">{e.layout.map((c, i) => <li class={c?.kind === 'support' ? 'borrow' : ''}>
-      <b>{i + 1} 号 · {c?.kind === 'own' ? name(data, c.id) : c?.kind === 'support' ? '助战' + (support ? ' ' + name(data, support) : '') : '空位'}</b>
-      {params && i<3 && c && <div class="small">{params.manualEvent
-        ? '旧版手动活动加成 +'+(params.eventBonus?.[c.kind==='support'?support:c.id]??0)+'%'
-        : '额外加成 · '+(describeExtra(params.extraBuffs?.[c.kind==='support'?support:c.id]) || '无')}</div>}
-      <div class="small">{c?.ces?.filter((id, k) => k === 0 || id != null).map(id => ceLabel(data, id)).join(' / ')}</div>
-    </li>)}</ol>
-    <AppliedBuild build={e.supportBuild} data={data} />
-    <div>魔术礼装 {e.mysticCode?.name ?? '无'} {e.mysticCode && 'Lv.' + e.mysticCode.level}
-      {e.ownBondCeNp50 && ' · 己方冠位开局 NP 50%'}{e.supportBondCeNp50 && ' · 助战冠位开局 NP 50%'}</div>
-    <p>所选配置属于 {tierNames[e.lowestTier]}{e.lowestTier==='current'?'，无需新增培养。':run.result.trainingExpanded?'，还可单独检查最低投入。':'，常规预设已通过。'}{e.lowestTier!=='current'&&'素材和资格未核对，最低档及档内最低投入请查看精细降配。'}</p>
-    {e.training.map(t => <div>培养 {name(data, t.svtId)} · {t.changes.join('，')}</div>)}
-    <Trace trace={e.verification.trace}/>
-    {!busy&&run.account&&<TrainingRefine runLocal={runLocal} onFavorite={onFavorite} key={pick} data={data} account={run.account} entry={entry} quest={run.result.quest} training={run.settings.training} locks={run.locks}/>}
-    {e.verification.kind==='byHand' ? <ReplayHands key={pick} {...{data,entry,runLocal,busy}} account={run.account} quest={run.result.quest} locks={run.locks}/> : (e.verification.plan ?? []).map(w => <p>第 {w.wave} 面 · {w.skills.map(skillLabel).join('，') || '不开技能'}。
-      {w.enemyTarget != null && '放宝具前选敌方 ' + (w.enemyTarget + 1) + ' 号。'}
-      宝具顺序 {w.nps.map(i => i + 1).join(' → ')} 号。</p>)}
+  const st=useRefine(e);
+  const chip=refineChip(st,queued);
+  const byHand=e.verification.kind==='byHand';
+  // 新实战计算的结果：打法按最弱牌规则写成简明打法（SPEC 第 10 节 2026-12-10）。最弱的牌都能打过，就是覆盖 100%
+  const weakHand=e.verification.kind==='practical';
+  // 纹章不算培养（SPEC 第 10 节 2026-12-07）：只调整了纹章的，写“无需培养，只需调整纹章”
+  const codesOnly=e.lowestTier!=='current'&&(e.currentTeam&&e.battleTeam?onlyCodes(e.currentTeam,e.battleTeam):
+    e.training.length>0&&e.training.every(t=>t.changes.every(c=>c.startsWith('纹章'))));
+  const proven=bound?.proven?'名次已证明':bound?.npProven?'名次在手牌模型内已证明':'';
+  const blocked=!run.account?'需要本机账号。':refineRunning()&&!st?.busy?'另一项降配进行中，请等该项结束。':'';
+  return <details class="plan" data-first={index===0&&!archived?"yes":undefined} open={index === 0 && !archived}>
+    <summary class="plan-head">
+      <span class="plan-rank">{attached ? '任务 '+(index+1) : archived ? '其他方案 '+(index+1) : '第 '+(index+1)+' 名'}</span>
+      <span class="plan-bond">{number(best.bond)}</span>
+      <span class="small muted">羁绊{best.totalBond != null && ' · 全队 ' + number(best.totalBond)}</span>
+      {e.fromReference && <span class="chip info">我的参考打法</span>}
+      {proven && <span class="chip ok">{proven}</span>}
+      {e.lowestTier==='current' ? <span class="chip ok">无需培养</span> : codesOnly ? <span class="chip ok">无需培养，只需调整纹章</span> : <span class="chip warn-chip">需要培养</span>}
+      {(byHand || weakHand) && <span class="chip info">发牌覆盖 {coverageLabel(e.verification)}</span>}
+      {!e.supFront && e.supportRole!=='verifiedRear' && <span class="chip warn-chip">助战在后排，需要匹配礼装</span>}
+      {st?.auditing&&<span class="chip info">打法审核中</span>}
+      {e.verification.playbook&&<span class="chip info">已有审核结果</span>}
+      {chip && <span class={'chip '+chip.cls}>{chip.text}</span>}
+    </summary>
+    {choices.length>1&&<Field label="已验证配置" help="同一套队伍还有别的魔术礼装或配置也验证通过，可以切换查看。">
+      <select value={pick} onChange={x=>{setPick(+x.currentTarget.value)}}>
+        {choices.map((v,j)=><option value={j}>{j?'替代 '+j:'组内最佳'} · {v.bond} · {mcName(data,v.mysticCode)||'无礼装'}</option>)}
+      </select></Field>}
+    <section class="plan-sec">
+      <h4>队伍</h4>
+      <BattleTeam data={data} e={e} support={support} params={params} />
+      <div class="plan-mc"><span class="muted">魔术礼装</span> {e.mysticCode ? <><MCName mc={e.mysticCode} data={data} /> Lv.{e.mysticCode.level}</> : '不带'}
+        {e.ownBondCeNp50 && <span class="chip info">己方冠位开局 NP 50%</span>}{e.supportBondCeNp50 && <span class="chip info">助战冠位开局 NP 50%</span>}</div>
+      {e.layout.slice(3).some(Boolean) && <RearSwaps key={pick} data={data} e={e} run={run} runLocal={runLocal} blocked={blocked} />}
+    </section>
+    <section class="plan-sec">
+      <h4>打法</h4>
+      {byHand ? <ReplayHands key={e.archiveId??pick} {...{data,entry,runLocal,busy}} taskEntry={e} account={run.account} quest={run.result.quest} locks={run.locks}/>
+        : weakHand ? <SimplePlan verification={e.verification} data={data} entry={e}/> : (e.verification.plan ?? []).map(w => <div class="playbook-rule">
+        <b>第 {w.wave} 面</b>
+        <SkillActions list={w.skills} team={fieldTeam(data, e)} mc={e.mysticCode} data={data} />
+        {w.enemyTarget != null && <span class="enemy-target" title={'放宝具前选敌方 ' + (w.enemyTarget + 1) + ' 号'}>敌{w.enemyTarget + 1}</span>}
+        <span class="cards">{w.nps.map((i, k) => <>{k > 0 && <span class="sep">→</span>}<NpIcon sv={fieldTeam(data, e)[i]} /></>)}</span>
+      </div>)}
+    </section>
+    <section class="plan-sec">
+      <h4>培养</h4>
+      <div class="row gap wrap">{e.lowestTier==='current' ? <span class="chip ok">无需培养：按账号现有练度就能过</span> : codesOnly ? <><span class="chip ok">无需培养，只需调整纹章</span>
+        <Help>纹章随时可以装卸，不算培养。下面列出要把哪个纹章装到哪张卡上。</Help></> : <><span class="chip warn-chip">需要培养</span>
+        <Help>这里写的是“按上限培养能通关”，不一定是最省的练法。要看最省的几种练法，用下面的精细降配。素材和开孔条件没有核对。</Help></>}</div>
+      {e.training.map(t => <div class="row gap wrap small"><b>{name(data, t.svtId)}</b>{t.changes.map(c=><span class="chip up">{c}</span>)}</div>)}
+      {run.account&&(weakHand
+        // 新实战计算的结果：新的精细降配（只降 ATK 和追加技能，SPEC 第 10 节 2026-12-10）
+        ? <PracticalRefine key={e.key} data={data} entry={entry} quest={run.result.quest} account={run.account} runLocal={runLocal} blocked={blocked} keepFreeGB={run.settings?.keepFreeGB}
+            extra={<CeFloors data={data} entry={entry} quest={run.result.quest} locks={run.locks} account={run.account} runLocal={runLocal} blocked={blocked} searchSettings={run.searchSettings} restr={run.restr}/>}/>
+        : <TrainingRefine refineKey={e} runLocal={runLocal} onFavorite={onFavorite} key={e.archiveId??pick} data={data} account={run.account} entry={entry} quest={run.result.quest} training={run.settings.training} locks={run.locks} blocked={blocked} searchSettings={run.searchSettings} restr={run.restr}/>)}
+    </section>
+    <div class="plan-folds">
+      <ScoreDetails entry={entry}/>
+      <AppliedBuild build={e.supportBuild} data={data} />
+      <Trace trace={e.verification.trace} title="战斗记录（代表发牌的逐面结算）"/>
+    </div>
+    {onFavorite&&<div class="row gap"><button onClick={()=>onFavorite({entry,quest:run.result.quest,locks:run.locks,version:data.generatedAt})}>收藏这套队伍和打法</button></div>}
   </details>;
+}
+
+// 实战结果的六格：和仅羁绊结果一样显示头像，礼装名可以悬停看卡面（SPEC 第 10 节 2026-12-07）。
+// 定义在 Plan 外面，避免每次渲染重建（见 AGENTS.md）。
+export function BattleTeam({ data, e, support, params }) {
+  const svById = (id) => data.servants.find((s) => s.id === id);
+  const ceById = (id) => data.ces.find((c) => c.id === id);
+  const cell = (c, i) => {
+    if (!c) return <div class="cell empty"><span class="muted small">空</span></div>;
+    const isSup = c.kind === 'support';
+    const id = isSup ? support : c.id;
+    const sv = svById(id);
+    return <div class={'cell ' + (isSup ? 'support' : 'own')}>
+      <div class="row gap">
+        <Face sv={sv} size={44} />
+        <div>
+          <b>{sv ? svtName(sv) : isSup ? '助战' : '—'}</b>
+          <div class="muted small">{isSup ? '助战' : 'cost ' + (sv?.cost ?? '?')}</div>
+        </div>
+      </div>
+      {(c.ces ?? []).map((ce, k) => (k === 0 || ce != null) && <div class="ce-line small">
+        {k === 1 && <span class="muted">报酬位：</span>}
+        {ce != null && ceById(ce) ? <CEName ce={ceById(ce)} /> : <span class="muted">{ce != null ? ceLabel(data, ce) : '不带礼装'}</span>}
+      </div>)}
+      {params && i < 3 && <div class="muted small">{params.manualEvent
+        ? '旧版手动活动加成 +' + (params.eventBonus?.[id] ?? 0) + '%'
+        : '额外加成 · ' + (describeExtra(params.extraBuffs?.[id]) || '无')}</div>}
+    </div>;
+  };
+  return <div class="grid6 result">
+    <div class="row-label">前排</div>
+    {e.layout.slice(0, 3).map((c, i) => cell(c, i))}
+    <div class="row-label">后排</div>
+    {e.layout.slice(3, 6).map((c, i) => cell(c, i + 3))}
+  </div>;
 }
 

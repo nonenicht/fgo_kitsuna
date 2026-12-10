@@ -1,9 +1,9 @@
 import { grandLabel } from '../core/input.js';
 import { useState } from 'preact/hooks';
-import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className } from './common.jsx';
+import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className, questEvent } from './common.jsx';
 import { isOwnedSvt, svtAllowed, activeGrand, isExGrand } from '../core/input.js';
 import { phaseOf } from '../core/quest.js';
-import { QuestBrowser, questStatus, questName, warName, spotName } from './quests.jsx';
+import { QuestBrowser, questStatus, questName, warName, warLabel, spotName } from './quests.jsx';
 
 // ---------------------------------------------------------------- 关卡选择
 // 常用的（白纸化地球、冠位战）用下拉框；其余的用搜索框或“浏览全部关卡”
@@ -50,7 +50,7 @@ export function QuestPicker({ data, value, phase, onChange }) {
       </div>
       {q && (
         <div class="muted small">
-          #{q.id} · {q.cn ?? q.jp}{q.cn && `（${q.jp}）`} · {warName(data, q.w)}{spotName(data, q.s) && ` · ${spotName(data, q.s)}`}
+          #{q.id} · {q.cn ?? q.jp}{q.cn && `（${q.jp}）`} · {warLabel(data, q.w)}{spotName(data, q.s) && ` · ${spotName(data, q.s)}`}
           {' · '}基础羁绊 <b>{ph[1]}</b>{q.ap ? ` · ${q.ap} AP` : ''} · <span class={st.open ? '' : 'warn'}>{st.text}</span>
           {q.kind === 'grand' && ' · 冠位戴冠戦：己方冠位从者多一个报酬提升位'}
           {q.ph.length > 1 && (
@@ -134,10 +134,12 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
             const v = e.currentTarget.value;
             if (v === 'empty') setCell(i, null);
             else if (v === 'support') setCell(i, { kind: 'support', ces: ['auto', 'auto'] });
+            else if (v === 'ownAny') setPicker({ type: 'ce', cell: i, slot: 0, any: true });
             else setPicker({ type: 'svt', cell: i });
           }}>
             <option value="empty">留空（程序填）</option>
             <option value="own">指定己方从者</option>
+            <option value="ownAny">己方从者（程序选）+ 指定礼装</option>
             <option value="support" disabled={hasSupport && mode !== 'support'}>助战位</option>
           </select>
         </div>
@@ -162,6 +164,12 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
               <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 1 })}>报酬提升位：{ceLabel(data, c.ces?.[1])}</button>
             )}
             {grandQuest && sv.id===grandId && copyPicker(c,i,1)}
+          </div>
+        )}
+        {mode === 'ownAny' && (
+          <div class="cell-body">
+            <div class="muted small">程序从己方从者里选一位站这一格，带下面这张礼装</div>
+            <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: 0, any: true })}>礼装：{ceLabel(data, c.ces?.[0])}</button>
           </div>
         )}
         {mode === 'support' && (
@@ -194,8 +202,11 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
           onClose={() => setPicker(null)} />
       )}
       {picker?.type === 'ce' && (
-        <CEPickerModal data={data} title={picker.support ? '助战礼装' : picker.slot === 1 ? '报酬提升位礼装' : '礼装'}
+        <CEPickerModal data={data} title={picker.support ? '助战礼装' : picker.slot === 1 ? '报酬提升位礼装' : picker.any ? '这一格的礼装（从者由程序选）' : '礼装'} owned={picker.support ? null : account?.ces ?? null} eventId={questEvent(data, quest)}
+          allowAuto={!picker.any}
           onPick={v=>{
+            // 程序选从者的格子：只记礼装，从者留给程序
+            if(picker.any){setCell(picker.cell,{kind:'ownAny',ces:[v,null]});return;}
             const c=cells[picker.cell],ces=[...(c.ces??['auto','auto'])],copyIndex=[...(c.copyIndex??[])];
             if(ces[picker.slot]!==v)copyIndex[picker.slot]=null;
             ces[picker.slot]=v;

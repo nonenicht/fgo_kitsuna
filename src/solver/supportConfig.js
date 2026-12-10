@@ -76,7 +76,7 @@ export function createSupportConfig(locks = {}, { grandQuest, supports, data, su
         case 'lv': result.lv = integer(v, p, 1, 120); break;
         case 'tdLv': result.tdLv = integer(v, p, 1, 5); break;
         case 'atkFou':
-        case 'hpFou': result[key] = integer(v, p, 0, 2000); break;
+        case 'hpFou': result[key] = integer(v, p, 0, 3000); break;
         case 'skillLvs': result.skillLvs = array(v, p, 3, 3, (n, k) => integer(n, k, 1, 10)); break;
         case 'appendLvs': result.appendLvs = array(v, p, 5, 5, (n, k) => integer(n, k, 0, 10)); break;
         case 'cardStrengthens':

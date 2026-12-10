@@ -1,5 +1,5 @@
 // 引擎进程池（只在 Node / 客户端后台用）：开 K 个常驻的引擎（kitsuna-engine --serve），每个只载入一次数据，
-// 请求排队，谁空闲谁算。一个引擎约占 700 MB 内存，K 默认 2。
+// 请求排队，谁空闲谁算。一个引擎实测占 270–310 MB 内存（SPEC 第 10 节 2026-12-09），K 默认 2。
 import { workerClock } from './requestTiming.js';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -17,17 +17,18 @@ export class EnginePool {
     this.stats = { requests: 0, ms: 0 };
   }
 
-  async start() {
+  async start(count=this.o.workers) {
     const ready = [];
-    for (let k = 0; k < this.o.workers; k++) {
-      const proc = spawn(this.o.exe, ['--serve', this.o.dataDir, this.o.cacheDir], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-      const w = { proc, busy: null, pending: new Map() };
+    for (let k = 0; k < count; k++) {
+      // prefix：放在 --serve 前面的参数（测试用 node 跑假引擎时给脚本路径）
+      const proc = spawn(this.o.exe, [...(this.o.prefix ?? []), '--serve', this.o.dataDir, this.o.cacheDir], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const w = { proc, ready:false, busy: null, pending: new Map() };
       const lines = createInterface({ input: proc.stdout });
       let resolveReady;
       ready.push(new Promise((r, reject) => {
         resolveReady = r;
         const fail = (error) => {
-          if (this.stopping) return;
+          if (this.stopping || w.retiring) return; // 主动关掉的引擎退出不算出错
           this.failure ??= error;
           reject(error);
           // 进程异常退出时唤醒等待中的请求，避免搜索永远等不到这一批结果。
@@ -46,7 +47,7 @@ export class EnginePool {
           return;
         }
         if (msg.ready) {
-          resolveReady(msg);
+          w.ready=true;resolveReady(msg);this.#pump();
           return;
         }
         const p = w.pending.get(msg.id);
@@ -57,6 +58,7 @@ export class EnginePool {
         this.stats.ms += Date.now() - p.t0;
         p.finish?.(msg);
         p.resolve(msg);
+        if (w.retiring) this.#close(w);
         this.#pump();
       });
       proc.stderr.on('data', () => {}); // 引擎的调试输出不要
@@ -79,9 +81,30 @@ export class EnginePool {
     });
   }
 
+  /**
+   * 关掉一个引擎（空闲内存不够时用，SPEC 第 10 节 2026-12-10）：有空闲的马上关；都在忙就挑一个，
+   * 等它手上这个请求做完再关。要关的不再接新请求，它退出也不算引擎出错。至少留 1 个。
+   * 返回它真正退出时兑现的 Promise（true）；只剩 1 个时不关，返回 false。
+   */
+  retire() {
+    const live = this.workers.filter((w) => !w.retiring);
+    if (live.length <= 1) return Promise.resolve(false);
+    const w = live.find((x) => !x.busy) ?? live.at(-1);
+    w.retiring = true;
+    const gone = new Promise((resolve) => w.proc.once('exit', () => resolve(true)));
+    if (!w.busy) this.#close(w);
+    return gone;
+  }
+
+  #close(w) {
+    this.workers = this.workers.filter((x) => x !== w);
+    w.proc.stdin.end();
+    w.proc.kill();
+  }
+
   #pump() {
     for (const w of this.workers) {
-      if (w.busy || !this.queue.length) continue;
+      if (!w.ready || w.busy || w.retiring || !this.queue.length) continue;
       const job = this.queue.shift();
       w.busy = job;
       w.pending.set(job.req.id, { resolve: job.resolve, t0: Date.now(), finish: job.req[workerClock]?.() });

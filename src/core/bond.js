@@ -55,6 +55,12 @@ export function evaluateLayout(inp, layout) {
   if (cells.filter((c) => c?.kind === 'support').length > 1) problems.push('助战多于 1 个');
   if (own.length > (inp.maxOwn ?? 5)) problems.push(`己方从者超过 ${inp.maxOwn} 骑`);
   if (inp.supportRow && supportRow && supportRow !== inp.supportRow) problems.push(`助战必须在${inp.supportRow === 'front' ? '前' : '后'}排`);
+  // 程序选从者、礼装指定的格子（inp.cells 里 kind 'ownAny'）：编队这一格必须是己方从者，普通礼装位是指定的礼装
+  (inp.cells ?? []).forEach((want, i) => {
+    if (want?.kind !== 'ownAny') return;
+    const got = cells[i];
+    if (got?.kind !== 'own' || (got.ces?.[0] ?? null) !== (want.ces?.[0] ?? null)) problems.push(`第 ${i + 1} 格要放己方从者并带指定礼装`);
+  });
 
   // 所有生效的礼装效果：[{eff, wearer}]
   const effs = [];

@@ -16,6 +16,21 @@ const ask=async req=>{child.stdin.write(JSON.stringify({...base,...req})+'\n');r
 try{
   await read();
   const skills=[{svt:1,skill:2,choice:1},{svt:2,skill:1,tdChoice:1}];
+  // 指定脚本必须逐次兑现选择，包括编号 0。错误按钮不能悄悄换成第一项。
+  const trial=(steps,team=base.team)=>ask({mode:'suggestWaves',team,waveActors:[0],scriptsOnly:true,
+    schedules:[{steps:steps.map(s=>({wave:1,...s}))}],budgetSeconds:10});
+  const chosen=await trial([{owner:1,skill:2,choice:1},{owner:2,skill:1,tdChoice:1}]);
+  assert.equal(chosen.status,'hint',JSON.stringify(chosen));
+  assert.deepEqual(chosen.plan[0].skills,skills);
+  for(const step of [{owner:1,skill:2,choice:999},{owner:2,skill:1,tdChoice:999}])
+    assert.equal((await trial([step])).status,'notFound');
+  const team=structuredClone(base.team);
+  team[1].svtId=2501100;
+  const button=choice=>trial([{owner:1,skill:0,choice}],team);
+  const first=await button(0);
+  assert.equal(first.status,'hint',JSON.stringify(first));
+  assert.equal(first.plan[0].skills[0].choice,0);
+  assert.equal((await button(1)).status,'notFound','星数不足时不能偷偷改用按钮 0');
   const hintPlan=[{wave:1,skills,nps:[0]}];
   const pass=await ask({mode:'certifyHands',hintPlan});
   assert.equal(pass.status,'pass',pass.error??pass.reason);

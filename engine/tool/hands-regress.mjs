@@ -31,6 +31,8 @@ try {
   assert.equal((await ask({...req,cursor:r.cursor,options:{...options,random:1100}})).status,'unknown');
   assert.equal((await ask({...req,cursor:r.cursor,options:{...options,probability:80}})).status,'unknown');
   assert.equal((await ask({...req,cursor:{...r.cursor,totalNodes:99}})).status,'unknown');
+  assert.equal((await ask({...req,cursor:r.cursor,hardHand:[0,1,2,3,4]})).status,'unknown');
+  assert.equal((await ask({...req,cursor:r.cursor,finishCards:true})).status,'unknown');
   let audited = false;
   for(let i=0;r.status==='pending' && i<50;i++){
     const prev = r;
@@ -58,6 +60,48 @@ try {
     const broken = structuredClone(s);
     mutate(broken.branches[0]);
     assert.equal((await replay(broken)).status,'unknown');
+  }
+  // 打法审核（auditPolicy，SPEC 第 10 节 2026-12-07）：只给界面显示打法用，不参与证明。
+  // 原策略 100% 零失败；改坏的分支逐个报出并按 0 计，不中断；同一份改坏的策略用严格重放仍然整体报错。
+  const auditOk = await ask({mode:'auditPolicy',strategy:s});
+  assert.equal(auditOk.status,'audit',auditOk.error);
+  assert.deepEqual(auditOk.coverageFraction,['1','1']);
+  assert.equal(auditOk.failureCount,0);
+  assert.equal(auditOk.replayVerified,false);
+  const marked = structuredClone(s);
+  marked.branches.forEach((b,i)=>b.tag='t'+i);
+  let lost = 0;
+  for(const b of marked.branches.slice(0,2)){
+    // 不放宝具，只出三张普通卡：清不了场
+    b.cards = b.hand.slice(0,3).map(id=>({svt:Math.floor(id/5),card:id%5}));
+    lost += b.ways;
+  }
+  const auditBad = await ask({mode:'auditPolicy',strategy:marked});
+  assert.equal(auditBad.status,'audit',auditBad.error);
+  assert.equal(auditBad.failureCount,2);
+  assert.deepEqual(auditBad.failures.map(f=>f.tag).sort(),['t0','t1']);
+  assert.ok(Math.abs(auditBad.coveragePercent-100*(3003-lost)/3003)<1e-9);
+  // 每一手牌都有自己的检查结果：通关的手牌报出这手牌里效果相同（同样通关）的全部出法，其中一定有它自己的出法
+  const infos = Object.entries(auditBad.branchInfo);
+  assert.equal(infos.length,marked.branches.length);
+  for(const [tag,x] of infos){
+    if(['t0','t1'].includes(tag)){ assert.equal(x.cleared,false); assert.equal(x.ok,undefined); continue; }
+    const b = marked.branches[+tag.slice(1)];
+    const own = b.cards.filter(c=>c.np==null).map(c=>c.svt*5+c.card);
+    assert.ok(x.cleared && x.win && x.k===own.length && x.n>=x.ok.length && x.ok.length>=1,tag);
+    assert.ok(x.ok.every(t=>t.length===own.length && t.every(id=>b.hand.includes(id))),tag);
+  }
+  assert.equal((await replay(marked)).status,'unknown');
+  // 打完状态不同的出法试算（equivSeconds）只能往 ok 里加出法：失败清单、覆盖率和每手牌原有的 ok 都不变
+  const auditEquiv = await ask({mode:'auditPolicy',strategy:marked,equivSeconds:5});
+  assert.equal(auditEquiv.status,'audit',auditEquiv.error);
+  assert.equal(auditEquiv.failureCount,2);
+  assert.deepEqual(auditEquiv.failures.map(f=>f.tag).sort(),['t0','t1']);
+  assert.deepEqual(auditEquiv.coverageFraction,auditBad.coverageFraction);
+  assert.ok(auditEquiv.equivalence && typeof auditEquiv.equivalence.states==='number');
+  for(const [tag,x] of Object.entries(auditBad.branchInfo)){
+    const y = auditEquiv.branchInfo[tag];
+    for(const t of x.ok??[]) assert.ok(y.ok.some(u=>u.join()===t.join()),tag);
   }
   const partial = structuredClone(s);
   delete partial.universal;
@@ -87,31 +131,32 @@ try {
   assert.equal(draw.forced,true);
   assert.equal(draw.totalWays,1);
   assert.deepEqual([...draw.branches[0].hand].sort((a,b)=>a-b),[5,6,7,8,9]);
-  // 魔术协会制服重洗后再次观测，再决定强制出牌。禁止在看到新牌前选后续动作。
+  // 现行约定忽略随机洗牌的重发效果。确定强制五张仍需分段并重放。
+  const replayDraw=strategy=>ask({...settings,mode:'replayHands',strategy});
+  const mixed={...settings,mode:'certifyHands',budgetSeconds:25,
+    hintPlan:[{wave:1,skills:[...tree.branches[0].skills,...draw.branches[0].skills],nps:[1]}]};
+  for(const finishCards of [true,false]){
+    const result=await ask({...mixed,finishCards});
+    assert.equal(result.status,'pass',result.error||result.reason||result.status);
+    assert.equal((await replayDraw(result.strategy)).status,'pass');
+  }
+  // 随机洗牌不能伪造第二次观测。相同技能不改变手牌时仍可继续执行。
   const shuffled=structuredClone(tree);
   shuffled.nodes.shuffle={wave:1,totalWays:3003,resetDeck:true,coveragePercent:100,branches:tree.branches};
   shuffled.branches=tree.branches.map(({hand,ways})=>({hand,ways,skills:[{mc:2}],redrawId:'shuffle'}));
-  const replayDraw=strategy=>ask({...settings,mode:'replayHands',strategy});
-  const redrawn=await replayDraw(shuffled);
-  assert.equal(redrawn.status,'pass',redrawn.error);
-  const missing=structuredClone(shuffled);
-  missing.nodes.shuffle.branches.pop();
+  assert.equal((await replayDraw(shuffled)).status,'unknown');
+  const missing=structuredClone(tree);
+  missing.nodes[missing.branches[0].redrawId].branches=[];
   assert.equal((await replayDraw(missing)).status,'unknown');
-
-
-  // 两次观测牌的覆盖率必须按路径相乘。每层都超过 95% 不足以证明整场达标。
-  function trim(node,goal) {
+  // 直接对整场分支的权重做边界检查。
+  for(const [goal,status] of [[0.96,'pass'],[0.94,'unknown']]){
+    const strategy=structuredClone(s);delete strategy.universal;
     let kept=3003;
-    while(kept-node.branches[0].ways>=goal*3003) kept-=node.branches.shift().ways;
-    node.coveragePercent=100*kept/3003;
-    return kept/3003;
-  }
-  for(const [goal,status] of [[0.98,'pass'],[0.96,'unknown']]){
-    const strategy=structuredClone(shuffled);
-    strategy.coveragePercent=100*trim(strategy,goal)*trim(strategy.nodes.shuffle,goal);
-    const result=await ask({...settings,mode:'replayHands',strategy,options:{...settings.options,coverage:95}});
+    while(kept-strategy.branches[0].ways>=goal*3003)kept-=strategy.branches.shift().ways;
+    strategy.coveragePercent=100*kept/3003;
+    const result=await replay(strategy,95);
     assert.equal(result.status,status,result.error);
-    if(status==='pass') assert.ok(Math.abs(result.coveragePercent-strategy.coveragePercent)<1e-9);
+    if(status==='pass')assert.ok(Math.abs(result.coveragePercent-strategy.coveragePercent)<1e-9);
   }
   console.log('手牌验证、覆盖率和断点恢复通过，共 '+id+' 个请求');
 } finally {

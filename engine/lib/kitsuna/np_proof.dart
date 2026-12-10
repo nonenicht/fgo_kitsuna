@@ -73,8 +73,8 @@ Future<Map<String, dynamic>> proveNp(
     _ProofNode? parent;
     List<int>? sibling;
     while (path != null) {
-      if (clock.elapsed >= initial.budget ||
-          (maxNodes != null && nodes >= maxNodes)) {
+      if ((nodes > 0 || initial.budget == Duration.zero) && !(request['exactRecovery'] == true && request['uninterrupted'] == true) &&
+          (clock.elapsed >= initial.budget || (maxNodes != null && nodes >= maxNodes))) {
         return result('pending', {
           'cursor': {
             'path': path,

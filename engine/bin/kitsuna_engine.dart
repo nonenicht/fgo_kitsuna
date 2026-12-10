@@ -13,6 +13,7 @@ import 'package:chaldea/app/battle/models/battle.dart' show BattleData;
 import 'package:chaldea/app/tools/gamedata_loader.dart';
 import 'package:chaldea/kitsuna/api.dart';
 import 'package:chaldea/kitsuna/math_bound.dart';
+import 'package:chaldea/kitsuna/plan_check.dart';
 import 'package:chaldea/kitsuna/rear_catalog.dart';
 import 'package:chaldea/kitsuna/verifier.dart';
 import 'package:chaldea/models/models.dart';
@@ -85,7 +86,7 @@ Future<void> main(List<String> args) async {
       exit(0);
     }
     final battle = await startBattle(quest, req['team'] as List, req['mysticCode'], options: req['options']);
-    if (const {'suggestWaves','proveNp','boundNp','proveHands','certifyHands','replayHands','traceHands'}.contains(req['mode'])) {
+    if (const {'suggestWaves','proveNp','boundNp','proveHands','certifyHands','replayHands','traceHands','auditPolicy'}.contains(req['mode'])) {
       final result = await _proof(req, quest, battle);
       stdout.writeln(jsonEncode({'ok': true, 'loadMs': loadMs, ...result}));
       await stdout.flush();
@@ -177,7 +178,7 @@ Future<void> serve(List<String> args) async {
   final sw = Stopwatch()..start();
   ApiCacheManager.cacheDir = args.length > 1 ? args[1] : null;
   db.gameData = GameDataLoader.instance.loadFromDir(args[0]);
-  stdout.writeln(jsonEncode({'ready': true, 'replayProtocol': 1, 'fastTrial': true, 'proveNp': 1, 'proveHands': 1, 'boundNp': 1, 'manualEvent':1, 'extraBuffs':1, 'suggestWaves':1,'rearTeam':1,'battleForms':1,'probability':1,'pointBuffs':1,'repeatSkills':1,'enemyVariants':1,'fieldAi':1,'fieldReleases':1,'traceHands':1, 'loadMs': sw.elapsedMilliseconds}));
+  stdout.writeln(jsonEncode({'ready': true, 'replayProtocol': 1, 'fastTrial': true, 'proveNp': 1, 'proveHands': 1, 'boundNp': 1, 'manualEvent':1, 'extraBuffs':1, 'suggestWaves':1,'rearTeam':1,'battleForms':1,'probability':1,'pointBuffs':1,'repeatSkills':1,'enemyVariants':1,'fieldAi':1,'fieldReleases':1,'traceHands':1,'simpleRules':1,'auditPolicy':1, 'loadMs': sw.elapsedMilliseconds}));
   final quests = <String, QuestPhase>{};
   await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
     if (line.trim().isEmpty) continue;
@@ -186,15 +187,29 @@ Future<void> serve(List<String> args) async {
     try {
       final req = jsonDecode(line) as Map<String, dynamic>;
       id = req['id'];
+      detailState = req['detail'] == true;
       final q = req['quest'] as Map;
       final key = jsonEncode([q['id'],q['phase']??1,q['enemyHash']]);
       final quest = quests[key] ??= await loadQuestPhase(q['id'], q['phase'] ?? 1,enemyHash:q['enemyHash']);
       if(req['mode']=='rearCatalog'){stdout.writeln(jsonEncode({'id':id,'ok':true,...await rearCatalog(quest,fieldReleases:req['options']?['fieldReleases'])}));continue;}
       final battle = await startBattle(quest, req['team'] as List, req['mysticCode'], options: req['options']);
-      if (const {'suggestWaves','proveNp','boundNp','proveHands','certifyHands','replayHands','traceHands'}.contains(req['mode'])) {
+      if (const {'suggestWaves','proveNp','boundNp','proveHands','certifyHands','replayHands','traceHands','auditPolicy'}.contains(req['mode'])) {
         out = {'id': id, 'ok': true, ...await _proof(req, quest, battle)};
       } else if (req['mode'] == 'probe') {
         out = {'id': id, 'ok': true, ...await probeDamage(battle)};
+      } else if (req['mode'] == 'probePair') {
+        out = {'id': id, 'ok': true, ...await probePair(battle)};
+      } else if (req['mode'] == 'planCheck') {
+        // 照方案打一遍（简化验证，见 lib/kitsuna/plan_check.dart）
+        out = {'id': id, 'ok': true, ...await planCheck(battle, req['plan'] as Map)};
+      } else if (req['mode'] == 'planSearch') {
+        // 在方案范围内找打法：逐个试“提前开”的技能（见 lib/kitsuna/plan_check.dart）
+        out = {'id': id, 'ok': true, ...await planSearch(battle, req['plan'] as Map)};
+      } else if (req['mode'] == 'script') {
+        // 按给定的操作一回合一回合打（和命令行的 turns 一样），用来独立重放
+        final played = <Map<String, dynamic>>[];
+        for (final t in req['turns'] as List) played.add(await playTurn(battle, t as Map));
+        out = {'id': id, 'ok': true, 'turns': played, 'battleWin': battle.isBattleWin};
       } else {
         final budget = Duration(milliseconds: (((req['budgetSeconds'] ?? 60) as num) * 1000).round());
         final warnings = inputWarnings(battle);

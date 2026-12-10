@@ -71,7 +71,7 @@ describe('助战配置', () => {
 
   it('拒绝越界、类型错误、未知字段与无效候选，避免默默回到默认配置', () => {
     for (const profile of [
-      null, [], { npLv: 2 }, { lv: 121 }, { tdLv: 0 }, { atkFou: 2001 }, { hpFou: -1 },
+      null, [], { npLv: 2 }, { lv: 121 }, { tdLv: 0 }, { atkFou: 3001 }, { hpFou: -1 },
       { skillLvs: [10, 10] }, { skillLvs: [0, 10, 10] }, { appendLvs: [1, 1, 1, 1, 11] },
       { classBoard: 'all' }, { grandBoard: [0] }, { grandStats: { byClass: {}, extra: true } },
       { grandStats: { byClass: { bad: {} } } }, { grandStats: { byClass: { 1: { 6: 1 } } } },

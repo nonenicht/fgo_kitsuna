@@ -66,6 +66,33 @@ describe('实战本机入口', () => {
     const lines = (await pending).text.trim().split('\n').map(s => JSON.parse(s));
     expect(lines.at(-1)).toEqual({ type: 'done', result: { stats: { stopReason: 'cancelled' } } });
   });
+  it('主搜索、降配和打法审核并行，同类排斥，停止主搜索不取消另外两项', async () => {
+    const plugin = localSolver();
+    const root = join(process.cwd(), 'tests/fixtures/local-solver');
+    const start = (body) => {
+      let ready;
+      const running = new Promise(resolve => { ready = resolve; });
+      const pending = request({ plugin, root, body: JSON.stringify(body), onWrite(data) {
+        if (JSON.parse(data).type === 'progress') ready();
+      } });
+      return { running, pending };
+    };
+    const main = start({ runToken: 'main' });
+    await main.running;
+    const side = start({ runToken: 'side', playbookRequest: {} });
+    await side.running;
+    const refine=start({runToken:"refine",refine:{}});await refine.running;
+    const busy = (body) => request({ plugin, root, body: JSON.stringify(body) });
+    expect((await busy({ runToken: 'main2' })).status).toBe(409);
+    expect((await busy({ runToken: 'side2', playbookRequest: {} })).status).toBe(409);
+    const stop = (runToken) => request({ plugin, root, url: '/stop', body: JSON.stringify({ runToken }) });
+    expect((await busy({runToken:'other',refine:{}})).status).toBe(409);
+    for(const [id,job] of [['main',main],['refine',refine],['side',side]]){
+      expect((await stop(id)).status).toBe(202);
+      const lines=(await job.pending).text.trim().split('\n').map(JSON.parse);
+      expect(lines.at(-1)).toEqual({type:'done',result:{stats:{stopReason:'cancelled'}}});
+    }
+  });
   it('通过独立进程返回输入错误，结果不可缓存', async () => {
     const r = await request({ remoteAddress: '::1' });
     expect(r.status).toBe(200);

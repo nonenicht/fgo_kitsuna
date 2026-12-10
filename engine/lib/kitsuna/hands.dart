@@ -79,6 +79,12 @@ Set<int> concentratedCards(
 
 // 对直接可选的技能，完整枚举原版按钮，并在 Laplace 实际请求选择时检查
 // 当时条件。未建模的间接选择、额外选择及随机分支只留下未决上界。
+class _SplitDraw implements Exception {
+  const _SplitDraw();
+  @override
+  String toString() => '技能触发换牌，需在新手牌节点继续';
+}
+
 class _IllegalChoice implements Exception {}
 
 class _Decisions {
@@ -139,7 +145,7 @@ class _Decisions {
       return null;
     };
     d.replaceMember = (_, __) async {
-      error = UnsupportedError('换人');
+      error = _IllegalChoice(); // 固定前排禁止实际换人
       return null;
     };
     b.delegate = d;
@@ -153,8 +159,10 @@ class _Decisions {
     return options[k.skillLv - 1].btn;
   }
 
-  static bool offersTd(BattleData b, _Move m) => info(b, m).skill!.functions
-      .any((f) => f.buffs.any((x) => x.type == BuffType.tdTypeChange));
+  static bool offersTd(BattleData b, _Move m) {
+    final k = info(b, m);
+    return anySkillFunctions(k.skill!, k.skillLv).any((f) => f.buffs.any((x) => x.type == BuffType.tdTypeChange));
+  }
   static Iterable<_Move> expand(BattleData b, _Move m) sync* {
     final options = buttons(b, m);
     final choices = options == null || options.isEmpty
@@ -180,6 +188,47 @@ class _HandGame {
   final Stopwatch time = Stopwatch()..start();
   int nodes = 0;
   bool checkBudget = false;
+  bool exactRecovery = false, uninterrupted = false;
+  // 审核打法（auditPolicy）：不为 null 时，打不过的发牌记在这里并按 0 计，不中断整场重放。
+  // 只用于审核界面归纳出的简化打法，不参与任何证明。
+  List<_J>? audit;
+  // 审核：每个分支的普通卡有没有真的打出去、三张卡凑成哪种卡链（按分支 tag）。
+  // 界面据此判断某一面补卡是否只要卡链类型一样就随便补（与 suffixKey 的等价条件一致）。
+  final auditInfo = <String, _J>{};
+  // 审核：从某个状态按某个出法打一回合的结果，只取决于“状态 + 出法”（出法里含暴击标记），和手里别的牌无关，
+  // 所以按这两样记忆。每手牌仍然各自检查自己能凑的全部补法，只是不重复模拟。
+  final simMemo = <String, _J>{};
+  final beforeDigest = Expando<String>();
+  // 审核：打完状态不同的出法，在时间预算内把后面的打法从那个状态重放一遍，
+  // 后面通关的比例不低于原出法时，也算效果相同（SPEC 第 10 节 2026-12-07）。
+  // dry = 正在做这种试算：不记失败、不再逐手检查补法，只算比例。equivDeadline 为 null 时不做。
+  bool dry = false;
+  DateTime? equivDeadline;
+  final dryChecked = <String, dynamic>{};
+  final altGroups = <String, Map<String, (List<List<int>>, _J)>>{};
+  final equivMemo = <String, _Prob>{};
+  static const maxAltPerBranch = 8;
+  // Only the separate reference request constrains actions. Ordinary proof
+  // requests never inherit this filter or any failure from the reference run.
+  List<_J>? reference;
+  bool matchesReference(_J wave, _J action, TeamVerifier v) {
+    if (wave['enemyTarget'] != null && wave['enemyTarget'] != action['enemyTarget']) return false;
+    final cards = _maps(action['cards']);
+    final wanted = _maps(wave['cards']);
+    for (var i = 0; i < 3; i++) {
+      final c = cards[i], rule = wanted[i];
+      if (rule['any'] == true) continue;
+      if (rule['np'] != null) {
+        if (rule['np'] != c['np']) return false;
+        continue;
+      }
+      if (c['np'] != null || (rule['svt'] != null && rule['svt'] != c['svt'])) return false;
+      if (rule['color'] != null && rule['color'] !=
+          v.battle.onFieldAllyServants[c['svt']]!.getCards()[c['card']].cardType) return false;
+    }
+    return true;
+  }
+
   _HandGame(this.initial, this.rules, this.maxNodes);
   late final byHand = _ByHand(initial);
   late final full = byHand._fullDeck;
@@ -224,7 +273,7 @@ class _HandGame {
     },
   ].single;
   void tick() {
-    if (nodes > 0 &&
+    if (!uninterrupted && nodes > 0 &&
         (time.elapsed >= initial.budget ||
             (maxNodes != null && nodes >= maxNodes!)))
       throw _YieldHands();
@@ -251,10 +300,24 @@ class _HandGame {
     b.ignoreHandLock = true;
   }
 
+  // Use the original stage, even if a skill has already removed an enemy.
+  bool allowsFaces(TeamVerifier v) {
+    final w=v.battle.waveCount;
+    final enemies=v.battle.niceQuest!.stages.where((x)=>x.wave==w)
+        .expand((x)=>x.enemies).where((x)=>x.deck==DeckType.enemy);
+    // 锁卡（强制五张）：任何一面都可以，血量不限。
+    // 不锁卡（任意三张）：不是末面、开场不超过 10 万，而且出卡时星数达到全体暴击门槛（默认 42），
+    // 即任意三张都暴击。用户 2026-12-09：这种面必然是三张卡都暴击才能过，集星不算（集星的人不一定拿到星）。
+    return enemies.length==1 && v.aliveEnemies().length==1 &&
+        (forced(v)!=null || w<initial._waves && enemies.single.hp<=100000 &&
+            v.battle.criticalStars.floor()>=rules.all);
+  }
+
   List<int>? forced(TeamVerifier v) {
     final ids = v.battle.restrictedDeck;
     if (ids == null) return null;
-    if (ids.length != 5 || ids.map((i) => i ~/ 5).toSet().length != 1) {
+    if (ids.length > 5) return null; // 排除一人仍不能指定唯一五张牌
+    if (ids.length != 5 || ids.toSet().length!=5 || ids.map((i) => i ~/ 5).toSet().length != 1) {
       throw UnsupportedError('强制出卡未确定唯一五张牌');
     }
     return ids;
@@ -403,7 +466,7 @@ class _HandGame {
     m['choice'],
     m['tdChoice'],
   );
-  Future<_Draw?> skillStep(TeamVerifier v, _J j) async {
+  Future<_Draw?> skillStep(TeamVerifier v, _J j,{bool keep=false}) async {
     final m = parse(j);
     if (m.choice == -1) throw UnsupportedError('无法读取技能按钮列表');
     if (!v.canUse(m, actualDeparture: true)) throw _BlockedMove();
@@ -417,7 +480,7 @@ class _HandGame {
     if (v.battle.snapshots.length <= depth) throw StateError('技能未执行');
     decisions.check();
     if (v.battle.allyDeparted) throw _Departed();
-    v.battle.snapshots.clear();
+    if(!keep)v.battle.snapshots.clear();
     check(v);
     final f = forced(v);
     if (revision != v.battle.deckRevision || !_same(old, f)) return start(v);
@@ -437,7 +500,13 @@ class _HandGame {
     };
   }
 
-  bool forcesCards(TeamVerifier v, _Move m) => skill(v, m).functions.any(
+  /// 这一步实际执行的效果（分支按目标、选项按按钮，见 skill_effects.dart）。
+  List<NiceFunction> fx(TeamVerifier v, _Move m) {
+    final k = _Decisions.info(v.battle, m);
+    return moveFunctions(k.skill!, k.skillLv, owner: m.slot.svt, target: m.target, choice: m.choice);
+  }
+
+  bool forcesCards(TeamVerifier v, _Move m) => fx(v, m).any(
     (f) => f.buffs.any((b) => b.type == BuffType.donotSelectCommandcard),
   );
   late Map shared;
@@ -499,8 +568,11 @@ class _HandGame {
     TeamVerifier v,
     List<int> hand, {
     List<int>? hint,
+    bool interleave=false,
     int? enemy,
   }) {
+    final allowNatural=hint==null && allowsFaces(v);
+    if (hint!=null && hint.isEmpty && !allowsFaces(v)) return [];
     if (changedColor(v) && forced(v) == null) return [];
     final critIds = crit(v, hand);
     final ready = npReady[v] ??= v.readyNps(actualDeparture: true);
@@ -509,7 +581,8 @@ class _HandGame {
       for (int i = 0; i < 3; i++)
         hint == null
             ? [for (final i in ready) -1 - i, ...hand]
-            : (i < hint.length ? [-1 - hint[i]] : hand),
+            : interleave ? [for(final n in hint) -1-n,...hand]
+                : (i < hint.length ? [-1 - hint[i]] : hand),
     ];
     final out = <_J>[];
     final seen = <String>{};
@@ -517,7 +590,12 @@ class _HandGame {
       for (final y in choices[1])
         for (final z in choices[2]) {
           final ids = [x, y, z];
+          if(interleave&&hint!=null){
+            final ns=[for(final k in ids)if(k<0)-1-k];
+            if(ns.length!=hint.length||ns.asMap().entries.any((e)=>hint[e.key]!=e.value))continue;
+          }
           if (ids.toSet().length != 3) continue;
+          if(hint==null && ids.every((i)=>i>=0) && !allowNatural)continue;
           final key = ids.map((i) => i < 0 ? i : classes[i]).join(',');
           if (!seen.add(key)) continue;
           for (final target in v.aliveEnemies()) {
@@ -561,6 +639,7 @@ class _HandGame {
     bool discardHistory = true,
   }) async {
     final b = v.battle, w = b.waveCount;
+    if (_maps(j['cards']).every((c)=>c['np']==null) && !allowsFaces(v)) return false;
     b.enemyTargetIndex = j['enemyTarget'];
     final actions = <CombatAction>[];
     for (final c in j['cards']) {
@@ -608,7 +687,8 @@ class _HandGame {
     _Draw? draw;
     for (final j in skills) {
       final m = parse(j);
-      if (draw != null || !_same(j, m.toJson())) throw FormatException('非法技能');
+      if (draw != null) throw const _SplitDraw();
+      if (!_same(j, m.toJson())) throw FormatException('技能参数不符合操作格式');
       final revision = v.battle.deckRevision;
       draw = await skillStep(v, j);
       if (revision != v.battle.deckRevision) draw = start(v);
@@ -702,7 +782,7 @@ extension _SearchHands on _HandGame {
       f.remove('child');
       // 技能前缀不依赖旧手牌。重发后从同一牌库开始且保留相同战斗状态。
       // 若该决策已覆盖全部新发牌，任何原手牌均能执行，不需二次展开相同的树。
-      if (r.p.reaches(100) && r.plan?['redraw'] != null) {
+      if (!exactRecovery && r.p.reaches(100) && r.plan?['redraw'] != null) {
         final id = 'r${shared.length}';
         shared[id] = r.plan!['redraw'];
         return (
@@ -778,19 +858,7 @@ extension _SearchHands on _HandGame {
     var attacksNow = <_J>[];
     try {
       available = moves(v, used, allowRepeat: !greedy);
-      // 不限制整个模型的重复次数。只有搜索到极长的同回合技能链时，
-      // 为避免栈溢出停止延伸这个分支，并明确保留未知上界。仍检查出卡。
-      if (!greedy && used.length >= 96 && available.isNotEmpty) {
-        _saveBest(f, unresolved(UnsupportedError('同回合连续 96 次技能后仍有可用操作，未排除循环')));
-        available.clear();
-      }
-      if (greedy)
-        available.removeWhere(
-          (m) => skill(
-            v,
-            m,
-          ).functions.any((f) => f.funcType == FuncType.cardReset),
-        );
+      // 固定回合数不等于固定技能次数。只按实际冷却与技能合法性展开。
       if (!greedy && here.isEmpty)
         prefer = available.where((m) => forcesCards(v, m)).toSet();
     } catch (e) {
@@ -805,11 +873,25 @@ extension _SearchHands on _HandGame {
     }
     final actions = <_J>[
       for (final m in prefer) m.toJson(),
-      if (here.isEmpty && !greedy && available.isNotEmpty) {'warm': true},
+      if (!exactRecovery && here.isEmpty && !greedy && available.isNotEmpty) {'warm': true},
       if (!greedy || available.isEmpty) ...attacksNow,
       for (final m in (greedy ? available.take(1) : available))
         if (!prefer.contains(m)) m.toJson(),
     ];
+    if (reference != null) {
+      final wave = reference![v.battle.waveCount - 1];
+      final skills = _maps(wave['skills']);
+      actions.removeWhere((a) {
+        if (a['warm'] == true) return true;
+        if (used.length < skills.length) {
+          if (a['cards'] != null) return true;
+          final want = skills[used.length];
+          return want.entries.any((e) => e.value != null && e.value !=
+              (e.key == 'enemyTarget' ? a[e.key] ?? v.battle.enemyTargetIndex : a[e.key]));
+        }
+        return a['cards'] == null || !matchesReference(wave, a, v);
+      });
+    }
     // 确认恢复时动作顺序未变，避免按过期索引跳过分支。
     final signature = _proofHash(actions);
     if ((f['order'] ??= signature) != signature)
@@ -913,6 +995,127 @@ extension _SearchHands on _HandGame {
 // 下一面重新放宽到整副牌。该超集上全通即可保证原来的不放回发牌也全通。
 // 相同物理操作序列共享子策略；不根据仅有的伤害、NP 或状态摘要合并。
 extension _CertifyHands on _HandGame {
+  // 固定技能前缀只是一条建议。每次换牌都生成独立决策节点。
+  // 同一技能前缀不读取手牌，所以换牌后的子树可供所有旧手牌共享。
+  // 仅用在单面快速找解，未命中没有排除效力。最终仍从头独立重放。
+  Future<_J?> finishOne(
+    _WavePlan hint,
+    _J frame,
+    Map refs,
+    Object? hardHand,
+  ) async {
+    final v = TeamVerifier(
+      await initial.freshBattle(),
+      freshBattle: initial.freshBattle,
+    );
+    check(v);
+    var draw = start(v);
+    final resets = <(_Draw, List<_J>)>[];
+    var segment = <_J>[];
+    for (final move in hint.skills) {
+      final j = move.toJson();
+      final next = await skillStep(v, j);
+      segment.add(j);
+      if (next != null) {
+        resets.add((draw, segment));
+        segment = [];
+        draw = next;
+      }
+    }
+    // 先试弱手牌。相同实际操作只模拟一次，不合并不同暴击、卡号或目标。
+    final hands = [...deals(draw)];
+    // 只调整顺序。上次失败的手牌必须确实属于本次牌库，权重取自本次发牌。
+    if (hardHand is List) {
+      final i = hands.indexWhere((h) => _same(h.hand, hardHand));
+      if (i > 0) hands.insert(0, hands.removeAt(i));
+    }
+    final branches = frame.putIfAbsent('finishBranches', () => []) as List;
+    final memo = frame.putIfAbsent('finishMemo', () => {}) as Map;
+    final total = _choose(draw.deck.length, 5);
+    int missed = frame['missed'] ?? 0;
+    for (int i = frame['i'] ?? 0; i < hands.length; i++) {
+      final h = hands[i];
+      final all = attacks(v, h.hand);
+      // 按宝具顺序、普通卡所在位置、攻击者和敌方目标交错，避免
+      // 最先试的若干条都只是同一条链的不同普通卡。
+      final groups = <String, List<_J>>{};
+      for (final a in all) {
+        final pattern = [
+          for (final c in a['cards'])
+            c['np'] != null ? -1 - (c['np'] as int) : c['svt'],
+        ];
+        (groups['${a['enemyTarget']}/$pattern'] ??= []).add(a);
+      }
+      final lead = all.where((a) {
+        final cards = a['cards'] as List;
+        return a['enemyTarget'] == (hint.enemyTarget ?? a['enemyTarget']) &&
+            Iterable<int>.generate(hint.nps.length)
+                .every((i) => cards[i]['np'] == hint.nps[i]);
+      }).firstOrNull;
+      final candidates = <_J>[
+        if (lead != null) lead,
+        for (final g in groups.values)
+          if (g.first != lead) g.first,
+        for (final g in groups.values) ...g.skip(1),
+      ];
+      final limit = min(candidates.length, draw.forced ? 48 : 12);
+      bool hit = false;
+      for (int j = frame['j'] ?? 0; j < limit; j++) {
+        final a = candidates[j], key = jsonEncode(a);
+        if (!memo.containsKey(key)) {
+          tick();
+          // 只在建议阶段从同一技能后状态分叉，避免每试三卡都重建十余个技能。
+          // 完整证明不读此表，入榜仍由全新战斗逐手独立重放。
+          final depth = v.save();
+          try {
+            memo[key] =
+                await attack(v, a, discardHistory: false) &&
+                v.battle.isBattleWin;
+          } finally {
+            v.restore(depth);
+          }
+        }
+        if (memo[key] == true) {
+          branches.add({
+            'hand': h.hand,
+            'ways': h.ways,
+            'skills': segment,
+            ...a,
+          });
+          hit = true;
+          break;
+        }
+        frame['j'] = j + 1;
+      }
+      frame.remove('j');
+      if (!hit) missed += h.ways;
+      if (100 * (total - missed) < rules.coverage * total) {
+        frame['hardHand'] = h.hand;
+        return null;
+      }
+      frame['missed'] = missed;
+      frame['i'] = i + 1;
+    }
+    _J node(_Draw d, List rows) => {
+      'wave': 1,
+      'totalWays': _choose(d.deck.length, 5),
+      'coveragePercent': 100 * (total - missed) / total,
+      'resetDeck': true,
+      if (d.forced) 'forced': true,
+      'branches': rows,
+    };
+    var tree = node(draw, branches);
+    for (final (old, skills) in resets.reversed) {
+      final id = 'reset${refs.length}';
+      refs[id] = tree;
+      tree = node(old, [
+        for (final h in deals(old))
+          {'hand': h.hand, 'ways': h.ways, 'skills': skills, 'redrawId': id},
+      ]);
+    }
+    return tree;
+  }
+
   // 一面战先用固定技能前缀试几种三卡组合。允许跳过少量手牌时，
   // 不会因为第一组难牌尚未穷尽而看不到已有的达标策略。失败仍回到完整搜索。
   Future<_J?> warmOne(_J f) async {
@@ -923,10 +1126,7 @@ extension _CertifyHands on _HandGame {
       final before = (await state(path))!;
       final move = moves(before, path)
           .where(
-            (m) => !skill(
-              before,
-              m,
-            ).functions.any((x) => x.funcType == FuncType.cardReset),
+            (m) => !fx(before, m).any((x) => x.funcType == FuncType.cardReset),
           )
           .firstOrNull;
       if (move == null) break;
@@ -950,17 +1150,44 @@ extension _CertifyHands on _HandGame {
     List<_WavePlan> hint,
     _J frame,
     Map nodesOut,
-    Map memo,
+    Map memo, [int skipSkills=0]
   ) async {
     final startV = (await state(path))!;
     final wave = startV.battle.waveCount;
     final draw = start(startV);
     final w = hint[wave - 1];
-    final skills = [for (final move in w.skills) move.toJson()];
+    final skills = <_J>[];
+    final (before, _) = await prefixState(path, [], []);
+    // 在强制发牌处切分操作。同一确定牌库可共享后续策略，独立重放仍逐手核对。
+    for(final move in w.skills.skip(skipSkills)){
+      final j=move.toJson();
+      skills.add(j);
+      final reset=await skillStep(before,j);
+      if(reset==null)continue;
+      if(!reset.forced || initial._waves==1)return null;
+      final tail=await certify([...path,...skills],hint,_child(frame),nodesOut,memo,skipSkills+skills.length);
+      if(tail==null || tail['universal']!=true)return null;
+      final id=nodesOut.length.toString();
+      nodesOut[id]=tail;
+      return {'wave':wave,'universal':true,'resetDeck':true,if(draw.forced)'forced':true,
+        'totalWays':_choose(draw.deck.length,5),'coveragePercent':100,
+        'branches':[for(final h in deals(draw)){'hand':h.hand,'ways':h.ways,'skills':skills,'redrawId':id}]};
+    }
     final prefix = [...path, ...skills];
-    final (before, redraw) = await prefixState(path, skills, []);
-    if (redraw != null) return null;
-    final hands = deals(draw);
+    // 仅固定打法快验。先看主手卡少的手牌，固定次序使分片恢复一致。
+    final hands = [...deals(draw)];
+    if(initial._waves>1 && rules.coverage==100 && w.nps.isNotEmpty){
+      final lead=w.nps.last;
+      int count(List<int> h)=>h.where((id)=>id~/5==lead).length;
+      hands.sort((a,b){
+        final c=count(a.hand).compareTo(count(b.hand));
+        if(c!=0)return c;
+        for(int k=0;k<a.hand.length;k++){
+          final d=a.hand[k].compareTo(b.hand[k]);if(d!=0)return d;
+        }
+        return 0;
+      });
+    }
     final branches = frame.putIfAbsent('branches', () => []) as List;
     final warm = w.nps.isEmpty;
     final partial = initial._waves == 1 && rules.coverage < 100;
@@ -975,14 +1202,16 @@ extension _CertifyHands on _HandGame {
       final candidates = attacks(
         before,
         h.hand,
-        hint: warm ? null : w.nps,
+        hint: w.nps,
+        interleave: !warm && initial._waves>1,
         enemy: w.enemyTarget,
       );
       // 先试无连锁的补牌，以便更多手牌共享同一棵后续决策树。
       if (!warm && !partial && initial._waves > 1) {
         final rank = {
           for (final x in candidates)
-            x: (suffixKey(before, x)?.startsWith('none/') == true ? 0 : 1),
+            x: (suffixKey(before, x)?.startsWith('none/') == true ? 0 :
+              (_maps(x['cards']).first['np']!=null?1:2)),
         };
         candidates.sort((a, b) => rank[a]!.compareTo(rank[b]!));
       }
@@ -990,7 +1219,7 @@ extension _CertifyHands on _HandGame {
         ...candidates.where((x) => prior.contains(jsonEncode(x))),
         ...candidates
             .where((x) => !prior.contains(jsonEncode(x)))
-            .take(warm ? 3 : candidates.length),
+            .take(candidates.length),
       ];
       for (int j = frame['j'] ?? 0; j < ordered.length; j++) {
         final action = ordered[j];
@@ -1004,12 +1233,19 @@ extension _CertifyHands on _HandGame {
         final key = _proofHash(nextPath);
         if (!memo.containsKey(key)) {
           if (frame['child'] == null) tick();
-          final after = await state(nextPath);
-          if (alias != null && after != null && !after.battle.reachedNormalCard)
-            aliases[alias] = representative;
-          if (after == null) {
+          // 只在快验复用本面技能后的快照。跨面递归仍按完整路径重建，
+          // 最终通过必须经独立重放。快验失败不会关闭任何精确分支。
+          final depth=before.save();
+          bool advanced=false,won=false;
+          try{
+            advanced=await attack(before,representative,discardHistory:false);
+            won=advanced&&before.battle.isBattleWin;
+            if(alias!=null&&advanced&&!before.battle.reachedNormalCard)
+              aliases[alias]=representative;
+          }finally{before.restore(depth);}
+          if (!advanced) {
             memo[key] = false;
-          } else if (after.battle.isBattleWin) {
+          } else if (won) {
             memo[key] = true;
           } else {
             final sub = await certify(
@@ -1070,6 +1306,189 @@ extension _CertifyHands on _HandGame {
 }
 
 extension _ReplayHands on _HandGame {
+  // 审核模式的状态摘要：一回合打完后会影响后面的量。牌库不在内（发牌只取决于抽到过哪些牌，由本文件自己管）。
+  // 只用来判断“两种补法打完状态是否相同”，不用于任何证明。
+  // 审核用的战斗状态摘要：两种出法打完后摘要相同，就当成后面完全一样。
+  // 字段以 Laplace 撤销用的存档为准（BattleData.pushSnapshot、BattleServantData.copy、BattleBuff.copy、
+  // BuffData.copy、BattleSkillInfoData.copy），2026-12-07 逐项对照过。没收的只有：一场里不变的
+  // （关卡、敌人编成、魔术礼装、选项、礼装、从者资料）、只是日志的（recorder、replayDataRecord）、
+  // 每次出卡前重置的 reachedNormalCard、和 hands.dart 读不到的私有计数 _uniqueIndex（已收每个单位的 uniqueId）。
+  // Laplace 改了存档的字段，这里要跟着改。
+  static Object? _digest(BattleData b) {
+    // 状态加上的先后：只记“排第几”，不记 Laplace 的原始序号。序号是全场递增的计数器，
+    // 两种出法中间多加或少加过一个状态，后面的序号就整体错开，先后其实一样（2026-12-07 调试实测：112 对 121）。
+    Map<BuffData, int> ranks(Iterable<BuffData> list) {
+      final sorted = list.toList()..sort((a, c) => a.addOrder.compareTo(c.addOrder));
+      return Map.identity()..addAll({for (final (i, x) in sorted.indexed) x: i});
+    }
+    List buffs(Iterable<BuffData> list, [Map<BuffData, int>? rank]) {
+      rank ??= ranks(list);
+      return [
+        for (final x in list)
+          [
+            x.buff.id, x.buff.type.name, jsonEncode(x.vals.toJson()), x.count, x.logicTurn, x.param,
+            x.additionalParam, x.isUsed, x.passive, x.ownerUniqueId, x.activatorUniqueId, x.intervalTurn,
+            x.tdTypeChange?.id, x.shortenMaxCountEachSkill,
+            rank[x], x.skillInfoType?.name, [for (final st in BuffState.values) x.checkState(st)],
+          ],
+      ];
+    }
+    List skills(Iterable<BattleSkillInfoData> list) => [
+      for (final k in list) [k.skill?.id, k.chargeTurn, k.rankUp, k.skillLv],
+    ];
+    Object? unit(BattleServantData? s) => s == null
+        ? null
+        : [
+            s.uniqueId, s.svtId, s.fieldIndex, s.deckIndex, s.hp, s.maxHp, s.np, s.npLineCount, s.atk, s.level,
+            s.limitCount, s.usedNpThisTurn, s.accumulationDamage, s.shiftDeckIndex, s.changeIndex,
+            s.getCurrentNP()?.id, s.reducedHp, s.shiftNpcIds, s.shiftLowLimit, s.changeNpcIds,
+            skills(s.skillInfoList),
+            [for (final row in s.commandCodeSkills) skills(row)],
+            // 被动和主动状态合起来按先后排（Laplace 结算时就是把两者合起来按先后排的）
+            buffs(s.battleBuff.originalPassiveList, ranks([...s.battleBuff.originalPassiveList, ...s.battleBuff.originalActiveList])),
+            buffs(s.battleBuff.originalActiveList, ranks([...s.battleBuff.originalPassiveList, ...s.battleBuff.originalActiveList])),
+            buffs(s.battleBuff.commandCodeList), buffs(s.battleBuff.auraBuffList),
+            // 活动点数：原来写成 toString()，BattlePointData 没有 toString，数值其实没记进去（2026-12-07 改）
+            [for (final e in s.curBattlePoints.entries) [e.key, e.value.value, e.value.maxValue]],
+            s.triggeredSkillIds,
+          ];
+    return [
+      b.waveCount, b.turnCount, b.totalTurnCount, b.criticalStars.toStringAsFixed(6), b.isBattleWin,
+      b.enemyTargetIndex, b.playerTargetIndex, b.allyDeparted,
+      [for (final s in b.onFieldAllyServants) unit(s)], [for (final s in b.backupAllyServants) unit(s)],
+      [for (final s in b.onFieldEnemies) unit(s)], [for (final s in b.backupEnemies) unit(s)],
+      skills(b.masterSkillInfo), buffs(b.fieldBuffs),
+      b.enemyOnFieldCount, b.enemyValidAppear, b.isFirstSkillInTurn, b.isPlayerTurn, b.clearedBeforeEnemyTurn,
+      b.fieldDigest, b.unsupportedBattleFunction, b.unobservedDecision, b.ignoreHandLock, b.restrictedDeck,
+      // 牌库：Kitsuna 发牌用自己的牌库模型，从 Laplace 只读锁卡后的牌库（上一行）、重洗次数和已发张数，只记这三样。
+      // Laplace 的 currentCards / remainingCards 会记下这回合选了哪几张普通卡（还没打出去也算），下一回合开始时还会抄进
+      // currentCards；没有地方读它们，记了会让每种补法都被当成不同（2026-12-07 调试实测：三面本打法变回挑卡顺序，
+      // 审核从 44 秒变成 419 秒），所以不记。
+      b.deckRevision, b.cardDealt,
+      [for (final e in b.deadAttackCommandDict.entries)
+        [e.key, e.value.svtId, e.value.uniqueId, e.value.cardType, e.value.cardIndex, e.value.cardStrengthen,
+          e.value.npGain, e.value.isTD, e.value.np, e.value.critical]],
+    ];
+  }
+
+  String digestOf(TeamVerifier before) => beforeDigest[before] ??= _proofHash(_digest(before.battle));
+
+  // 审核模式：在 before 上存档、打一回合、回档。返回是否清面、是否通关、普通卡有没有打出去、打完的状态摘要。
+  Future<_J> simulate(TeamVerifier before, _J action) async {
+    final key = '${digestOf(before)}|${jsonEncode(action)}';
+    final hit = simMemo[key];
+    if (hit != null) return hit;
+    bool cleared = false, win = false, reached = true;
+    String? after;
+    final depth = before.save();
+    try {
+      cleared = await attack(before, action, discardHistory: false);
+      win = before.battle.isBattleWin;
+      reached = before.battle.reachedNormalCard;
+      after = _proofHash(_digest(before.battle));
+    } on _YieldHands {
+      rethrow;
+    } catch (_) {
+      cleared = false;
+    } finally {
+      before.restore(depth);
+    }
+    return simMemo[key] = {'cleared': cleared, 'win': win, 'reached': reached, 'after': after};
+  }
+
+  // 审核模式：这一手牌按这个出法打一回合的情况，以及这手牌里哪些出法和它效果相同（SPEC 第 10 节 2026-12-07）。
+  // 候选出法：宝具的位置不变，其余位置换成这手牌里任意的卡、任意顺序（等价的卡只试一种）。
+  // “效果相同”：最后一面 = 同样通关；其他面 = 同样清面，并且打完的状态摘要逐项相同（所以后面的面完全一样，可以自由组合）。
+  // 返回 { cleared, win, k: 普通卡的张数, n: 候选出法数, ok: [效果相同的出法（各位置的卡号）] }。
+  Future<_J> auditBranch(TeamVerifier before, _J action, _Deal h, [String? tag]) async {
+    final r = await simulate(before, action);
+    final bool cleared = r['cleared'], win = r['win'] == true;
+    final cards = _maps(action['cards']);
+    final k = cards.where((c) => c['np'] == null).length;
+    final info = <String, dynamic>{'cleared': cleared, 'win': win, 'k': k};
+    if (!cleared || k == 0) return info;
+    final critical = crit(before, h.hand);
+    final seen = <String>{};
+    final ok = <List<int>>[];
+    // 清了面、但打完状态和原出法不同的出法，按打完的状态分组，留给 widen 用后面的打法试算
+    final groups = <String, (List<List<int>>, _J)>{};
+    int n = 0;
+    Future<void> pick(List<int> picks) async {
+      if (picks.length < k) {
+        for (final id in h.hand) {
+          if (!picks.contains(id)) await pick([...picks, id]);
+        }
+        return;
+      }
+      if (!seen.add(picks.map((id) => classes[id] ?? id).join(','))) return;
+      n++;
+      int next = 0;
+      final alt = {
+        'enemyTarget': action['enemyTarget'],
+        'cards': [for (final c in cards) c['np'] != null ? c : face(before, picks[next++], critical)],
+      };
+      try {
+        validateAttack(before, const {}, h, alt);
+      } on FormatException {
+        return;
+      }
+      final x = await simulate(before, alt);
+      final same = x['cleared'] == true &&
+          (win ? x['win'] == true : x['win'] != true && x['after'] != null && x['after'] == r['after']);
+      if (same) {
+        ok.add(picks);
+      } else if (!win && x['cleared'] == true && x['after'] != null) {
+        groups.putIfAbsent(x['after'] as String, () => (<List<int>>[], alt)).$1.add(picks);
+      }
+    }
+    await pick([]);
+    info['n'] = n;
+    info['ok'] = ok;
+    if (tag != null && groups.isNotEmpty && equivDeadline != null) altGroups[tag] = groups;
+    return info;
+  }
+
+  // 审核：把打完状态不同的几组出法，用这条分支后面的打法从各自的状态重放（只算比例，不记失败）。
+  // 后面通关的比例不低于原出法的（sub），这组出法也算效果相同，加进 ok。按状态记忆，不同手牌走到同一状态只算一次。
+  // 超出时间预算或每条分支新试的状态数上限（8）的不试，记在 unchecked 里（保守：不算相同）。
+  Future<void> widen(String tag, _Prob sub, Future<_Prob> Function(_J alt) downstream, String memoKey) async {
+    final groups = altGroups.remove(tag);
+    final info = auditInfo[tag];
+    if (groups == null || info == null || info['ok'] is! List) return;
+    final ordered = groups.entries.toList()..sort((a, b) => b.value.$1.length.compareTo(a.value.$1.length));
+    int fresh = 0, widened = 0, unchecked = 0;
+    for (final e in ordered) {
+      final key = '${e.key}|$memoKey';
+      var pAlt = equivMemo[key];
+      if (pAlt == null) {
+        if (fresh >= _HandGame.maxAltPerBranch || DateTime.now().isAfter(equivDeadline!)) {
+          unchecked++;
+          continue;
+        }
+        fresh++;
+        pAlt = equivMemo[key] = await downstream(e.value.$2);
+      }
+      if (!sub.better(pAlt)) {
+        (info['ok'] as List).addAll(e.value.$1);
+        widened++;
+      }
+    }
+    info['widened'] = widened;
+    if (unchecked > 0) info['unchecked'] = unchecked;
+  }
+
+  // 审核模式：记下打不过的发牌（带分支上的 tag，界面据此知道是哪条规则的哪手牌）
+  void _fail(_J branch, _Deal h, String location, int i, String reason) {
+    if (dry) return; // 试算：失败只按 0 计入比例，不记进清单
+    audit!.add({
+      'location': '$location/$i',
+      'hand': h.hand,
+      'ways': h.ways,
+      'reason': reason,
+      if (branch['tag'] != null) 'tag': branch['tag'],
+    });
+  }
+
   void validateAttack(TeamVerifier before, _J branch, _Deal h, _J action) {
     if (branch['redraw'] != null ||
         branch['redrawId'] != null ||
@@ -1125,7 +1544,7 @@ extension _ReplayHands on _HandGame {
     final branches = _maps(node['branches']);
     for (final old in branches.take(first))
       remaining.remove((old['hand'] as List).join(','));
-    final skillCache = <String, (List<_J>, List<_J>, TeamVerifier, _Draw?)>{};
+    final skillCache = <String, (List<_J>, List<_J>, TeamVerifier, _Draw?)?>{};
     for (int i = first; i < branches.length; i++) {
       final branch = branches[i];
       final h = remaining.remove((branch['hand'] as List).join(','));
@@ -1137,14 +1556,40 @@ extension _ReplayHands on _HandGame {
       if (!skillCache.containsKey(skillKey)) {
         final skills = _maps(branch['skills']);
         final prefix = [...path, ...skills], played = [...used, ...skills];
-        final (before, reset) = await prefixState(path, skills, used);
-        skillCache[skillKey] = (prefix, played, before, reset);
+        if (audit != null) {
+          try {
+            final (before, reset) = await prefixState(path, skills, used);
+            skillCache[skillKey] = (prefix, played, before, reset);
+          } on _YieldHands {
+            rethrow;
+          } catch (_) {
+            skillCache[skillKey] = null;
+          }
+        } else {
+          final (before, reset) = await prefixState(path, skills, used);
+          skillCache[skillKey] = (prefix, played, before, reset);
+        }
+      }
+      if (audit != null && skillCache[skillKey] == null) {
+        // 审核：技能不可用时整组手牌按失败记
+        _fail(branch, h, location, i, 'skills');
+        continue;
       }
       final (basePath, played, before, reset) = skillCache[skillKey]!;
       final prefix = [...basePath];
       _Prob sub;
       if (reset != null) {
-        if (universal ||
+        if (audit != null &&
+            ((universal && !reset.forced) ||
+                branch['cards'] != null ||
+                branch['next'] != null ||
+                branch['nextId'] != null ||
+                (branch['redraw'] == null && branch['redrawId'] == null))) {
+          // 审核：技能导致重新发牌，但打法没有为换牌后准备出法
+          _fail(branch, h, location, i, 'redraw');
+          continue;
+        }
+        if ((universal && !reset.forced) ||
             branch['cards'] != null ||
             branch['next'] != null ||
             branch['nextId'] != null)
@@ -1154,7 +1599,7 @@ extension _ReplayHands on _HandGame {
           throw FormatException('重发子策略引用无效');
         final key = id == null
             ? null
-            : _proofHash(['redraw', prefix, reset.deck, id]);
+            : _proofHash(['redraw', universal, prefix, reset.deck, id]);
         if (key != null && checked.containsKey(key)) {
           sub = _Prob.read(checked[key]);
         } else {
@@ -1165,13 +1610,35 @@ extension _ReplayHands on _HandGame {
             played,
             refs,
             checked,
+            universal: universal,
             location: '$location/$i',
           );
           if (key != null) checked[key] = sub.json;
         }
       } else {
-        final action = _attackOf(branch);
-        validateAttack(before, branch, h, action);
+        var action = _attackOf(branch);
+        if (audit != null) {
+          // 审核：普通卡的暴击和卡色按当时的星星和状态由引擎填写
+          final critical = crit(before, h.hand);
+          action = {
+            'enemyTarget': action['enemyTarget'],
+            'cards': [
+              for (final c in _maps(action['cards']))
+                c['np'] != null ? c : face(before, 5 * (c['svt'] as int) + (c['card'] as int), critical),
+            ],
+          };
+          try {
+            validateAttack(before, branch, h, action);
+          } on FormatException {
+            _fail(branch, h, location, i, 'illegal');
+            continue;
+          }
+          // 每一手牌单独检查自己的补法（重放会共用等价出法的结果，这里不能跟着共用：每手牌能凑的补法不同）
+          if (branch['tag'] != null && !dry)
+            auditInfo[branch['tag'] as String] = await auditBranch(before, action, h, branch['tag'] as String);
+        } else {
+          validateAttack(before, branch, h, action);
+        }
         // 独立重放重新检查等价条件，并独立观察是否真的未执行普通卡。
         final suffix = universal && initial._waves > 1
             ? suffixKey(before, action)
@@ -1202,12 +1669,27 @@ extension _ReplayHands on _HandGame {
             tick();
             checked['started:$key'] = true;
           }
-          final after = await state(prefix);
+          TeamVerifier? after;
+          if (audit != null) {
+            try {
+              after = await state(prefix);
+            } on _YieldHands {
+              rethrow;
+            } catch (_) {
+              after = null;
+            }
+          } else {
+            after = await state(prefix);
+          }
+          if (after == null && audit != null) {
+            _fail(branch, h, location, i, 'notCleared');
+            continue;
+          }
           if (after == null) throw StateError('重放未能当回合清面');
           if (alias != null && !after.battle.reachedNormalCard)
             checked[alias] = representative;
           if (after.battle.isBattleWin) {
-            if (nested != null || id != null) throw FormatException('胜利后仍有子策略');
+            if (audit == null && (nested != null || id != null)) throw FormatException('胜利后仍有子策略');
             sub = _Prob.one;
           } else {
             final child = _obj(id == null ? nested : refs[id]);
@@ -1224,11 +1706,44 @@ extension _ReplayHands on _HandGame {
           }
           checked[key] = sub.json;
         }
+        // 审核：打完状态不同的出法，用后面的打法从那个状态试算（不影响这条分支的结论 sub）
+        final tag = branch['tag'];
+        if (audit != null && !dry && tag is String && altGroups.containsKey(tag)) {
+          final childKey = _proofHash([id, nested]);
+          await widen(tag, sub, (alt) async {
+            final altPath = [...basePath, alt];
+            final saved = dry;
+            dry = true;
+            try {
+              final after = await state(altPath);
+              if (after == null) return _Prob.zero;
+              if (after.battle.isBattleWin) return _Prob.one;
+              if (id == null && nested == null) return _Prob.zero;
+              return await replay(
+                _obj(id == null ? nested : refs[id]),
+                altPath,
+                next(after, draw, h.hand, universal: universal),
+                [],
+                refs,
+                dryChecked,
+                location: '$location/$i~',
+                universal: universal,
+              );
+            } on _YieldHands {
+              rethrow;
+            } catch (_) {
+              return _Prob.zero;
+            } finally {
+              dry = saved;
+            }
+          }, universal ? childKey : _proofHash([childKey, draw.deck, h.hand]));
+        }
       }
       p = p + sub.weight(h.ways, total);
       if (checkBudget) checked[checkpoint] = {'i': i + 1, 'p': p.json};
     }
     checked.remove(checkpoint);
+    if (audit != null) return p;
     if (universal && !p.reaches(100)) throw FormatException('全牌库证明须覆盖全部发牌');
     if (node['coveragePercent'] is! num ||
         ((node['coveragePercent'] as num) - p.percent).abs() > 1e-9)
@@ -1256,7 +1771,10 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
     final int? maxNodes = req['maxNodes'];
     if (maxNodes != null && maxNodes < 1)
       throw FormatException('maxNodes 必须为正');
-    final g = _HandGame(initial, rules, maxNodes);
+    final recovery = mode == 'proveHands' && req['exactRecovery'] == true;
+    final g = _HandGame(initial, rules, maxNodes)
+      ..exactRecovery = recovery
+      ..uninterrupted = recovery && req['uninterrupted'] == true;
     g.check(initial);
     final b = initial.battle;
     if (b.options.random < 900 ||
@@ -1270,6 +1788,8 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
     final team = req['team'] as List;
     if (team.length < 3 || team.length > 6 || team.take(3).contains(null))
       throw FormatException('需要三个非空首发，最多六槽');
+    if ((req['options']?['simpleRules']==true||req['strategy']?['model']=='simple-1')&&
+        ['proveHands','certifyHands','replayHands'].contains(mode))return await _bounded(initial,req,rules);
     if (mode == 'traceHands')
       return result('pass', {
         'trace': await g.trace(
@@ -1278,8 +1798,46 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
         ),
         'pathVerified': true,
       });
+    if (mode == 'auditPolicy') {
+      // 审核界面归纳的打法：按策略树逐手从头模拟，暴击和卡色由引擎按当时状态判断。
+      // 打不过、技能或宝具不可用的发牌记为失败并按 0 计，返回覆盖率和失败清单。结论不用于证明。
+      final strategy = _obj(req['strategy']);
+      for (final k in g.metadata.keys)
+        if (!_same(strategy[k], g.metadata[k]))
+          throw FormatException('牌库与策略不符');
+      g.audit = [];
+      final equivSeconds = req['equivSeconds'];
+      if (equivSeconds is num && equivSeconds > 0)
+        g.equivDeadline = DateTime.now().add(Duration(milliseconds: (equivSeconds * 1000).round()));
+      final p = await g.replay(
+        strategy,
+        [],
+        g.start(initial),
+        [],
+        strategy['nodes'] ?? {},
+        <String, dynamic>{},
+        universal: strategy['universal'] == true,
+      );
+      nodes = g.nodes;
+      return result('audit', {
+        'coveragePercent': p.percent,
+        'coverageFraction': p.json,
+        'failureCount': g.audit!.length,
+        'failures': g.audit!.take(2000).toList(),
+        'branchInfo': g.auditInfo,
+        if (g.equivDeadline != null)
+          'equivalence': {
+            'widenedBranches': g.auditInfo.values.where((x) => (x['widened'] ?? 0) > 0).length,
+            'uncheckedBranches': g.auditInfo.values.where((x) => (x['unchecked'] ?? 0) > 0).length,
+            'states': g.equivMemo.length,
+          },
+      });
+    }
     final input = _proofHash([
-      'hands-cursor-20',
+      'hands-cursor-24', recovery,
+      if (req['referencePlan'] != null) req['referencePlan'],
+      req['finishCards'] == true,
+      req['hardHand'],
       mode,
       req['quest'],
       (b.niceQuest as QuestPhase).enemyHash,
@@ -1289,6 +1847,15 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
       req['options'],
       req['hintPlan'],
     ]);
+    if (req['referencePlan'] != null) {
+      if (mode != 'proveHands') throw FormatException('参考操作仅用于独立试算');
+      final plan = _maps(req['referencePlan']);
+      if (plan.length != initial._waves || plan.any((w) =>
+          _maps(w['cards']).length != 3 || w['skills'] is! List)) {
+        throw FormatException('参考打法面数或每面三张指令卡不完整');
+      }
+      g.reference = plan;
+    }
     final cursor = req['cursor'];
     if (mode == 'replayHands' && cursor != null)
       throw FormatException('独立复核不接受搜索游标');
@@ -1316,25 +1883,65 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
         final hint = _WavePlan.parse(req['hintPlan']);
         if (hint == null ||
             hint.length != initial._waves ||
-            hint.any((w) => w.nps.isEmpty || w.nps.length > 3))
+            hint.any((w) => w.nps.length > 3))
           throw FormatException('宝具前缀不完整');
         final refs = frame.putIfAbsent('refs', () => {}) as Map;
-        final tree = await g.certify(
-          [],
-          hint,
-          _child(frame),
-          refs,
-          frame.putIfAbsent('memo', () => {}),
-        );
+        _J? tree;
+        if (initial._waves != 1 ||
+            (frame['alternate'] == null && req['finishCards'] != true)) {
+          try {
+            tree = await g.certify(
+              [],
+              hint,
+              _child(frame),
+              refs,
+              frame.putIfAbsent('memo', () => {}),
+            );
+          } on _SplitDraw {
+            if (initial._waves != 1) rethrow;
+          }
+        }
+        if (tree == null && initial._waves == 1) {
+          // 旧的整段技能不能跨换牌。按真实换牌位置分段，允许替换宝具和普通卡顺序。
+          frame.remove('child');
+          frame.remove('memo');
+          final alternate = _obj(
+            frame.putIfAbsent('alternate', () => <String, dynamic>{}),
+          );
+          tree = await g.finishOne(
+            hint.single,
+            alternate,
+            refs,
+            req['hardHand'],
+          );
+          if (tree == null)
+            return result('unknown', {
+              'unknownKind':'建议打法未达标', 'reason': '建议打法未达到覆盖要求',
+              if (alternate['hardHand'] != null)
+                'hardHand': alternate['hardHand'],
+            });
+        }
         nodes = g.nodes;
         if (tree == null)
-          return result('unknown', {'reason': '未找到达到覆盖要求的三卡补全'});
-        strategy = {...g.metadata, ...tree, 'nodes': refs};
+          return result('unknown', {'unknownKind':'建议打法未达标','reason': '未找到达到覆盖要求的三卡补全'});
+        strategy = {
+          ...g.metadata,
+          ...tree,
+          'nodes': refs,
+          if (frame['alternate'] != null || [tree,...refs.values].any((node)=>
+            _maps(node['branches']).any((a){
+              bool face=false;
+              for(final c in _maps(a['cards'])){
+                if(c['np']==null)face=true;else if(face)return true;
+              }
+              return false;
+            }))) 'mixedHint': true,
+        };
       } else {
         g.shared = frame.putIfAbsent('shared', () => {});
         g.uncertainty = frame.putIfAbsent('uncertainty', () => {});
         _J? warm;
-        if (initial._waves == 1 && frame['triedWarm'] != true) {
+        if (!recovery && g.reference == null && initial._waves == 1 && frame['triedWarm'] != true) {
           try {
             warm = await g.warmOne(
               _obj(frame.putIfAbsent('warm', () => <String, dynamic>{})),
@@ -1360,8 +1967,9 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
           if (r.possible.reaches(rules.coverage))
             return result('unknown', {
               'reason': g.uncertainty['first'] ?? '未决动作可能改变覆盖率结论',
-              'unresolvedActions': g.uncertainty['count'],
+              'unknownKind': '动作模拟未决', 'unresolvedActions': g.uncertainty['count'],
             });
+          if (g.reference != null) return result('referenceMiss', {'reason':'指定操作未达到覆盖率，继续自由搜索'});
           return result('exhausted', {'reason': '即使未决动作全部成功也无法达到要求的整场发牌覆盖率'});
         }
         strategy = {
@@ -1375,6 +1983,7 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
       return pending();
     }
     final clean = _HandGame(initial, rules, maxNodes)
+      ..uninterrupted = g.uninterrupted
       ..checkBudget = mode != 'replayHands';
     if (mode != 'replayHands' && frame['final'] == null) {
       frame.clear();
@@ -1412,6 +2021,7 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
     }
     return result('pass', {
       'kind': 'byHand',
+      if (g.reference != null) 'referenceMatched': true,
       'trace': await clean.trace(strategy, []),
       'replayVerified': true,
       'coveragePercent': p.percent,
@@ -1420,6 +2030,7 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
       'handIndependent': false,
     });
   } catch (e) {
-    return result('unknown', {'error': e.toString()});
+    return result('unknown', {'error': e.toString(), 'unknownKind':
+      e is UnsupportedError ? '未实现的战斗机制' : e is FormatException ? '输入、游标或策略格式异常' : '模拟或重放异常'});
   }
 }

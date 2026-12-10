@@ -19,6 +19,8 @@ import 'package:chaldea/app/battle/utils/battle_utils.dart' show BattleUtils;
 import 'package:chaldea/app/battle/models/battle.dart';
 import 'package:chaldea/app/battle/utils/battle_logger.dart';
 import 'package:chaldea/models/models.dart';
+import 'package:chaldea/models/gamedata/individuality.dart';
+import 'skill_effects.dart';
 
 class EngineError implements Exception {
   final String message;
@@ -143,7 +145,7 @@ Future<QuestPhase> loadQuestPhase(int questId,int phase,{String? enemyHash})=>lo
 /// 开局。options 可写：random（伤害乱数，默认 900 即最低）、threshold（概率门槛，默认 1000）、
 /// simulateAi（默认按 Chaldea 的必开名单）、pointBuffs、enemyRateUp、disableEvent（见下）。
 Future<BattleData> startBattle(QuestPhase quest, List team, Map? mysticCode, {Map? options}) async {
-  final battle = BattleData();
+  final battle = BattleData()..ignoreHandLock = true; // 探测、搜索和重放统一忽略随机换牌与普通锁手牌。
   final o = options ?? const {};
   final roll = o['random'] ?? 900;
   if (roll is! int || roll < 900 || roll > 1100) throw EngineError('伤害乱数须为 900 至 1100 的整数');
@@ -221,15 +223,21 @@ Future<BattleData> startBattle(QuestPhase quest, List team, Map? mysticCode, {Ma
     }
     return player;
   }
-  final players = [for (final j in team) prepare(j as Map?)];
+  // Kitsuna 的战斗模型固定前三格。构造角色之前投影，确保开场、手牌、证明、
+  // 降配与独立重放均不读取后排从者或装备。六格合法性和羁绊由编队层计算。
+  final players = [for (final j in team.take(3)) prepare(j as Map?)];
   await battle.init(quest, players, mysticCodeFromJson(mysticCode));
   return battle;
 }
 
-/// 执行一回合：先按顺序开技能，再出卡。返回这一回合的结果。
+/// 执行一回合：先选敌人（attack.target），再按顺序开技能，再出卡。返回这一回合的结果。
 Future<Map<String, dynamic>> playTurn(BattleData battle, Map turn) async {
   final waveBefore = battle.waveCount;
   final turnBefore = battle.turnCount;
+  // 先选敌人再开技能：和找打法（planCheck）、固定打法核对的先后一样，真实游戏里也是先点敌人。
+  // 以前是开完技能、出手前才选，对“给选中的敌人上状态”的技能会重放错（2026-12-10，莉莉丝一技能）。
+  // targetFirst: false 可以退回旧的先后；dropCardNp: true 把普通指令卡回的能量扣掉（查问题用）。
+  if (turn['targetFirst'] != false && (turn['attack'] as Map?)?['target'] != null) battle.enemyTargetIndex = (turn['attack'] as Map)['target'];
   for (final s in (turn['skills'] as List? ?? const [])) {
     final m = s as Map;
     if (m['target'] != null) battle.playerTargetIndex = m['target'];
@@ -259,6 +267,14 @@ Future<Map<String, dynamic>> playTurn(BattleData battle, Map turn) async {
       }
     }
     await battle.playerTurn(actions);
+    if (turn['dropCardNp'] == true) {
+      for (final r in battle.recorder.records.skip(recordsBefore).whereType<BattleAttackRecord>()) {
+        if (!r.attacker.isPlayer || r.card == null || r.card!.isTD || r.attackNp <= 0) continue;
+        for (final x in battle.onFieldAllyServants) {
+          if (x != null && x.uniqueId == r.attacker.uniqueId) x.np = (x.np - r.attackNp).clamp(0, x.np);
+        }
+      }
+    }
   }
   return {
     'turnBefore': turnBefore,
@@ -316,11 +332,24 @@ List<String> inputWarnings(BattleData battle) {
   return out;
 }
 
+// 敌人是否满足加成的特性条件。和 BuffData.shouldActivateBuffNoProbabilityCheck 对敌方特性的判断一致。
+bool _foeMatch(List<int> traits, List<int> need, int type) {
+  if (type == 1 || type == 3) return Individuality.checkSignedIndivAllMatch(self: traits, signedTarget: need);
+  if (type == 4) {
+    return Individuality.checkSignedIndividualitiesPartialMatch(
+      selfs: traits, signedTargets: need,
+      matchedFunc: Individuality.isPartialMatchArray, mismatchFunc: Individuality.isPartialMatchArray);
+  }
+  return Individuality.checkSignedIndivPartialMatch(self: traits, signedTarget: need);
+}
+
 // 排序特征以百分数点表示。它们忽略条件、时机与不同乘区之间的差异，
 // 只能用于优先尝试，不能用于排除队伍。单体充能若也能给自己，会同时
 // 计入 self 和 target，flexible 记录这部分重叠。
 Map<String, dynamic> _role(BattleServantData p) {
   final out = <String, dynamic>{
+    // 试伤数据版本。2：技能效果带敌人特性条件（foe / foes）。
+    'probe': 2,
     'aoe': false,
     'initial': p.np / 100,
     'self': 0.0,
@@ -330,25 +359,70 @@ Map<String, dynamic> _role(BattleServantData p) {
     'singleBuff': 0.0,
     'amplify': 0.0,
     'buff': 0.0,
-    'npParty': 0.0,
+    'npParty': 0.0,'cd':0.0,
     'npBuff': 0.0,
   };
   void add(String k, double value) => out[k] = (out[k] as num) + value;
+  final effects=<Map<String,dynamic>>[];
+  out['effects']=effects;
+  out['cap']=BattleServantData.getNPCap(p.playerSvtData?.tdLv??1)/100;
+  out['timing']=[for(final k in p.skillInfoList)<String,dynamic>{
+    'cd':k.skill?.coolDown.elementAtOrNull(k.skillLv-1)??99,
+    'ready':k.chargeTurn,
+  }];
+  out['reload']=[for(final b in p.battleBuff.getAllBuffs())
+    if(b.buff.type==BuffType.shortenSkillAfterUseSkill && b.count!=0)
+      {'value':b.param,'left':b.count,'slots':b.shortenMaxCountEachSkill?.toList()}];
+  int slot=0;
+  String? branch; // 分支或选项（skill_effects.dart 的 key），普通技能为空
   void collect(List<NiceFunction> fs, int level, {bool np = false}) {
     for (final f in fs) {
+      // 按选谁分支时，单体效果的实际对象是确定的：“选别人”分支不会给自己，“选自己”分支只给自己。
+      // 分支限制选谁，不改变原始作用范围。ptOneOther 表示排除选中者。
       final target = f.funcTargetType.name;
       if (np &&
           f.funcType.name.startsWith('damageNp') &&
           const {'enemyAll', 'enemyFull', 'enemyRange'}.contains(target))
         out['aoe'] = true;
       if (f.svals.isEmpty) continue;
-      final v = f.svals[(level - 1).clamp(0, f.svals.length - 1)].Value ?? 0;
+      final v = f.svals[(level - 1).clamp(0, f.svals.length - 1)].Value ?? f.svals.first.Value ?? 0;
+      final row=f.svals[(level-1).clamp(0,f.svals.length-1)];
+      final turns=row.Turn??f.svals.first.Turn??1;
+      // foe：加成要求敌人具备的特性（例如只对〔人之力〕的敌人特攻）。逐面逐敌是否生效在试伤时填进 foes。
+      // 以前只留卡色条件，带敌人条件的特攻被当成无条件加成（2026-12-09 用户指出光之高扬斯卡娅的特攻被高估）。
+      void feature(String type,{int value=0,int delay=0,List<int> traits=const [],String? aim,List<int> foe=const [],int foeType=0}){
+        effects.add({'skill':slot,'type':type,'v':value,'turn':turns,'delay':delay,'count':row.Count??f.svals.first.Count??-1,
+          'only':row.Value2??f.svals.first.Value2??0,
+          // colors：1 蓝 2 红 3 绿 4 EX 5 弱 6 强。只对 EX 生效的加成记成 [4]，不会再被当成对所有卡色生效
+          // （2026-12-09：U-奥尔加玛丽的 Extra Attack +100% 被算进宝具和普通卡）。on：只对宝具（np）或只对普通卡（face）生效。
+          'target':aim??target,'np':np,'colors':[for(final t in traits)if(t>=4001&&t<=4006)t-4000],if(branch!=null)'branch':branch,
+          if(traits.contains(4007))'on':'np' else if(traits.contains(4008))'on':'face',
+          if(foe.isNotEmpty)...{'foe':foe,'foeType':foeType}});
+      }
+      if(const {'gainNp','loseNp','gainStar','lossStar','shortenSkill','shortenUserEquipSkill','extendSkill','extendUserEquipSkill'}.contains(f.funcType.name))feature(f.funcType.name,value:v);
+      for(final b in f.buffs){
+        if(b.type==BuffType.delayFunction){
+          final sub=db.gameData.baseSkills[v];
+          if(sub!=null && sub.functions.any((x)=>x.funcTargetType.name=='ptOther'&&x.buffs.any((y)=>y.type==BuffType.donotSelectCommandcard))){
+            feature('forceSelf',delay:turns);
+          }
+        }
+        if(b.type==BuffType.donotSelectCommandcard){
+          if(target=='ptOther')feature('forceSelf');
+          if(target=='ptOneOther')feature('forceTarget');
+        }else if(b.type==BuffType.buffRate){
+          if(b.script.UpBuffRateBuffIndiv?.contains(Trait.buffNpDamageUp.value)==true)feature('npScale',value:v);
+        }else{
+          feature(b.type.name,value:v,traits:[...b.ckSelfIndv,...b.ckOpIndv],foe:b.ckOpIndv,foeType:b.script.checkIndvType??0);
+        }
+      }
+      if(f.funcType.name=='shortenSkill') add('cd',v.toDouble());
       if (v <= 0) continue;
       final all = const {'ptAll', 'ptFull', 'fieldAll'}.contains(target);
       final party =
           all || const {'ptOther', 'ptOtherFull', 'ptAnother'}.contains(target);
-      final one = const {'ptOne', 'ptOneOther'}.contains(target);
-      final self = all || target == 'self' || target == 'ptOne';
+      final one = target == 'ptOne' && branch != 'self';
+      final self = all || target == 'self' || (target == 'ptOne' && branch != 'other');
       if (f.funcType.name == 'gainNp') {
         if (np) {
           if (party) add('npParty', v / 100);
@@ -394,10 +468,38 @@ Map<String, dynamic> _role(BattleServantData p) {
   }
 
   for (final s in p.skillInfoList) {
-    if (s.skill != null) collect(s.skill!.functions, s.skillLv);
+    slot++;
+    if (s.skill == null) continue;
+    final variants = skillVariants(s.skill!, s.skillLv);
+    final timing = (out['timing'] as List)[slot-1] as Map;
+    if (variants.any((v)=>v.key.isNotEmpty)) {
+      timing['branches']=[for(final v in variants)v.key];
+      timing['targeted']=needsAllyTarget(s.skill!,s.skillLv);
+      final buttons=s.skillScript?.SelectAddInfo?.elementAtOrNull(s.skillLv-1)?.btn;
+      if(buttons!=null)timing['conditions']=[for(final b in buttons)
+        [for(final c in b.conds){'kind':c.cond.name,'value':c.value}]];
+    }
+    if (variants.length == 1 && variants.first.key.isEmpty) {
+      collect(variants.first.functions, s.skillLv);
+      continue;
+    }
+    // 分支或选项只会执行其中一种：效果分别记下并标上分支，汇总数值每项取最好的一种，不相加。
+    final before = {for (final e in out.entries) if (e.value is num) e.key: e.value as num};
+    final best = <String, num>{};
+    for (final v in variants) {
+      branch = v.key;
+      collect(v.functions, s.skillLv);
+      for (final k in before.keys) {
+        final d = (out[k] as num) - before[k]!;
+        if (d > (best[k] ?? 0)) best[k] = d;
+        out[k] = before[k]!;
+      }
+    }
+    branch = null;
+    for (final e in best.entries) out[e.key] = before[e.key]! + e.value;
   }
   final td = p.getCurrentNP();
-  if (td != null) collect(td.functions, p.playerSvtData?.tdLv ?? 1, np: true);
+  slot++;if (td != null) collect(td.functions, p.playerSvtData?.tdLv ?? 1, np: true);
   return out;
 }
 
@@ -445,6 +547,17 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
       ],
   ];
   final damage = [for (final wave in waves) List<int>.filled(wave.length, 0)];
+  // Read the actual NP multipliers from this probe, including conditional effects.
+  // Missing observations stay unknown and can never exclude a team.
+  final refund=List<double>.filled(waves.length,0);
+  profile['refund']=refund;
+  final faces=[for(final _ in waves)<Map<String,dynamic>>[]];
+  profile['faces']=faces;
+  // 全是多敌面时，只补一份首卡样本。记录实际目标，跨敌人折算仅用于提名。
+  final faceTarget=List<int>.filled(waves.length,0);
+  final needReference=!waves.any((wave)=>wave.length==1);
+  profile['faceTarget']=faceTarget;
+  final matchup = [for (final _ in waves) <Map<String, int>>[]];
   final errors = <String>[];
   for (int i = 0; i < waves.length; i++) {
     if (i > 0) {
@@ -461,7 +574,17 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
       ...battle.backupEnemies.whereType<BattleServantData>(),
     ];
     waves[i] = [for (final e in enemies) e.hp];
+    // 带敌人特性条件的加成：这一面每个敌人是否满足。判断方式和战斗里的增益生效检查相同。
+    for (final e in (profile['effects'] as List).cast<Map<String,dynamic>>()) {
+      final need = (e['foe'] as List?)?.cast<int>();
+      if (need == null) continue;
+      final type = e['foeType'] as int? ?? 0;
+      ((e['foes'] ??= List<List<bool>?>.filled(waves.length, null)) as List)[i] = [
+        for (final enemy in enemies) _foeMatch(enemy.getTraits(), need, type),
+      ];
+    }
     damage[i] = List<int>.filled(enemies.length, 0);
+    matchup[i] = [for (final _ in enemies) <String, int>{}];
     final depth = battle.snapshots.length;
     battle.pushSnapshot();
     try {
@@ -470,14 +593,34 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
       );
       battle.enemyTargetIndex = strongest.fieldIndex;
       final start = battle.recorder.records.length;
-      await _probeTurn(battle);
+      final sample=enemies.length==1||(needReference&&i==0);
+      if(sample)faceTarget[i]=enemies.indexOf(strongest);
+      final skillSpecial = await _probeTurn(battle,sample?faces[i]:null);
       for (final r
           in battle.recorder.records
               .skip(start)
               .whereType<BattleAttackRecord>()) {
         if (!r.attacker.isPlayer) continue;
+        if(r.targets.any((t)=>t.damageParams.isNp))refund[i]+=r.attackNp/100;
         for (final t in r.targets) {
           final j = enemies.indexWhere((e) => e.uniqueId == t.target.uniqueId);
+          final d = t.damageParams;
+          if (j >= 0 && d.isNp) {
+            final m = matchup[i][j];
+            if (d.classAdvantage > (m['relation'] ?? 0)) m['relation'] = d.classAdvantage;
+            if (d.npSpecificAttackRate > (m['special'] ?? 0)) m['special'] = d.npSpecificAttackRate;
+            m['color'] = d.currentCardType;
+            // 使用已结算的乘区作基准，避免重复计入自身增益、职阶和特攻。
+            m['atk']=1000+d.attackBuff-d.defenseBuff;
+            m['card']=1000+d.cardBuff-d.cardResist;
+            m['power']=1000+d.damageBuff-d.damageDefBuff+d.npDamageBuff-d.npDamageDefBuff;
+            m['npUp']=d.npDamageBuff;
+            m['specialPower']=1000+d.specialDamageBuff;
+            // 技能特攻：威力加成里只对这个敌人的特性（含先上的状态）生效的那部分，千分比。
+            final s = skillSpecial['${r.attacker.uniqueId}/${t.target.uniqueId}'] ?? 0;
+            if (s > (m['skillSpecial'] ?? 0)) m['skillSpecial'] = s;
+            m['flat']=d.damageAdditionBuff+d.damageReceiveAdditionBuff;
+          }
           if (j >= 0 && t.result.totalDamage > 0)
             damage[i][j] += t.result.totalDamage;
         }
@@ -495,12 +638,112 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
     'enemyHp': sum(waves.first),
     'eventSkills': eventSkills,
     'waves': waves,
-    'profile': {...profile, 'damage': damage},
+    'profile': {...profile, 'damage': damage, 'matchup': matchup},
     if (errors.isNotEmpty) 'probeErrors': errors,
   };
 }
 
-Future<void> _probeTurn(BattleData battle) async {
+/// 实测“出手者 + 一位辅助”（SPEC 第 10 节 2026-12-09）：队伍第 1 位是出手者，第 2 位是辅助。
+/// 两人把技能都开掉，单体技能一律指向出手者；只有出手者放宝具。队友的加成由战斗结算，
+/// 生效条件（敌人特性、卡色、只对宝具或普通卡等）都由它判断，程序不再自己重算。
+/// 每一面各自从满技能开始量，相当于把加成全压在这一面。单怪面顺带取出手者的普通卡样本。
+Future<Map<String, dynamic>> probePair(BattleData battle) async {
+  final waves = <List<int>>[
+    for (final stage in battle.niceQuest!.stages)
+      [for (final e in stage.enemies) if (e.deck == DeckType.enemy) e.hp],
+  ];
+  final damage = [for (final wave in waves) List<int>.filled(wave.length, 0)];
+  final faces = [for (final _ in waves) <Map<String, dynamic>>[]];
+  final errors = <String>[];
+  for (int i = 0; i < waves.length; i++) {
+    if (i > 0) {
+      try {
+        await battle.skipWave();
+      } catch (e) {
+        errors.add('skip ${i + 1}: $e');
+        break;
+      }
+    }
+    if (battle.waveCount != i + 1 || battle.nonnullEnemies.isEmpty) break;
+    final enemies = [...battle.nonnullEnemies, ...battle.backupEnemies.whereType<BattleServantData>()];
+    waves[i] = [for (final e in enemies) e.hp];
+    damage[i] = List<int>.filled(enemies.length, 0);
+    final depth = battle.snapshots.length;
+    battle.pushSnapshot();
+    try {
+      final strongest = battle.nonnullEnemies.reduce((a, b) => a.hp >= b.hp ? a : b);
+      battle.enemyTargetIndex = strongest.fieldIndex;
+      for (int s = 0; s < battle.onFieldAllyServants.length && s < 2; s++) {
+        final svt = battle.onFieldAllyServants[s];
+        if (svt == null) continue;
+        for (int j = 0; j < svt.skillInfoList.length; j++) {
+          final info = svt.skillInfoList[j];
+          if (info.skill == null || info.chargeTurn > 0 || !battle.canUseSvtSkillIgnoreCoolDown(s, j)) continue;
+          if (anySkillFunctions(info.skill!, info.skillLv).any((f) => f.funcType == FuncType.replaceMember)) continue;
+          battle.playerTargetIndex = 0;
+          await battle.activateSvtSkill(s, j);
+        }
+      }
+      if (enemies.length == 1) await _probeFaces(battle, faces[i]);
+      final attacker = battle.onFieldAllyServants[0];
+      final card = attacker?.getNPCard();
+      final start = battle.recorder.records.length;
+      if (attacker != null && card != null && attacker.canAttack()) {
+        attacker.np = 10000;
+        await battle.playerTurn([CombatAction(attacker, card)]);
+      }
+      for (final r in battle.recorder.records.skip(start).whereType<BattleAttackRecord>()) {
+        if (!r.attacker.isPlayer) continue;
+        for (final t in r.targets) {
+          final j = enemies.indexWhere((e) => e.uniqueId == t.target.uniqueId);
+          if (j >= 0 && t.result.totalDamage > 0) damage[i][j] += t.result.totalDamage;
+        }
+      }
+    } catch (e) {
+      errors.add('wave ${i + 1}: $e');
+    } finally {
+      while (battle.snapshots.length > depth) battle.popSnapshot();
+    }
+  }
+  return {
+    'waves': waves,
+    'pair': {'damage': damage, 'faces': faces},
+    if (errors.isNotEmpty) 'probeErrors': errors,
+  };
+}
+
+// Ranking samples only. Replay each representative color first, plus a
+// same-owner chain to observe Extra when the enemy survives long enough.
+Future<void> _probeFaces(BattleData b,List<Map<String,dynamic>> out) async {
+  final colors=b.nonnullPlayers.first.getCards().map((c)=>c.cardType).toList();
+  for(final color in colors.toSet()){
+    final first=colors.indexOf(color);
+    for(final critical in [false,true]){
+      final depth=b.snapshots.length;
+      b.pushSnapshot();
+      try{
+        final actor=b.nonnullPlayers.first;
+        final cards=actor.getCards();
+        final at=b.recorder.records.length;
+        final order=[first,for(int i=0;i<colors.length;i++)if(i!=first)i];
+        await b.playerTurn([for(final i in order.take(3))CombatAction(actor,cards[i]..critical=critical)]);
+        final hits=b.recorder.records.skip(at).whereType<BattleAttackRecord>()
+            .where((x)=>x.attacker.isPlayer&&x.targets.isNotEmpty).toList();
+        if(hits.isEmpty)continue;
+        final t=hits.first.targets.first,d=t.damageParams;
+        out.add({'color':color,'count':colors.where((x)=>x==color).length,
+          'critical':critical,'damage':t.result.totalDamage,'refund':hits.first.attackNp/100,
+          'extra':hits.length>=4?hits[3].targets.first.result.totalDamage:0,
+          'atk':1000+d.attackBuff-d.defenseBuff,'card':1000+d.cardBuff-d.cardResist,
+          'power':1000+d.damageBuff-d.damageDefBuff+(critical?d.criticalDamageBuff-d.criticalDamageDefBuff:0),
+          'flat':d.damageAdditionBuff+d.damageReceiveAdditionBuff});
+      }catch(_){/* unavailable samples stay absent */}
+      finally{while(b.snapshots.length>depth)b.popSnapshot();}
+    }
+  }
+}
+
+Future<Map<String, int>> _probeTurn(BattleData battle,[List<Map<String,dynamic>>? faces]) async {
   for (int i = 0; i < battle.onFieldAllyServants.length; i++) {
     final svt = battle.onFieldAllyServants[i];
     if (svt == null) continue;
@@ -510,7 +753,7 @@ Future<void> _probeTurn(BattleData battle) async {
           info.chargeTurn > 0 ||
           !battle.canUseSvtSkillIgnoreCoolDown(i, j))
         continue;
-      if (info.skill!.functions.any(
+      if (anySkillFunctions(info.skill!, info.skillLv).any(
         (f) => f.funcType == FuncType.replaceMember,
       ))
         continue;
@@ -524,9 +767,32 @@ Future<void> _probeTurn(BattleData battle) async {
         info.chargeTurn > 0 ||
         !battle.canUseMysticCodeSkillIgnoreCoolDown(k))
       continue;
-    if (info.skill!.functions.any((f) => f.funcType == FuncType.replaceMember))
+    if (anySkillFunctions(info.skill!, info.skillLv).any((f) => f.funcType == FuncType.replaceMember))
       continue;
     await battle.activateMysticCodeSkill(k);
+  }
+  if(faces!=null)await _probeFaces(battle,faces);
+  // 技能特攻（SPEC 第 10 节 2026-12-09）：放完技能、宝具前，对每个敌人算两次威力加成，
+  // 一次按敌人实际的特性和状态，一次当作敌人没有任何特性（只算普通威力加成）。差值就是技能特攻。
+  // 状态没上去（成功率低于概率门槛）就没有。读取增益会把计次增益标成已用，所以在快照里算完再退回。
+  final skillSpecial = <String, int>{};
+  final depth = battle.snapshots.length;
+  battle.pushSnapshot();
+  try {
+    for (final svt in battle.onFieldAllyServants) {
+      final card = svt?.getNPCard();
+      if (svt == null || card == null) continue;
+      for (final e in battle.nonnullEnemies) {
+        int all = 0;
+        for (final a in [BuffAction.damage, BuffAction.damageIndividuality, BuffAction.damageIndividualityActiveonly]) {
+          all += await svt.getBuffValue(battle, a, opponent: e, card: card);
+        }
+        final blind = await svt.getBuffValue(battle, BuffAction.damage, opponent: e, card: card, opponentTraitsOverride: const []);
+        if (all > blind) skillSpecial['${svt.uniqueId}/${e.uniqueId}'] = all - blind;
+      }
+    }
+  } finally {
+    while (battle.snapshots.length > depth) battle.popSnapshot();
   }
   final actions = <CombatAction>[];
   for (final svt in battle.onFieldAllyServants) {
@@ -540,6 +806,7 @@ Future<void> _probeTurn(BattleData battle) async {
     if (card != null) actions.add(CombatAction(svt, card));
   }
   if (actions.isNotEmpty) await battle.playerTurn(actions.take(3).toList());
+  return skillSpecial;
 }
 
 /// 为 true 时状态里带上每个单位身上的全部状态（调试用，请求里写 "detail": true）

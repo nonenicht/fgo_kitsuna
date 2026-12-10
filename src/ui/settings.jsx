@@ -3,6 +3,8 @@ import { ServantList, ServantPickerModal, Face, svtName, CEName, ceEffectText, c
 import { isOwnedSvt, isOwnedCE, questCategory, svtAllowed, classTraitOf } from '../core/input.js';
 import { grandKeys, grandLabel } from './team.jsx';
 import { exportSettings, importSettings } from '../store.js';
+import { Help } from './help.jsx';
+import { TierEditor } from './tier-editor.jsx';
 
 // ---------------------------------------------------------------- 持有从者、绊15、形态
 
@@ -11,7 +13,8 @@ export function ServantSettings({ data, s, update }) {
   const allIds = data.servants.map((x) => x.id);
   return (
     <div>
-      <p class="muted small">登录后按账号持有。访客的旧默认是全持有。绊15：标记“已到上限”的从者自己不再获得羁绊，但给全队 +25%；“仍可获得”的正常获得羁绊，同时给全队 +25%。</p>
+      <p class="small">登录后按账号的持有算。<Help>没登录（访客）时，旧的默认是全部持有。
+        绊15：“已到上限”的从者自己不再获得羁绊，但给全队 +25%；“仍可获得”的照常获得羁绊，也给全队 +25%。</Help></p>
       <div class="row gap wrap">
         <button onClick={() => update({ ownedSvt: {} })}>全部设为拥有</button>
         <button onClick={() => update({ ownedSvt: Object.fromEntries(allIds.map((id) => [id, false])) })}>全部设为没有</button>
@@ -47,7 +50,7 @@ export function CESettings({ data, s, update }) {
   const friend = new Set(s.friendCEs);
   return (
     <div>
-      <p class="muted small">程序从数据里自动识别羁绊礼装（排除活动限定效果）。登录后按账号持有。此页切换代表礼装的满破状态，取消满破会清除该种所有满破标记。不同副本请到账号页逐张编辑。</p>
+      <p class="small">羁绊礼装由程序从数据里自动识别，登录后按账号的持有算。<Help>不收活动限定的效果。这一页切换的是这种礼装的满破状态；取消满破会清掉这种礼装所有的满破标记。不同副本请到账号页逐张改。</Help></p>
       <div class="row gap wrap">
         <label>助战礼装来源
           <select value={s.supportMode} onChange={(e) => update({ supportMode: e.currentTarget.value })}>
@@ -104,7 +107,8 @@ export function GrandSettings({ data, s, update }) {
   const otherCls = other && pick.k.ex ? classTraitOf(other, pick.k.allow) : null;
   return (
     <div>
-      <p class="muted small">为每个职阶指定你的冠位从者，设置后一直沿用，随时可以改。EX Ⅰ、EX Ⅱ 各可以设两骑（不能同职阶）：你自己的这两骑可以同时编入队伍，但只有一骑有报酬提升位，计算前在关卡下面选这次用哪骑。冠位助战的两张礼装不受影响，和你自己的冠位从者同时生效。</p>
+      <p class="small">给每个职阶指定你的冠位从者，设好后一直沿用。<Help>EX Ⅰ、EX Ⅱ 各可以设两骑（不能同职阶）。这两骑可以同时编进队伍，但只有一骑有报酬提升位，计算前在关卡下面选这次用哪骑。
+        冠位助战的两张礼装不受影响，和你自己的冠位从者同时生效。</Help></p>
       <div class="grand-list">
         {keys.map((k) => (
           <div class={'grand-row' + (k.ex ? ' ex' : '')}>
@@ -128,28 +132,12 @@ export function GrandSettings({ data, s, update }) {
 
 // ---------------------------------------------------------------- 候选从者（按关卡分类分别保存）
 
-export function CandidateSettings({ data, s, update, quest }) {
-  const cats = [{ key: 'ordeal', label: '白纸化地球' }, ...grandKeys(data).map((k) => ({ key: `grand:${k.key}`, label: `冠位研鑽戦 · ${k.label}`, allow: k.allow })), { key: 'general', label: '其他关卡' }];
-  const [cat, setCat] = useState(questCategory(quest) ?? 'ordeal');
-  const c = cats.find((x) => x.key === cat);
-  const list = s.candidates[cat];
-  const set = list ? new Set(list) : null;
-  const servants = data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!c.allow || c.allow.some((t) => sv.traits.includes(t))));
-  const setList = (l) => update((o) => { const m = { ...o.candidates }; if (l === null) delete m[cat]; else m[cat] = l; return { candidates: m }; });
+// “候选从者”页只留分层（用户 2026-12-10 选“去掉分类名单”）。每个关卡用哪些从者，在配队计算页“参与的从者”里按关卡设。
+export function CandidateSettings({ data, s, update, account }) {
   return (
     <div>
-      <p class="muted small">每种关卡可以单独指定参与计算的候选从者；不指定就等于全部（已拥有的）从者。</p>
-      <div class="row gap wrap">
-        <label>关卡分类
-          <select value={cat} onChange={(e) => setCat(e.currentTarget.value)}>
-            {cats.map((x) => <option value={x.key}>{x.label}{s.candidates[x.key] ? `（已指定 ${s.candidates[x.key].length} 骑）` : ''}</option>)}
-          </select>
-        </label>
-        {set ? <button onClick={() => setList(null)}>取消指定（使用全部从者）</button> : <button onClick={() => setList([])}>开始指定候选从者</button>}
-        {set && <button onClick={() => setList(servants.map((x) => x.id))}>全选</button>}
-        {set && <span class="muted">已选 {set.size} 骑</span>}
-      </div>
-      {set && <ServantList servants={servants} isSelected={(id) => set.has(id)} onToggle={(id) => setList(set.has(id) ? list.filter((x) => x !== id) : [...list, id])} />}
+      <TierEditor data={data} s={s} update={update} account={account} />
+      <p class="small">每个关卡用哪些从者，在“配队计算”页的“参与的从者 · 候选从者”里设：按分层勾选几层，或自己指定名单。</p>
     </div>
   );
 }
@@ -161,7 +149,7 @@ export function BackupSettings({ s, update }) {
   const [msg, setMsg] = useState('');
   return (
     <div>
-      <p class="muted small">设置保存在本机（浏览器或客户端的本地存储）。可以复制下面的文本备份，或粘贴后导入。</p>
+      <p class="small">设置存在本机。可以导出成文本备份，或粘贴文本导入。<Help>存在浏览器或桌面版的本地存储里。</Help></p>
       <div class="row gap">
         <button onClick={() => { setText(exportSettings(s)); setMsg('已生成，复制下面的文本即可'); }}>导出设置</button>
         <button onClick={() => { try { update(importSettings(text)); setMsg('已导入'); } catch (e) { setMsg('导入失败：' + e.message); } }}>导入设置</button>

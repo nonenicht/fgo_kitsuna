@@ -1,7 +1,8 @@
 // 多面快搜只提供队伍和操作顺序建议。预测值不能用作排除条件。
 // 各面独立试伤，对每个敌人比较伤害和 HP。只打一个目标的宝具不能靠过量伤害覆盖其他目标。
+import { projected,backward } from './margins.js';
 const sum = xs => xs.reduce((a,b)=>a+b,0);
-function actor(id, p, waves, borrowed) {
+export function actor(id, p, waves, borrowed) {
   const floor=[];
   const ratios=waves.map((hp,w)=>{
     const r=hp.map((h,j)=>Math.max(0,p.damage?.[w]?.[j]??0)/Math.max(1,h));
@@ -9,7 +10,7 @@ function actor(id, p, waves, borrowed) {
     floor.push(worst);
     return .7*Math.min(1.6,worst)+.3*sum(r.map(x=>Math.min(1.6,x)))/r.length;
   });
-  return {id,borrowed,ratios,floor,initial:p.initial??0,self:p.self??0,party:p.party??0,
+  return {id,borrowed,profile:p,waves,ratios,floor,initial:p.initial??0,self:p.self??0,party:p.party??0,
     single:p.singleBuff??0,amplify:p.amplify??0,target:p.target??0,flexible:p.flexible??0,buff:p.buff??0,npParty:p.npParty??0,npBuff:p.npBuff??0};
 }
 const assist = a => 2*a.party+a.target+.5*a.buff;
@@ -43,30 +44,33 @@ export function balancedRatio(ratios,budget) {
   }
 }
 
-// 三人逐面分工。充能按整场分配一次，放宝具后提供给队友的 NP 只能用于后面。
-// 少量状态按最弱一面和总缺口排序。这里只估计技能供给，回收、持续时间、星数等由实战逐面结算。
-export function wavePlan(team,n,scale=1) {
-  const pool=sum(team.map(a=>a.target));
-  const start=team.map(a=>a.initial+a.self-a.flexible+sum(team.map(b=>b===a?0:b.party)));
-  const buff=team.map(a=>sum(team.map(b=>b===a?0:Math.min(65,Math.max(0,b.buff-(b.single??0))))));
-  const budget=scale*(50+sum(team.map(a=>(a.single??0)+.5*(a.amplify??0))))/180;
-  let states=[{ratios:[],np:start,boost:0,spent:0,weak:2,total:0,order:[]}];
-  for(let w=0;w<n;w++){
-    const next=[];
-    for(const s of states)for(let i=0;i<3;i++){
-      const a=team[i],short=Math.max(0,100-s.np[i]),spent=s.spent+short;
-      const np=s.np.map((x,j)=>j===i?Math.max(0,x-100):x+a.npParty);
-      const ratio=a.ratios[w]*(1+scale*Math.min(140,buff[i]+s.boost)/180);
-      const ratios=[...s.ratios,ratio];
-      const weak=balancedRatio(ratios,budget),total=s.total+Math.min(1.35,ratio);
-      const deficit=Math.max(0,spent-pool);
-      const score=1.7*Math.min(1.2,weak)+total/n-1.3*deficit/100-.01*spent/100;
-      next.push({ratios,np,boost:s.boost+Math.min(45,a.npBuff),spent,weak,total,score,order:[...s.order,i]});
+// 普通逐面队列同时保留无外援估计和按乘区叠加的估计。
+export function wavePlan(team,n,scale=1,lastActor=null){
+  const waves=team[0].waves??Array.from({length:n},()=>[1]);
+  const profiles=team.map(x=>x.profile??x);
+  const ratios=team.map((a,i)=>waves.map((hp,w)=>{
+    if(!scale||!a.profile)return a.ratios[w];
+    const q=hp.map((h,j)=>Math.min(1.6,projected(profiles,w,i,j)/Math.max(1,h)));
+    const low=Math.min(...q);
+    return a.ratios===a.floor?low:.7*low+.3*sum(q)/q.length;
+  }));
+  let paths=[[]];
+  for(let w=n-1;w>=0;w--){
+    const ids=w===n-1&&lastActor!=null?[lastActor]:[0,1,2];
+    paths=paths.flatMap(path=>ids.map(i=>[i,...path]));
+    if(paths.length>81){
+      const value=p=>sum(p.map((i,k)=>ratios[i][w+k]));
+      paths.sort((a,b)=>value(b)-value(a));paths.length=81;
     }
-    next.sort(byScore);
-    states=next.slice(0,18);
   }
-  return states[0];
+  let best;
+  for(const order of paths){
+    const r=order.map((i,w)=>ratios[i][w]);
+    const missing=sum(backward(profiles,waves,order).map(x=>x.np));
+    const score=1.7*Math.min(1.2,...r)+sum(r.map(x=>Math.min(1.35,x)))/n-1.3*missing/100;
+    if(!best||score>best.score)best={score,order,ratios:r,spent:missing};
+  }
+  return best;
 }
 
 // 同一前排只负责提供搜索起点。所有助战和魔术礼装仍由精确队列独立枚举。

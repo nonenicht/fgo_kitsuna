@@ -480,6 +480,12 @@ class FunctionExecutor {
           await ReplaceMember.replaceMember(battleData, dataVals);
           break;
         case FuncType.cardReset:
+          // 固定前排手牌模型忽略不确定重发。仍结算同一技能的其他效果。
+          if (battleData.ignoreHandLock && battleData.nonnullPlayers.where(
+              (s)=>!s.hasBuffNoProbabilityCheck(BuffAction.donotSelectCommandcard)).length!=1) {
+            for(final target in targets){battleData.setFuncResult(target.uniqueId,true);}
+            break;
+          }
           for (final svt in battleData.nonnullPlayers) {
             svt.battleBuff.removeBuffOfType(BuffType.fixCommandcard);
           }

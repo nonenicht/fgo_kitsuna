@@ -113,11 +113,11 @@ it('六槽降配和独立复核保留相同的实际出击外观，拒绝过期�
   const battleTeam=structuredClone(currentTeam);
   battleTeam[0].skillLvs[0]=10;
   const entry={layout,currentTeam,battleTeam,support:1,supFront:false,supportRole:'verifiedRear',
-    supportBuild:currentTeam[5],lowestTier:'t1',verification:{kind:'byHand',strategy:{}}};
+    supportBuild:currentTeam[5],lowestTier:'custom',verification:{kind:'byHand',strategy:{}}};
   const input={entry,quest,data,account};
   expect(replayRequest(input).team).toEqual(battleTeam);
   const trainer=createTraining({account,options:{expanded:true}});
-  expect(trainer.identify(currentTeam,battleTeam)).toBe('t1');
+  expect(trainer.identify(currentTeam,battleTeam)).toBe('custom');
   const seen=[];
   const result=await refineTraining({...input,engine:{request:async q=>{
     seen.push(q.team.map(s=>s?.battleForm??null));

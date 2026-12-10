@@ -37,23 +37,23 @@ export function skillLabel(x) {
 }
 
 // 本机实时传输仅推送新策略。按次处理，原榜单和最终导出的 JSON 始终包含完整策略。
-function remap(result, fn) {
-  const mapEntry=e=>({...e,verification:fn(e.verification),...(e.alternatives&&{alternatives:e.alternatives.map(mapEntry)})});
+function remap(result, fn, keep=x=>x) {
+  const mapEntry=e=>keep({...e,verification:fn(e.verification),...(e.alternatives&&{alternatives:e.alternatives.map(mapEntry)})},e.verification?.strategyId);
   const board = b => ({...b,tiers:Object.fromEntries(Object.entries(b.tiers).map(([key,t])=>
     [key,{...t,results:t.results.map(mapEntry)}]))});
-  return {...board(result),...(result.preferred && {preferred:Object.fromEntries(
+  return {...board(result),...(result.verifiedArchive && {verifiedArchive:result.verifiedArchive.map(mapEntry)}),...(result.preferred && {preferred:Object.fromEntries(
     Object.entries(result.preferred).map(([key,b])=>[key,board(b)]))})};
 }
 
 export function packUpdates() {
-  let previous = new Map(), nextId = 1;
+  let previous = new Map(), nextId = 1;const ids=new WeakMap();
   return result => {
     const current = new Map(), strategies = {};
     const packed = remap(result, verification => {
       if (!verification?.strategy) return verification;
       const {strategy,...rest} = verification;
       let id = current.get(strategy) ?? previous.get(strategy);
-      if (!id) { id = nextId++; strategies[id] = strategy; }
+      if (!id) { id = ids.get(strategy)??nextId++; ids.set(strategy,id); strategies[id] = strategy; }
       current.set(strategy,id);
       return {...rest,strategyId:id};
     });
@@ -62,7 +62,18 @@ export function packUpdates() {
   };
 }
 
+// 同一轮的进度快照会反复重建 JS 对象。保持同一出击输入和策略的界面身份，
+// 才能在名次变化后继续找到降配和审核。只弱引用已离榜且没有附加任务的条目。
 export function unpackUpdates() {
+  const entries=new Map();
+  function keep(e,id){
+    if(!id)return e;
+    const k=e.archiveId??JSON.stringify([id,e.key,e.layout,e.support,e.mysticCode,e.battleTeam,e.lowestTier,e.bond]);
+    const old=entries.get(k)?.deref();
+    if(!old){entries.set(k,new WeakRef(e.verification));return e}
+    Object.assign(old,e.verification);
+    return {...e,verification:old};
+  }
   let previous = new Map();
   return ({result,strategies}) => {
     if (!strategies) return result;
@@ -74,7 +85,7 @@ export function unpackUpdates() {
       if (!strategy) throw Error('未收到完整手牌策略，请保留上次榜单');
       current.set(strategyId,strategy);
       return {...rest,strategy};
-    });
+    },keep);
     previous = current;
     return full;
   };
@@ -83,6 +94,7 @@ export function unpackUpdates() {
 
 // 极接近 100% 的有理数可能显示为 100。只有分子等于分母才写成全覆盖。
 export function coverageLabel(v) {
+  if(v.zeroCardIncome||v.strategy?.zeroCardIncome)return '零回收模型内 '+v.coveragePercent+'%';
   if (!v.coverageFraction) return v.coveragePercent+'%';
   const [n,d] = v.coverageFraction.map(BigInt);
   if (n===d) return '100%';

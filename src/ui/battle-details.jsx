@@ -1,21 +1,27 @@
 import {HandView} from './hand-view.jsx';
 import {useState,useEffect,useRef} from 'preact/hooks';
 import {skillLabel} from './hand-strategy.js';
+import {AUDIT_MODEL,canAuditPlaybook} from '../solver/playbook-verify.js';
+import {Help} from './help.jsx';
+import {localJob,queueSummary,pin,useRefine,updateSide} from './refine-store.js';
+import {eventBonus} from './common.jsx';
 
-export function Equipment({data,account,s,update,disabled}){
+export function Equipment({data,account,s,update,disabled,eventId=null}){
   const [q,setQ]=useState('');
   const selected=s.battleCEs??[];
-  const rows=data.ces.filter(c=>account?.ces?.[c.id]?.count>0);
+  // 本活动的加成礼装排在最前面（SPEC 第 10 节 2026-12-07）
+  const rows=data.ces.filter(c=>account?.ces?.[c.id]?.count>0).sort((a,b)=>Number(eventBonus(b,eventId))-Number(eventBonus(a,eventId)));
   const text=c=>[c.cn,c.jp,c.id,c.no].join(' ').toLowerCase();
-  return <details>
-    <summary>参战礼装与副本 · 另选 {selected.length} 种</summary>
-    <p>默认使用羁绊礼装池。可加入任意持有的战斗礼装供前排选择。后排自动补全沿用原池。先在上方固定礼装，可在这里指定具体副本。只有已记录等级和突破的副本才能分别使用。</p>
+  return <details class="fold">
+    <summary>参战礼装与副本<span class="fold-note">{selected.length ? '另选 ' + selected.length + ' 种' : '只用羁绊礼装'}</span></summary>
+    <p class="small">勾选的战斗礼装也可以给前排用。<Help>默认只用羁绊礼装。这里可以加入任何持有的战斗礼装给前排选；后排自动补的仍按原来的礼装池。
+      在编队里锁定了礼装后，可以在下面指定用哪一张副本。只有记录了等级和突破的副本才能分开用。</Help></p>
     <input placeholder="搜索礼装名称或编号" value={q} onInput={e=>setQ(e.currentTarget.value.toLowerCase())}/>
     <div style={{maxHeight:'18rem',overflow:'auto'}}>
       {rows.filter(c=>text(c).includes(q)).map(c=><div key={c.id}><label>
         <input type="checkbox" disabled={disabled} checked={selected.includes(c.id)}
           onChange={e=>update({battleCEs:e.currentTarget.checked?[...selected,c.id]:selected.filter(id=>id!==c.id)})}/>
-        {c.cn||c.jp} · 可区分副本 {account.ces[c.id].copies?.length||1}
+        {c.cn||c.jp}{eventBonus(c,eventId)&&<span class="chip ok ev-tag">本活动加成</span>} · 可区分副本 {account.ces[c.id].copies?.length||1}
       </label></div>)}
     </div>
     <button disabled={disabled} onClick={()=>update({battleCEs:[]})}>清空额外候选</button>
@@ -56,7 +62,7 @@ export function Trace({trace,title='代表路径的逐面结算'}){
 export function ScoreDetails({entry:e}){
   const d=e.scoreDetails;
   if(!d)return null;
-  return <details><summary>总 Cost {d.cost} · 全队羁绊 {d.total} · 查看逐人收益、培养、纹章和单卡强化</summary>
+  return <details><summary>羁绊明细 · 全队 {d.total} · 总 Cost {d.cost} · 每骑的练度、纹章和单卡强化</summary>
     {e.layout.map((c,i)=>{
       if(!c)return null;
       const row=d.rows.find(r=>r.id===c.id),v=e.battleTeam?.[i];
@@ -79,10 +85,11 @@ export function AppearanceOptions({data,s,update,disabled}){
     if(value==='')delete battleForms[key];else battleForms[key]=+value;
     update({battleForms});
   };
-  return <details onToggle={e=>show(e.currentTarget.open)}>
-    <summary>战斗外观 · 允许 {allowed.length} 件灵衣 · 固定 {Object.keys(pins).length} 项</summary>
-    <label><input type="checkbox" disabled={disabled} checked={!!s.actualAppearance} onChange={e=>update({actualAppearance:e.currentTarget.checked})}/> 未单独锁定的己方和助战只用实际再临阶段外观</label>
-    <p>勾选会缩小证明范围，可减少同一队伍的外观组合。默认自动尝试已开放的再临阶段。灵衣需手动勾选，表示允许己方或助战使用，请自行核对持有情况。己方还须符合上方的羁绊形态限制。锁定外观只在该角色入队时生效。</p>
+  return <details class="fold" onToggle={e=>show(e.currentTarget.open)}>
+    <summary>战斗外观<span class="fold-note">允许 {allowed.length} 件灵衣 · 固定 {Object.keys(pins).length} 项</span></summary>
+    <label><input type="checkbox" disabled={disabled} checked={!!s.actualAppearance} onChange={e=>update({actualAppearance:e.currentTarget.checked})}/> 没单独锁定的己方和助战，只用实际的再临阶段外观</label>
+    <Help>默认会自动尝试已开放的各个再临阶段。勾上后证明范围变小，同一队伍要试的外观组合也变少。
+      灵衣要手动勾选，表示允许己方或助战用它，持有情况请自己核对。己方还要符合上面的羁绊形态限制。锁定的外观只在这个角色入队时生效。</Help>
     <input placeholder="搜索从者名称或编号" value={query} onInput={e=>setQuery(e.currentTarget.value)}/>
     {open&&<div style={{maxHeight:'18rem',overflow:'auto'}}>{data.servants.filter(v=>[v.id,v.no,v.jp,v.cn,v.mc].join(' ').toLowerCase().includes(query.toLowerCase())).map(v=>{
       const options=v.forms.flatMap(f=>(f.appearances??[]).map(x=>({...x,label:f.label})));
@@ -100,8 +107,14 @@ export function AppearanceOptions({data,s,update,disabled}){
   </details>;
 }
 
-export function ReplayHands({data,account,entry,quest,locks,runLocal,busy}){
+// 只读取当前战斗结果的审核。不同培养或后排可能共用同一策略对象。
+
+export function ReplayHands({data,account,entry,quest,locks,runLocal,busy,waitReason='',taskEntry}){
   const [trace,setTrace]=useState(null),[message,setMessage]=useState('');
+  const v=entry.verification;
+  const state=useRefine(v)??{};
+  const playbook=v.playbook?.auditModel===AUDIT_MODEL?v.playbook:null;
+  const {auditing=false,auditError='',auditProgress=''}=state;
   const replay=useRef();
   useEffect(()=>()=>replay.current?.abort(),[]);
   async function tracePath(branchIndices){
@@ -109,12 +122,42 @@ export function ReplayHands({data,account,entry,quest,locks,runLocal,busy}){
     const c=replay.current=new AbortController();
     setTrace(null);setMessage('正在用本次搜索的出击配置重放…');
     try{
-      await runLocal({runToken:crypto.randomUUID(),version:data.generatedAt,account,
+      await localJob(()=>runLocal({runToken:crypto.randomUUID(),version:data.generatedAt,account,
         traceRequest:{entry,quest,locks,branchIndices}},c.signal,msg=>{
           if(!c.signal.aborted&&msg.result){setTrace(msg.result.trace);setMessage('所选路径重放通过');}
-        });
+        }));
     }catch(err){if(!c.signal.aborted)setMessage(err.message);}
   }
-  return <><HandView verification={entry.verification} onTrace={!busy&&account?tracePath:null}/>
+  // 只在用户点开打法时调用。没有账号、或结果没有验证过关时不审核。
+  // 主搜索还在跑时也可以点（SPEC 第 10 节 2026-12-07）：本机服务另开一个进程和引擎来审核，不影响主搜索的结论，只分算力。
+  const coverage=quest?.battleOptions?.coverage??100;
+  const blocked=!account?'需要本机账号才能验证打法。':!v.strategy?'当前结果缺少手牌策略。':
+    !canAuditPlaybook(v,coverage)?'完整手牌表已收到，但缺少独立重放或覆盖率凭据，不能把简表标为已验证。':'';
+  async function openPlaybook(){
+    if(playbook||auditing||blocked||!runLocal)return;
+    pin(account,taskEntry);
+    const c=new AbortController();
+    updateSide(v,{auditing:true,auditError:'',auditProgress:'已排入打法任务',auditJob:c});
+    try{
+      let last=null;
+      await queueSummary(async()=>{
+        if(c.signal.aborted)return;
+        updateSide(v,{auditProgress:'正在独立审核'});
+        await runLocal({runToken:crypto.randomUUID(),version:data.generatedAt,account,
+          playbookRequest:{entry,quest,locks}},c.signal,msg=>{
+            if(msg.result?.playbook){
+              last=msg.result.playbook;
+              updateSide(v,{auditProgress:'已审核 '+(last.round??last.rounds??1)+' 轮'});
+            }
+          });
+      });
+      if(c.signal.aborted)return;
+      if(last?.auditModel!==AUDIT_MODEL)throw Error('未收到简表审核结论');
+      v.playbook=last;
+    }catch(err){if(!c.signal.aborted)updateSide(v,{auditError:err.message})}
+    finally{updateSide(v,{auditing:false,auditJob:null,auditProgress:''})}
+  }
+  return <>{auditing&&<p>{auditProgress} <button onClick={()=>state.auditJob?.abort()}>取消打法审核</button></p>}<HandView coverage={coverage} verification={{...v,playbook}} data={data} entry={entry} onTrace={account?tracePath:null}
+      onOpenPlaybook={openPlaybook} auditing={auditing} auditError={auditError||(!playbook&&blocked)||''}/>
     {message&&<p>{message}</p>}<Trace trace={trace} title="所选手牌路径的逐面结算"/></>;
 }

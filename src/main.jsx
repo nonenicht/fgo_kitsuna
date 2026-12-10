@@ -11,9 +11,16 @@ if (IS_CLIENT) {
 }
 
 const root = document.getElementById('app');
+// 仅开发模式：#preview-playbook 预览实战结果和打法的图标显示（src/ui/dev-preview.jsx），正式构建不包含
+if (import.meta.env.DEV && location.hash === '#preview-playbook') {
+  import('./ui/dev-preview.jsx').then((m) => m.previewPlaybook(root));
+} else if (import.meta.env.DEV && location.hash === '#preview-result') {
+  import('./ui/dev-preview.jsx').then((m) => m.previewResult(root));
+} else {
 root.textContent = '正在加载数据…';
 loadInitialData()
   .then((data) => { root.textContent = ''; render(<App initialData={data} />, root); }, () => {
     root.textContent='';
     render(<App initialData={{unavailable:true,generatedAt:'缺失',servants:[],ces:[],quests:[]}}/>,root);
   });
+}

@@ -20,6 +20,9 @@ export function questStatus(q, now = Date.now() / 1000) {
   return { text: rep, open: true };
 }
 export const warName = (data, id) => { const w = data.wars?.[id]; return w ? w.cn ?? w.jp : ''; };
+// 活动（章节）名带日文：中文名后面跟日文原名，两者一样或没有中文名时只写一个（SPEC 第 10 节 2026-12-07）
+export const warJp = (data, id) => { const w = data.wars?.[id]; return w?.cn && w.jp && w.jp !== w.cn ? w.jp : ''; };
+export const warLabel = (data, id) => { const jp = warJp(data, id); return warName(data, id) + (jp ? '（' + jp + '）' : ''); };
 export const spotName = (data, id) => { const x = data.spots?.[id]; return x ? x.cn ?? x.jp : ''; };
 export const questName = (q) => q.cn ?? q.jp;
 
@@ -83,7 +86,7 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
           {groups ? groups.map(([w, qs]) => (
             <div class="war-group">
               <button class="war-head" onClick={() => setExpanded((o) => ({ ...o, [w]: !o[w] }))}>
-                <span>{expanded[w] ? '▾' : '▸'} {warName(data, w) || `章节 ${w}`}</span>
+                <span>{expanded[w] ? '▾' : '▸'} {warName(data, w) || `章节 ${w}`}{warJp(data, w) && <small class="war-jp">{warJp(data, w)}</small>}</span>
                 <span class="muted small">{qs.length}</span>
               </button>
               {expanded[w] && qs.map((q) => <QuestRow data={data} q={q} now={now} onPick={onPick} showWar={false} />)}
@@ -101,21 +104,26 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
   );
 }
 
+// 只有一个阶段的关卡（例如活动的 90++），点整行就选中；有好几个阶段的，点下面对应阶段的按钮（SPEC 第 10 节 2026-12-07）
 function QuestRow({ data, q, now, onPick, showWar }) {
   const st = questStatus(q, now);
+  const single = q.ph.length === 1;
+  const pick = () => onPick(q.id, q.ph[0][0]);
   return (
-    <div class={'quest-row' + (st.open ? '' : ' closed')}>
+    <div class={'quest-row' + (st.open ? '' : ' closed') + (single ? ' pickable' : '')}
+      {...(single && { role: 'button', tabIndex: 0, title: '点一下选这个关卡', onClick: pick,
+        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } })}>
       <div class="qname">
         <b>{questName(q)}</b> <small>#{q.id}{q.needsItem?' · 消耗道具':''}</small>
         {q.cn && <small>{q.jp}</small>}
       </div>
       <div class="muted small">
-        {[showWar && warName(data, q.w), spotName(data, q.s), q.ap && `${q.ap} AP`, q.lv && `Lv${q.lv}`].filter(Boolean).join(' · ')}
+        {[showWar && warLabel(data, q.w), spotName(data, q.s), q.ap && `${q.ap} AP`, q.lv && `Lv${q.lv}`].filter(Boolean).join(' · ')}
         {' · '}<span class={st.open ? '' : 'warn'}>{st.text}</span>
       </div>
       <div class="qphases">
         {q.ph.map(([p, b]) => (
-          <button onClick={() => onPick(q.id, p)}>{q.ph.length > 1 ? `第 ${p} 阶段 · ` : ''}羁绊 {b}</button>
+          <button onClick={(e) => { e.stopPropagation(); onPick(q.id, p); }}>{q.ph.length > 1 ? `第 ${p} 阶段 · ` : ''}羁绊 {b}</button>
         ))}
       </div>
     </div>

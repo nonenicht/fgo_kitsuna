@@ -14,7 +14,7 @@ function list(text, count, min, max, label) {
 export function parseBuild(draft, grand) {
   const b = {};
   for (const [key, min, max, label] of [
-    ['lv', 1, 120, '等级'], ['limitCount', 0, 4, '再临'], ['tdLv', 1, 5, '宝具'], ['atkFou', 0, 2000, '攻击芙芙'], ['hpFou', 0, 2000, '生命芙芙'],
+    ['lv', 1, 120, '等级'], ['limitCount', 0, 4, '再临'], ['tdLv', 1, 5, '宝具'], ['atkFou', 0, 3000, '攻击芙芙'], ['hpFou', 0, 3000, '生命芙芙'],
   ]) if (present(draft[key])) b[key] = integer(draft[key], min, max, label);
   if (present(draft.skillLvs)) b.skillLvs = list(draft.skillLvs, 3, 1, 10, '技能');
   if (present(draft.appendLvs)) b.appendLvs = list(draft.appendLvs, 5, 0, 10, '附加技能');

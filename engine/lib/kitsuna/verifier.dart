@@ -32,9 +32,11 @@ import 'package:chaldea/app/battle/interactions/_delegate.dart' show BattleDeleg
 import 'package:chaldea/app/battle/utils/buff_utils.dart' show collectBuffsPerAction;
 import 'package:chaldea/app/battle/utils/battle_logger.dart' show BattleAttackRecord, BattleErrorMessageRecord, BattleLogType;
 import 'package:chaldea/models/models.dart';
+import 'skill_effects.dart';
 
 part 'np_proof.dart';
 part 'hands.dart';
+part 'simple.dart';
 part 'trace.dart';
 part 'wave_search.dart';
 
@@ -124,6 +126,10 @@ class TeamVerifier {
   // 诊断：打到的最远一面，以及那一面敌人剩余 HP 合计的最小值
   int _deepestWave = 0;
   int? _leastHpLeft;
+  // 最后一面未清场时，保存最接近清场的合法操作前缀。
+  // 仅供手牌求解器尝试。即使剩余 HP 为零也不能直接认定通关。
+  int? _finishHp;
+  List<Map<String, dynamic>>? _finishHint;
 
   final Future<BattleData> Function() freshBattle;
   TeamVerifier(
@@ -226,6 +232,7 @@ class TeamVerifier {
       if (status != 'pass')
         'closest': {
           'wave': _deepestWave,
+          if (_finishHint != null) 'finishHint': _finishHint,
           if (_leastHpLeft != null) 'enemyHpLeft': _leastHpLeft,
           if (fastTrial && _deepestWave == 0) ...{
             'wave': 1,
@@ -287,8 +294,12 @@ class TeamVerifier {
     final targets = allTargets
         ? [for (int i = 0; i < battle.onFieldAllyServants.length; i++) if (battle.onFieldAllyServants[i] != null) i]
         : damagers.isNotEmpty ? damagers : alive;
-    List<int?> targetsFor(BaseSkill skill) =>
-        skill.functions.any((f) => f.funcTargetType.needNormalOneTarget) ? targets : [null];
+    // 选目标看所有分支和选项的效果（skill_effects.dart）。按“选自己 / 选别人”分支的技能，自己和队友都要试。
+    List<int?> targetsFor(BattleSkillInfoData info, int? owner) {
+      final skill = info.skill!;
+      if (owner != null && branchesOnSelfTarget(skill)) return ({owner, ...targets}.toList()..sort());
+      return needsAllyTarget(skill, info.skillLv) ? targets : [null];
+    }
 
     final slots = <_Slot>[];
     for (int i = 0; i < battle.onFieldAllyServants.length; i++) {
@@ -300,9 +311,10 @@ class TeamVerifier {
         if (skill == null || info.chargeTurn > 0) continue;
         // 原版选技能界面另检查单槽禁用，技能编号从 1 开始。
         if (!battle.canUseSvtSkillIgnoreCoolDown(i, j) || svt.isDonotSkillSelect(j + 1)) continue;
-        if (!actualDeparture && _killsOwnSide(skill.functions)) continue;
-        if (skill.functions.any((f) => f.funcType == FuncType.replaceMember)) continue;
-        slots.add(_Slot(i, j, targetsFor(skill)));
+        final fs = anySkillFunctions(skill, info.skillLv);
+        if (!actualDeparture && _killsOwnSide(fs)) continue;
+        if (fs.any((f) => f.funcType == FuncType.replaceMember)) continue;
+        slots.add(_Slot(i, j, targetsFor(info, i)));
       }
     }
     for (int k = 0; k < battle.masterSkillInfo.length; k++) {
@@ -310,9 +322,10 @@ class TeamVerifier {
       final skill = info.skill;
       if (skill == null || info.chargeTurn > 0) continue;
       if (!battle.canUseMysticCodeSkillIgnoreCoolDown(k)) continue;
-      if (skill.functions.any((f) => f.funcType == FuncType.replaceMember)) continue;
-      if (!actualDeparture && _killsOwnSide(skill.functions)) continue;
-      slots.add(_Slot(null, k, targetsFor(skill)));
+      final fs = anySkillFunctions(skill, info.skillLv);
+      if (fs.any((f) => f.funcType == FuncType.replaceMember)) continue;
+      if (!actualDeparture && _killsOwnSide(fs)) continue;
+      slots.add(_Slot(null, k, targetsFor(info, null)));
     }
     return slots;
   }
@@ -490,7 +503,7 @@ class _NpOnly {
               final info = slot.svt == null
                   ? battle.masterSkillInfo[slot.skill]
                   : battle.onFieldAllyServants[slot.svt!]!.skillInfoList[slot.skill];
-              final charges = info.skill!.functions.any(
+              final charges = anySkillFunctions(info.skill!, info.skillLv).any(
                 (f) => f.funcTargetType.needNormalOneTarget && f.funcType.name.startsWith('gainNp'),
               );
               // 主输出已蓄满时，把单体充能交给离满槽最近的另一名输出。
@@ -598,6 +611,17 @@ class _NpOnly {
           CombatAction(battle.onFieldAllyServants[i]!, battle.onFieldAllyServants[i]!.getNPCard()!),
       ]);
       final cleared = v.afterAttack(wave);
+      if (!cleared && wave == v._waves && _plan.length == wave - 1 &&
+          order.isNotEmpty && (order.length < 3 || v._waves == 1) && !battle.allyDeparted) {
+        final hp = battle.onFieldEnemies.fold<int>(0, (a, e) => a + (e == null ? 0 : max(e.hp, 0)));
+        if (v._finishHp == null || hp < v._finishHp!) {
+          v._finishHp = hp;
+          v._finishHint = [
+            for (final prev in _plan) prev.toJson(),
+            _WavePlan(wave, skills, order, singleTarget ? target : null).toJson(),
+          ];
+        }
+      }
       bool ok = false;
       if (cleared) {
         if (!recurse) {
@@ -664,7 +688,9 @@ class _NpOnly {
           await v.apply(m);
           if (battle.snapshots.length <= depth) return _fail('技能取消或未执行');
         }
-        if (w.nps.isEmpty || w.nps.length > 3 || w.nps.toSet().length != w.nps.length) {
+        // 这个入口只执行宝具，不能把空列表当作一回合。普通卡必须交给手牌验证。
+        if (w.nps.isEmpty) return _fail('无宝具面请使用 certifyHands 或 replayHands 复核三张普通卡');
+        if (w.nps.length > 3 || w.nps.toSet().length != w.nps.length) {
           return _fail('宝具数量或顺序无效');
         }
         final ready = v.readyNps();

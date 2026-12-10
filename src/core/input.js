@@ -88,6 +88,11 @@ export function buildInput(data, s, restr = null) {
   const cells = cellsIn.map((c, i) => {
     if (!c) return null;
     if (c.kind === 'support') return { kind: 'support', ces: [norm(c.ces?.[0]), norm(c.ces?.[1])] };
+    // 己方从者由程序选、礼装指定（SPEC 第 10 节 2026-12-07）。礼装交给程序选时就和留空一样
+    if (c.kind === 'ownAny') {
+      const ce = norm(c.ces?.[0]);
+      return ce === 'auto' ? null : { kind: 'ownAny', ces: [ce, null] };
+    }
     const sv = svById.get(c.id);
     if (!sv) return null;
     if (!svtAllowed(q, sv, restr)) errors.push(`第 ${i + 1} 格的 ${sv.mc ?? sv.jp} 不能编入这个关卡`);
@@ -182,7 +187,8 @@ export function buildInput(data, s, restr = null) {
   // 礼装
   const ceCost = {}, ceEff = {}, supEff = {};
   const lockedCE = new Set();
-  for (const c of cells) for (const x of c?.kind === 'own' ? c.ces : []) if (x != null && x !== 'auto') lockedCE.add(x);
+  const withCE = (c) => c?.kind === 'own' || c?.kind === 'ownAny';
+  for (const c of cells) for (const x of withCE(c) ? c.ces : []) if (x != null && x !== 'auto') lockedCE.add(x);
   const ownAuto = [];
   for (const ce of data.ces) {
     if (!ce.bond && !lockedCE.has(ce.id)) continue;
@@ -191,7 +197,7 @@ export function buildInput(data, s, restr = null) {
     if (ce.bond && isOwnedCE(s, ce.id) && !lockedCE.has(ce.id) && ceEff[ce.id]) ownAuto.push(ce.id);
   }
   for (const c of cells) {
-    if (c?.kind !== 'own') continue;
+    if (!withCE(c)) continue;
     for (const x of c.ces) if (x != null && x !== 'auto' && !(x in ceCost)) { ceCost[x] = ceById.get(x)?.cost ?? 0; ceEff[x] = null; }
   }
   const supCell = cells.find((c) => c?.kind === 'support');

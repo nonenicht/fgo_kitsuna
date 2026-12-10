@@ -1,0 +1,604 @@
+{
+  "fit": {
+    "grid": {
+      "manual": {},
+      "strongRepeat": {
+        "recast": 0.8
+      },
+      "weakRepeat": {
+        "recast": 0.1
+      },
+      "strongCards": {
+        "finish": 0.8
+      },
+      "weakCards": {
+        "finish": 0.05
+      },
+      "measured": {
+        "prior": 0.08,
+        "hybrid": 0.06
+      },
+      "partners": {
+        "prior": 0.4,
+        "hybrid": 0.35
+      },
+      "depth": {
+        "spread": 0.04
+      },
+      "breadth": {
+        "spread": 0.55
+      },
+      "more": {
+        "interval": 3
+      },
+      "less": {
+        "interval": 6
+      },
+      "synergy": {
+        "recast": 0.65,
+        "finish": 0.55,
+        "prior": 0.12,
+        "hybrid": 0.3
+      },
+      "balance": {
+        "spread": 0.4,
+        "recast": 0.55,
+        "finish": 0.45,
+        "interval": 3
+      },
+      "early": {
+        "tuning": {
+          "wEarly": 2,
+          "wJoint": 2
+        }
+      },
+      "supply": {
+        "tuning": {
+          "wSupply": 2,
+          "wEarly": 1.5
+        }
+      },
+      "driver": {
+        "tuning": {
+          "score": "two"
+        }
+      },
+      "segment": {
+        "tuning": {
+          "segment": 0.8
+        }
+      },
+      "cardShare": {
+        "share": 0.3
+      }
+    },
+    "best": "strongRepeat",
+    "scores": {
+      "manual": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 11,
+        "hits150": 38,
+        "found": 17,
+        "cd": 27,
+        "card": 2,
+        "multi": 16,
+        "score": 0.0810252938178098,
+        "medianMs": 3302.8223,
+        "changed": 0,
+        "eligible": true
+      },
+      "strongRepeat": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 11,
+        "hits150": 38,
+        "found": 17,
+        "cd": 27,
+        "card": 2,
+        "multi": 17,
+        "score": 0.09541430603176064,
+        "medianMs": 3319.9916999999914,
+        "changed": 0,
+        "eligible": true
+      },
+      "weakRepeat": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 10,
+        "hits150": 38,
+        "found": 17,
+        "cd": 27,
+        "card": 2,
+        "multi": 15,
+        "score": 0.07990753041985885,
+        "medianMs": 3247.3781000000017,
+        "changed": 0,
+        "eligible": false
+      },
+      "strongCards": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 10,
+        "hits150": 36,
+        "found": 16,
+        "cd": 25,
+        "card": 2,
+        "multi": 15,
+        "score": 0.073201128975799,
+        "medianMs": 3210.7589000000007,
+        "changed": 0,
+        "eligible": false
+      },
+      "weakCards": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 11,
+        "hits150": 37,
+        "found": 17,
+        "cd": 26,
+        "card": 2,
+        "multi": 15,
+        "score": 0.08021140812354509,
+        "medianMs": 3259.2379000000074,
+        "changed": 0,
+        "eligible": false
+      },
+      "measured": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 10,
+        "hits150": 33,
+        "found": 15,
+        "cd": 22,
+        "card": 2,
+        "multi": 15,
+        "score": 0.06050398556344298,
+        "medianMs": 2953.954300000005,
+        "changed": 0,
+        "eligible": false
+      },
+      "partners": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 12,
+        "hits150": 41,
+        "found": 17,
+        "cd": 30,
+        "card": 2,
+        "multi": 16,
+        "score": 0.08984799519819926,
+        "medianMs": 2943.4850000000006,
+        "changed": 0,
+        "eligible": true
+      },
+      "depth": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 11,
+        "hits150": 39,
+        "found": 18,
+        "cd": 28,
+        "card": 2,
+        "multi": 15,
+        "score": 0.08495273474761975,
+        "medianMs": 2952.9960999999967,
+        "changed": 0,
+        "eligible": true
+      },
+      "breadth": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 11,
+        "hits150": 36,
+        "found": 15,
+        "cd": 25,
+        "card": 2,
+        "multi": 15,
+        "score": 0.05287027268465629,
+        "medianMs": 2926.3055999999924,
+        "changed": 0,
+        "eligible": false
+      },
+      "more": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 12,
+        "hits150": 40,
+        "found": 16,
+        "cd": 31,
+        "card": 2,
+        "multi": 18,
+        "score": 0.08729971123451909,
+        "medianMs": 4199.592900000003,
+        "changed": 0,
+        "eligible": false
+      },
+      "less": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 9,
+        "hits150": 34,
+        "found": 15,
+        "cd": 23,
+        "card": 2,
+        "multi": 13,
+        "score": 0.050707098095350206,
+        "medianMs": 2186.3711000000003,
+        "changed": 0,
+        "eligible": false
+      },
+      "synergy": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 10,
+        "hits150": 39,
+        "found": 18,
+        "cd": 28,
+        "card": 2,
+        "multi": 18,
+        "score": 0.10183501434991363,
+        "medianMs": 3111.4819000000025,
+        "changed": 0,
+        "eligible": false
+      },
+      "balance": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 11,
+        "hits150": 38,
+        "found": 16,
+        "cd": 29,
+        "card": 2,
+        "multi": 18,
+        "score": 0.08566066784268486,
+        "medianMs": 4318.371199999994,
+        "changed": 0,
+        "eligible": false
+      },
+      "early": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 9,
+        "hits150": 37,
+        "found": 18,
+        "cd": 27,
+        "card": 2,
+        "multi": 15,
+        "score": 0.07883033095079527,
+        "medianMs": 3122.1839000000036,
+        "changed": 35,
+        "eligible": false
+      },
+      "supply": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 9,
+        "hits150": 35,
+        "found": 17,
+        "cd": 27,
+        "card": 2,
+        "multi": 15,
+        "score": 0.07779597743495648,
+        "medianMs": 3124.212599999999,
+        "changed": 38,
+        "eligible": false
+      },
+      "driver": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 12,
+        "hits150": 42,
+        "found": 18,
+        "cd": 29,
+        "card": 2,
+        "multi": 17,
+        "score": 0.08789387419498201,
+        "medianMs": 3079.837199999998,
+        "changed": 42,
+        "eligible": false
+      },
+      "segment": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 12,
+        "hits150": 39,
+        "found": 17,
+        "cd": 28,
+        "card": 2,
+        "multi": 16,
+        "score": 0.08126414862703403,
+        "medianMs": 3195.292699999998,
+        "changed": 40,
+        "eligible": false
+      },
+      "cardShare": {
+        "quests": 44,
+        "groups": 19,
+        "n": 466,
+        "hits40": 12,
+        "hits150": 38,
+        "found": 17,
+        "cd": 27,
+        "card": 2,
+        "multi": 16,
+        "score": 0.0810877437546019,
+        "medianMs": 3241.7179000000033,
+        "changed": 26,
+        "eligible": false
+      }
+    },
+    "cv": [
+      {
+        "fold": 0,
+        "best": "strongRepeat",
+        "base": {
+          "quests": 2,
+          "groups": 2,
+          "n": 35,
+          "hits40": 1,
+          "hits150": 2,
+          "found": 1,
+          "cd": 1,
+          "card": 0,
+          "multi": 0,
+          "score": 0.05349750530014842,
+          "medianMs": 3302.8223
+        },
+        "result": {
+          "quests": 2,
+          "groups": 2,
+          "n": 35,
+          "hits40": 1,
+          "hits150": 2,
+          "found": 1,
+          "cd": 1,
+          "card": 0,
+          "multi": 0,
+          "score": 0.05349750530014842,
+          "medianMs": 3376.4159000000072,
+          "changed": 0,
+          "eligible": true
+        }
+      },
+      {
+        "fold": 1,
+        "best": "strongRepeat",
+        "base": {
+          "quests": 2,
+          "groups": 2,
+          "n": 3,
+          "hits40": 0,
+          "hits150": 2,
+          "found": 2,
+          "cd": 2,
+          "card": 0,
+          "multi": 0,
+          "score": 0.31736437218608093,
+          "medianMs": 5063.002
+        },
+        "result": {
+          "quests": 2,
+          "groups": 2,
+          "n": 3,
+          "hits40": 0,
+          "hits150": 2,
+          "found": 2,
+          "cd": 2,
+          "card": 0,
+          "multi": 0,
+          "score": 0.31852510266277523,
+          "medianMs": 5037.497500000001,
+          "changed": 0,
+          "eligible": true
+        }
+      },
+      {
+        "fold": 2,
+        "best": "strongRepeat",
+        "base": {
+          "quests": 13,
+          "groups": 4,
+          "n": 50,
+          "hits40": 0,
+          "hits150": 1,
+          "found": 1,
+          "cd": 0,
+          "card": 0,
+          "multi": 1,
+          "score": 0.008488152896888018,
+          "medianMs": 3135.7455999999947
+        },
+        "result": {
+          "quests": 13,
+          "groups": 4,
+          "n": 50,
+          "hits40": 0,
+          "hits150": 1,
+          "found": 1,
+          "cd": 0,
+          "card": 0,
+          "multi": 1,
+          "score": 0.008488152896888018,
+          "medianMs": 3294.0293999999994,
+          "changed": 0,
+          "eligible": true
+        }
+      },
+      {
+        "fold": 3,
+        "best": "partners",
+        "base": {
+          "quests": 7,
+          "groups": 5,
+          "n": 94,
+          "hits40": 3,
+          "hits150": 12,
+          "found": 4,
+          "cd": 9,
+          "card": 0,
+          "multi": 9,
+          "score": 0.10417759937874502,
+          "medianMs": 3382.217499999999
+        },
+        "result": {
+          "quests": 7,
+          "groups": 5,
+          "n": 94,
+          "hits40": 3,
+          "hits150": 12,
+          "found": 4,
+          "cd": 9,
+          "card": 0,
+          "multi": 9,
+          "score": 0.10229110997356301,
+          "medianMs": 3106.945200000002,
+          "changed": 0,
+          "eligible": false
+        }
+      },
+      {
+        "fold": 4,
+        "best": "partners",
+        "base": {
+          "quests": 20,
+          "groups": 6,
+          "n": 284,
+          "hits40": 7,
+          "hits150": 21,
+          "found": 9,
+          "cd": 15,
+          "card": 2,
+          "multi": 6,
+          "score": 0.04048603651410843,
+          "medianMs": 3158.097099999999
+        },
+        "result": {
+          "quests": 20,
+          "groups": 6,
+          "n": 284,
+          "hits40": 7,
+          "hits150": 23,
+          "found": 9,
+          "cd": 17,
+          "card": 2,
+          "multi": 6,
+          "score": 0.04076007952425423,
+          "medianMs": 2648.8196999999927,
+          "changed": 0,
+          "eligible": true
+        }
+      }
+    ],
+    "cvBase": {
+      "quests": 44,
+      "groups": 19,
+      "n": 466,
+      "hits40": 11,
+      "hits150": 38,
+      "found": 17,
+      "cd": 27,
+      "card": 2,
+      "multi": 16,
+      "score": 0.0810252938178098,
+      "medianMs": 3302.8223
+    },
+    "cvHeld": {
+      "quests": 44,
+      "groups": 19,
+      "n": 466,
+      "hits40": 11,
+      "hits150": 40,
+      "found": 17,
+      "cd": 29,
+      "card": 2,
+      "multi": 16,
+      "score": 0.08073757129088102,
+      "medianMs": 3049.4820000000036,
+      "changed": 0,
+      "eligible": false
+    }
+  },
+  "decision": {
+    "candidate": "strongRepeat",
+    "base": {
+      "quests": 15,
+      "groups": 14,
+      "n": 261,
+      "hits40": 7,
+      "hits150": 28,
+      "found": 10,
+      "cd": 24,
+      "card": 8,
+      "multi": 10,
+      "score": 0.09758900672390415,
+      "medianMs": 3667.6587
+    },
+    "result": {
+      "quests": 15,
+      "groups": 14,
+      "n": 261,
+      "hits40": 7,
+      "hits150": 28,
+      "found": 9,
+      "cd": 24,
+      "card": 8,
+      "multi": 10,
+      "score": 0.08689076819286774,
+      "medianMs": 3800.398799999999,
+      "changed": 0,
+      "eligible": false
+    },
+    "selected": "manual",
+    "parameters": {}
+  },
+  "test": {
+    "selected": "manual",
+    "candidate": "strongRepeat",
+    "base": {
+      "quests": 16,
+      "groups": 11,
+      "n": 82,
+      "hits40": 6,
+      "hits150": 13,
+      "found": 6,
+      "cd": 8,
+      "card": 0,
+      "multi": 9,
+      "score": 0.09480275154036334,
+      "medianMs": 3122.248599999999
+    },
+    "result": {
+      "quests": 16,
+      "groups": 11,
+      "n": 82,
+      "hits40": 6,
+      "hits150": 13,
+      "found": 6,
+      "cd": 8,
+      "card": 0,
+      "multi": 9,
+      "score": 0.09411091710494937,
+      "medianMs": 2986.6101000000053,
+      "changed": 0,
+      "eligible": false
+    }
+  }
+}

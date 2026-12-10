@@ -7,25 +7,30 @@ export const ceName = (ce) => (ce ? ce.cn ?? ce.jp : '');
 // 礼装卡面（Atlas Academy 的图片服务器；生成数据时校验过地址规律，例外的才写在 ce.img 里）
 export const ceImage = (ce) => ce.img ?? `https://static.atlasacademy.io/JP/CharaGraph/${ce.id}/${ce.id}a.png`;
 
-// 礼装名：鼠标移上去（手机上点一下）显示卡面，方便认出是哪张
-export function CEName({ ce, bold = false }) {
+// 鼠标移上去（手机上点一下）在名字旁边显示图片。w × h 是图片区大小，窗口太矮时等比缩小
+function usePicture(w, h) {
   const [pos, setPos] = useState(null);
-  if (!ce) return null;
-  const CAP = 34; // 卡面下面的名字栏
+  const CAP = 34; // 图片下面的名字栏
   const open = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const vw = window.innerWidth, vh = window.innerHeight;
-    // 卡面 512×875，按窗口大小缩放，最大 200 宽
-    const H = Math.min(Math.round(200 * 875 / 512), vh - 8 - CAP);
-    const W = Math.round(H * 512 / 875);
-    const left = r.right + 8 + W <= vw ? r.right + 8 : Math.max(4, r.left - 8 - W);
+    const k = Math.min(1, (vh - 8 - CAP) / h);
+    const W = Math.round(w * k), H = Math.round(h * k);
+    const side = r.right + 8 + W <= vw ? r.right + 8 : r.left - 8 - W;
+    const left = Math.max(4, Math.min(side, vw - W - 4));
     const top = Math.min(Math.max(4, r.top - H / 3), vh - H - CAP - 4);
     setPos({ left, top, W, H });
   };
+  return [pos, { onMouseEnter: open, onMouseLeave: () => setPos(null), onClick: (e) => (pos ? setPos(null) : open(e)) }];
+}
+
+// 礼装名：鼠标移上去显示卡面，方便认出是哪张。卡面 512×875，最大 200 宽
+export function CEName({ ce, bold = false }) {
+  const [pos, on] = usePicture(200, Math.round(200 * 875 / 512));
+  if (!ce) return null;
   const Tag = bold ? 'b' : 'span';
   return (
-    <Tag class="ce-name" onMouseEnter={open} onMouseLeave={() => setPos(null)}
-      onClick={(e) => (pos ? setPos(null) : open(e))}>
+    <Tag class="ce-name" {...on}>
       {ceName(ce)}
       {pos && (
         <span class="ce-pop" style={{ left: pos.left + 'px', top: pos.top + 'px', width: pos.W + 'px' }}>
@@ -34,6 +39,27 @@ export function CEName({ ce, bold = false }) {
         </span>
       )}
     </Tag>
+  );
+}
+
+// 魔术礼装名：和从者礼装一样，鼠标移上去显示图片（男女主角穿这件礼装的立绘，各 1024×1024）
+export const mcName = (data, mc) => (mc ? data?.mysticCodes?.[mc.id]?.cn ?? mc.name ?? '魔术礼装 ' + mc.id : '');
+export function MCName({ mc, data }) {
+  const [pos, on] = usePicture(360, 180);
+  if (!mc) return null;
+  const info = data?.mysticCodes?.[mc.id];
+  const name = mcName(data, mc);
+  if (!info?.figure) return <span>{name}</span>;
+  return (
+    <span class="ce-name" {...on}>
+      {name}
+      {pos && (
+        <span class="ce-pop" style={{ left: pos.left + 'px', top: pos.top + 'px', width: pos.W + 'px' }}>
+          <span class="mc-figs">{info.figure.map((u, i) => <img src={u} alt={name + (i ? '（女主角）' : '（男主角）')} width={pos.W / 2} height={pos.H} />)}</span>
+          <span class="ce-pop-cap">{info.name}</span>
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -180,34 +206,66 @@ export function ServantPickerModal({ title, servants, onPick, onClose }) {
 
 // ---------------------------------------------------------------- 礼装选择
 
-export function CEPickerModal({ data, title, allowAuto = true, allowNone = true, onPick, onClose }) {
+// 选礼装（SPEC 第 10 节 2026-12-07）：默认列出全部礼装，新的在前，分页显示；可按羁绊、星级筛选，己方从者还能只看持有的。
+// 关键词按中文名、日文名、图鉴号找，空格分开多个词；字不连着也能找到（例如“黑杯”能找到“黑之圣杯”），连着的排前面。
+// 不列概念礼装 EXP 卡（不能装备）。选的是活动关卡时（eventId），这个活动的加成礼装排在最前面，标“本活动加成”。
+const CE_PAGE = 100;
+const CE_FILTERS = [['all', '全部'], ['bond', '羁绊礼装'], ['r5', '★5'], ['r4', '★4'], ['r3', '★3 及以下']];
+const isExpCard = (c) => /EXP(カード|卡)/.test(c.jp ?? '') || /EXP(カード|卡)/.test(c.cn ?? '');
+function ceMatch(c, words) {
+  const names = [c.cn, c.jp, String(c.no)].filter(Boolean).map((x) => x.toLowerCase());
+  let score = 2;
+  for (const w of words) {
+    if (names.some((x) => x.includes(w))) continue;
+    const inOrder = (x) => { let i = 0; for (const ch of x) if (ch === w[i] && ++i === w.length) return true; return false; };
+    if (!names.some(inOrder)) return 0;
+    score = 1;
+  }
+  return score;
+}
+/** 这个关卡所属活动的编号（没有就是 null） */
+export const questEvent = (data, quest) => (quest ? data.wars?.[quest.w]?.ev ?? null : null);
+export const eventBonus = (c, eventId) => eventId != null && !!c.ev?.includes(eventId);
+export function CEPickerModal({ data, title, allowAuto = true, allowNone = true, owned = null, eventId = null, onPick, onClose }) {
   const [q, setQ] = useState('');
-  const [all, setAll] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const bonusCount = useMemo(() => (eventId == null ? 0 : data.ces.filter((c) => eventBonus(c, eventId)).length), [data, eventId]);
+  const [mine, setMine] = useState(false);
+  const [pages, setPages] = useState(1);
   const list = useMemo(() => {
-    const kw = q.trim().toLowerCase();
-    return data.ces
-      .filter((c) => (all || c.bond) && (!kw || [c.cn, c.jp, String(c.no)].some((x) => x && x.toLowerCase().includes(kw))))
-      .slice(0, 300);
-  }, [data, q, all]);
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const keep = (c) => !isExpCard(c) && (filter === 'all' || (filter === 'event' ? eventBonus(c, eventId) : filter === 'bond' ? c.bond : filter === 'r5' ? c.r === 5 : filter === 'r4' ? c.r === 4 : (c.r ?? 0) <= 3)) &&
+      (!mine || owned?.[c.id]?.count > 0);
+    return data.ces.filter(keep).map((c) => ({ c, m: words.length ? ceMatch(c, words) : 2 })).filter((x) => x.m > 0)
+      .sort((a, b) => b.m - a.m || Number(eventBonus(b.c, eventId)) - Number(eventBonus(a.c, eventId)) || b.c.no - a.c.no).map((x) => x.c);
+  }, [data, q, filter, mine, owned, eventId]);
+  const shown = list.slice(0, pages * CE_PAGE);
   const pick = (v) => { onPick(v); onClose(); };
   return (
     <Modal title={title} onClose={onClose} wide>
       <div class="row gap wrap">
         {allowAuto && <button onClick={() => pick('auto')}>交给程序选</button>}
         {allowNone && <button onClick={() => pick(null)}>不带礼装</button>}
-        <input type="search" placeholder="搜索礼装名 / 图鉴号" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
-        <label><input type="checkbox" checked={all} onChange={(e) => setAll(e.currentTarget.checked)} /> 显示全部礼装（含非羁绊礼装，如黑杯）</label>
+        <input type="search" placeholder="礼装名（中文或日文）或图鉴号，空格分开多个词" value={q} style={{ flex: 1, minWidth: '240px' }}
+          onInput={(e) => { setQ(e.currentTarget.value); setPages(1); }} />
+      </div>
+      <div class="chips">
+        {[...(bonusCount ? [['event', '本活动加成']] : []), ...CE_FILTERS].map(([k, label]) => <button class={'chip' + (filter === k ? ' on' : '')} onClick={() => { setFilter(k); setPages(1); }}>{label}</button>)}
+        {owned && <label class="small"><input type="checkbox" checked={mine} onChange={(e) => { setMine(e.currentTarget.checked); setPages(1); }} /> 只看持有的</label>}
+        <span class="muted small">{list.length} 种，{bonusCount ? '本活动加成的排在最前，其余' : ''}新的在前</span>
       </div>
       <div class="ce-rows">
-        {list.map((c) => (
+        {shown.map((c) => (
           <div class="ce-row clickable" key={c.id} onClick={() => pick(c.id)}>
             <span class="no">No.{c.no}</span>
-            <span class="name"><CEName ce={c} bold /><small>{c.jp}</small></span>
-            <span class="cost">cost {c.cost}</span>
+            <span class="name"><CEName ce={c} bold />{eventBonus(c, eventId) && <span class="chip ok ev-tag">本活动加成</span>}<small>{c.jp}</small></span>
+            <span class="cost">{c.r ? '★' + c.r + ' · ' : ''}cost {c.cost}{owned?.[c.id]?.count > 0 ? <small class="owned"> 持有 ×{owned[c.id].count}</small> : null}</span>
             <span class="muted">{ceEffectText(data, c)}</span>
           </div>
         ))}
+        {!list.length && <div class="muted small" style={{ padding: '8px' }}>没有找到。试试换个关键词，或者把筛选换成“全部”。</div>}
       </div>
+      {list.length > shown.length && <button class="ghost" onClick={() => setPages(pages + 1)}>再显示 {Math.min(CE_PAGE, list.length - shown.length)} 种（还有 {list.length - shown.length} 种）</button>}
     </Modal>
   );
 }

@@ -2,9 +2,10 @@ import {useState} from 'preact/hooks';
 import {blankServant,copiesOf,edit,get} from '../account/profile.js';
 import catalog from '../account/catalog.js';
 import {ceLimits} from '../solver/trainingCatalog.js';
+import {Help} from './help.jsx';
 
 const fields=[
-  ['lv','等级',1,120],['limitCount','再临',0,4],['tdLv','宝具',1,5],['atkFou','ATK 芙芙',0,2000],['hpFou','HP 芙芙',0,2000],
+  ['lv','等级',1,120],['limitCount','再临',0,4],['tdLv','宝具',1,5],['atkFou','ATK 芙芙',0,3000],['hpFou','HP 芙芙',0,3000],
   ...[['skillLvs','技能',3,1,10],['appendLvs','追加',5,0,10],['cardStrengthens','指令卡 ATK',5,0,500],['commandCodes','纹章',5,0,99999999]]
     .flatMap(([k,title,n,min,max])=>Array.from({length:n},(_,i)=>[k+'.'+i,title+' '+(i+1),min,max])),
 ];
@@ -68,12 +69,14 @@ export function Roster({data,session,all,account:a}){
       const locks=training.locks?.[x.id]??[];
       for(const [k,,,max] of batchFields)if(!['*',k,k.split('.')[0]].some(t=>locks.includes(t)))changes['roster.'+x.id+'.'+k]=max;
     }
-    if(confirm('仅本次全图鉴假设。将筛选内持有从者设为 120 级、五宝、最终再临、技能和追加全满、双芙芙 2000、单卡强化 500。跳过锁定项，纹章不变。特殊从者请单独核对。'))save(changes);
+    if(confirm('仅本次全图鉴假设。将筛选内持有从者设为 120 级、五宝、最终再临、技能和追加全满、双芙芙 3000、单卡强化 500。跳过锁定项，纹章不变。特殊从者请单独核对。'))save(changes);
   }
   const setCopies=next=>save({[cePath+'copies']:next,[cePath+'owned']:!!next.length});
   return <section class="card profile">
     <h2>{all?'全图鉴假设':'持有与练度'} · 单项修改和培养范围</h2>
-    <p class="muted small">修改后自动保存。锁定表示自动培养不能改动。上限留空时按所选培养档。宝具、再临、礼装突破固定。绊 15、形态和冠位在相应分页编辑。</p>
+    <p class="small">改了自动保存。<Help>“锁定”：实战计算的培养不能改这一项。
+      “上限”：这一骑这一项最多练到多少；和实战计算里的培养上限一起用，取低的那个。留空就只看实战计算里的上限；那里没勾的项目不培养。
+      宝具、再临和礼装突破不会被培养改动。绊 15、形态和冠位在各自的页面改。</Help></p>
     <div class="row gap wrap">{Object.entries({sv:'从者',ce:'概念礼装',code:'账号纹章总数',mc:'御主礼装'}).map(([k,n])=><button class={tab===k?'primary':''} onClick={()=>{T(k);I(null);Q('');}}>{n}</button>)}</div>
     <div class="row gap wrap">
       <input type="search" placeholder="名字、编号或职阶" value={query} onInput={e=>Q(e.currentTarget.value)}/>

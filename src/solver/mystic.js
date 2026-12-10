@@ -10,11 +10,14 @@ function loadJson(dir, name) {
 
 const OFFENSE = new Set(['upAtk', 'upNpdamage', 'upCommandall', 'upCommandatk', 'upDamage', 'upCriticaldamage']);
 // 不模拟敌方行动（v7），这些效果对“能不能清掉”没有影响，比较时不算：回复、防御、回避、无敌、嘲讽、毅力、解除弱化、
-// 弱化耐性、对敌人的行动不能（敌人不行动）
-const IRRELEVANT_FUNCS = new Set(['gainHp', 'gainHpPer', 'subState', 'replaceMember']);
+// 弱化耐性、对敌人的行动不能（敌人不行动）。换牌、减敌充能、即死也不算（SPEC 第 10 节 2026-12-09：不考虑随机洗牌和敌方行动）。
+const IRRELEVANT_FUNCS = new Set(['gainHp', 'gainHpPer', 'subState', 'replaceMember', 'cardReset', 'delayNpturn']);
 const IRRELEVANT_BUFFS = new Set(['upDefence', 'avoidance', 'invincible', 'upHate', 'guts', 'gutsRatio',
   'upTolerance', 'avoidState', 'regainHp', 'upGainHp', 'donotAct', 'donotActCommandtype', 'upTolerancesubstate',
-  'upToleranceSubstate', 'reduceHp', 'upMaxhp', 'downCriticalRateDamageTaken', 'downCriticalStarDamageTaken']);
+  'upToleranceSubstate', 'reduceHp', 'upMaxhp', 'downCriticalRateDamageTaken', 'downCriticalStarDamageTaken',
+  'upNonresistInstantdeath']);
+// 只对 Extra Attack（特性 4004）的卡加成。实用搜索只打宝具和补位卡，不算（曾被误当成所有卡色）。
+const exOnly = (b) => /^upCommand/.test(b.type) && (b.ckSelfIndv ?? []).some((t) => t.id === 4004);
 
 /**
  * @param {string} dataDir Chaldea 的 dist 目录
@@ -35,22 +38,29 @@ export function mysticCodeOptions(dataDir, owned) {
       for (const f0 of base.functions ?? []) {
         const f = { ...(BF.get(f0.funcId) ?? {}), ...f0 };
         if (IRRELEVANT_FUNCS.has(f.funcType)) continue;
-        if ((f.buffs ?? []).length && f.buffs.every((b) => IRRELEVANT_BUFFS.has(b.type))) continue;
-        const sv = f.svals?.[Math.min(level, f.svals.length) - 1] ?? f.svals?.[0] ?? {};
+        if ((f.buffs ?? []).length && f.buffs.every((b) => IRRELEVANT_BUFFS.has(b.type) || exOnly(b))) continue;
+        // Atlas 省略与第一级相同的字段。空对象也必须继承基础值。
+        const sv = {...f.svals?.[0],...f.svals?.[Math.min(level, f.svals.length)-1]};
         const buffs = (f.buffs ?? []).map((b) => `${b.type}:${JSON.stringify(b.ckSelfIndv ?? [])}:${JSON.stringify(b.ckOpIndv ?? [])}`).join('+');
         effects.push({
           key: `${f.funcType}|${f.funcTargetType}|${buffs}|${JSON.stringify((f.functvals ?? []).map((t) => t.id))}`,
-          value: sv.Value ?? 0,
+          skill:sk.id, slot:mc.skills.indexOf(sk), only:sv.Value2??0, cd:base.coolDown?.[level-1]??99, value: sv.Value ?? 0,
           turn: sv.Turn ?? 0,
           count: sv.Count ?? 0,
           offense: (f.buffs ?? []).some((b) => OFFENSE.has(b.type)) || f.funcType === 'gainNp',
         });
       }
     }
-    // 进攻价值：己方的增伤（单位 0.1%）和充能（单位 0.01%，换算成 0.1%）
-    const score = effects
-      .filter((e) => e.offense && /pt|self/.test(e.key.split('|')[1]))
-      .reduce((a, e) => a + (e.key.startsWith('gainNp|') ? e.value / 10 : e.value), 0);
+    // 进攻价值：己方的增伤（单位 0.1%）和充能（单位 0.01%，换算成 0.1%）。
+    // 同一技能对几种卡色各加一次时只算一次：一张宝具卡只吃得到其中一种（以前三色各 20% 被算成 60%）。
+    const best = new Map();
+    for (const e of effects) {
+      const [fn, tgt, buffs = ''] = e.key.split('|');
+      if (!e.offense || !/pt|self/.test(tgt)) continue;
+      const k = e.slot + '|' + (buffs.split(':')[0] || fn) + '|' + tgt;
+      best.set(k, Math.max(best.get(k) ?? 0, fn === 'gainNp' ? e.value / 10 : e.value));
+    }
+    const score = [...best.values()].reduce((a, v) => a + v, 0);
     list.push({ id: mc.id, level, name: mc.name, score, effects });
   }
   const atLeast = (a, b) => (a === -1 || (b !== -1 && a >= b)); // -1 表示无限

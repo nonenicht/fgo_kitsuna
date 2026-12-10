@@ -54,8 +54,10 @@ function* reduce(base,team){
 // Exact for the given deployment, MC, battle rules and training domains.
 // Pending battle trees take turns with new builds. A Pareto cut uses only
 // a verified cheaper witness, never a failed stronger or weaker build.
-export async function minimizeTraining({trainer,base,seed,request,engine,ceiling='high',
-  hintPlan,seedStrategy,signal,budgetMs=Infinity,onProgress=()=>{}}){
+// check(team)：新实战计算的结果用（SPEC 第 10 节 2026-12-10），换掉下面按手牌证明的那一步。
+//   返回 { ok: true, verification } 过；{ ok: false } 过不了（不再往下降这一项）；{ unknown: true, reason } 引擎没给结论。
+export async function minimizeTraining({trainer,base,seed,request,engine,ceiling='custom',
+  hintPlan,seedStrategy,signal,budgetMs=Infinity,onProgress=()=>{},check=null}){
   const start=Date.now(), deadline=start+budgetMs;
   const stop=()=>signal?.aborted || Date.now()>=deadline;
   const rows=[],failedOpen=[],pending=[],priority=[],seen=new Set();
@@ -120,6 +122,25 @@ export async function minimizeTraining({trainer,base,seed,request,engine,ceiling
       j.cost=cost;
       j.mode=seedStrategy && (signature(seed)===id || !Object.keys(cost).length)?'replayHands':hintPlan?.length?'certifyHands':'proveHands';
     }
+    if(check){
+      stats.slices++;
+      const r=await interruptible(check(j.team),signal,deadline);
+      if(!r && stop()){pending.push(j);break;}
+      if(r?.ok){
+        stats.verified++;
+        for(let i=rows.length-1;i>=0;i--) if(dominates(cost,rows[i].cost)) rows.splice(i,1);
+        rows.push({team:j.team,tier:j.tier,cost,changes:trainingChanges(base,j.team),verification:r.verification});
+        if(!Object.keys(cost).length){
+          pending.length=priority.length=streams.length=0;
+        }else for(const candidate of reduce(base,j.team)) offer(candidate);
+        emit();
+      }else if(r?.unknown){
+        stats.unknown++;
+        reason=String(r.reason??'引擎未作结论');
+        failedOpen.push({tier:j.tier,cost});
+      }else stats.excluded++;
+      continue;
+    }
     const mode=j.mode;
     stats.slices++;
     const r=await interruptible(engine.request({...request,team:j.team,mode,
@@ -162,6 +183,7 @@ export async function refineTraining({entry,quest,training,minutes,locks,account
   if(!request.options?.hands) throw Error('精细降配需要手牌模型');
   const trainer=createTraining({account,data,options:{...training,expanded:true}});
   return minimizeTraining({trainer,base:entry.currentTeam,seed:request.team,request,engine,signal,onProgress,
-    ceiling:ceiling??entry.lowestTier,hintPlan:entry.verification.plan,seedStrategy:entry.verification.strategy,
+    // 只在本次计算的上限内找最省（SPEC 第 10 节 2026-12-07）
+    ceiling:ceiling??TIERS.at(-1),hintPlan:entry.verification.plan,seedStrategy:entry.verification.strategy,
     budgetMs:minutes==null?Infinity:minutes*60000});
 }

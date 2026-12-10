@@ -57,6 +57,7 @@ describe('发牌设置、重放和策略传输',()=>{
     const r={coveragePercent:100,coverageFraction:['9999999999999999999','10000000000000000000']};
     expect(meetsCoverage(r,100)).toBe(false);
     expect(meetsCoverage(r,95)).toBe(true);
+    expect(coverageLabel({...r,strategy:{zeroCardIncome:true},coverageFraction:['1','1']})).toBe('零回收模型内 100%');
     expect(coverageLabel(r)).toContain('99.9999%');
     expect(meetsCoverage({...r,coverageFraction:['0','0']},95)).toBe(false);
     expect(meetsCoverage({...r,coverageFraction:['19','20'],coveragePercent:95},95)).toBe(true);
@@ -76,7 +77,7 @@ describe('发牌设置、重放和策略传输',()=>{
     const pack=packUpdates(),unpack=unpackUpdates();
     const e={verification:{kind:'byHand',strategy}};
     const board={tiers:{current:{results:[e,e]}}};
-    const r={...board,preferred:{supportFront:board}};
+    const r={...board,preferred:{supportFront:board},verifiedArchive:[e]};
     const a=pack(r),b=pack(r);
     expect(Object.keys(a.strategies)).toHaveLength(1);
     expect(b.strategies).toEqual({});
@@ -84,6 +85,25 @@ describe('发牌设置、重放和策略传输',()=>{
     expect(e.verification.strategy).toBe(strategy);
     pack({tiers:{current:{results:[]}}});
     expect(Object.keys(pack(r).strategies)).toHaveLength(1);
+  });
+  it('同一策略刷新、离榜和归档后保留审核和降配，不串到新策略',async()=>{
+    const {setRefineState,refineOf,pin,pinned}=await import('../src/ui/refine-store.js');
+    const send=packUpdates(),receive=unpackUpdates(),account={};
+    const e={archiveId:'a',verification:{kind:'byHand',strategy}};
+    const frame=(results,verifiedArchive=[])=>receive(JSON.parse(JSON.stringify(send({tiers:{current:{results}},verifiedArchive}))));
+    const first=frame([e]).tiers.current.results[0];
+    pin(account,first);setRefineState(first,{busy:true});
+    const second=frame([e]).tiers.current.results[0];
+    first.verification.playbook={rounds:2};
+    expect(second.verification.playbook.rounds).toBe(2);
+    expect(refineOf(second).busy).toBe(true);
+    frame([]);
+    const archive=frame([], [e]).verifiedArchive[0];
+    expect(archive.verification.playbook.rounds).toBe(2);
+    expect(refineOf(archive).busy).toBe(true);
+    expect(pinned(account)).toEqual([first]);
+    const other=frame([{...e,archiveId:'b'}]).tiers.current.results[0];
+    expect(refineOf(other)).toBeNull();expect(other.verification.playbook).toBeUndefined();
   });
   it('核对整场策略、覆盖要求和重放标记，拒绝低于门槛或不同操作的结果',()=>{
     const account={servants:{1:{},2:{},3:{}},grands:[],classBoards:{}};

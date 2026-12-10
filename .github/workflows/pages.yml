@@ -1,4 +1,6 @@
-# 每天从 Atlas Academy / Chaldea 重新生成数据，并把网页版发布到 GitHub Pages。
+# 从 Atlas Academy / Chaldea 重新生成数据，并把网页版发布到 GitHub Pages。
+# 每小时检查一次上游（用户 2026-12-09：上游有时下午才更新，每天一次不够）。
+# 定时运行时先比较上游和网站上的版本，没有更新就不生成、不发布；推送 main 和手动运行时照常生成。
 # 网页版和桌面版都从这里取最新数据：
 #   data/data.json、version.json   网页数据
 #   data/engine/                   引擎数据（和网页数据用的是同一份 Chaldea 数据，桌面版的战斗引擎用）
@@ -8,20 +10,41 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '0 20 * * *' # 每天一次，UTC 20:00 = 北京时间 04:00
+    - cron: '23 * * * *' # 每小时第 23 分（避开整点高峰）。GitHub 忙时会推迟几分钟到几十分钟
   workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
+  issues: write # 引擎需要升级时开提醒（scripts/check-engine-version.mjs）
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.gate.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - id: gate
+        name: 上游有没有更新（定时运行才检查，推送和手动运行照常生成）
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            node scripts/check-upstream.mjs
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -32,6 +55,10 @@ jobs:
       - run: npm ci
       - name: 下载引擎数据（Chaldea）
         run: node scripts/fetch-engine-data.mjs .cache/engine-data
+      - name: 检查战斗引擎是否够新（不够就开提醒，不影响发布）
+        run: node scripts/check-engine-version.mjs .cache/engine-data
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: 生成网页数据（用同一份 Chaldea 数据）
         run: npm run data
         env:

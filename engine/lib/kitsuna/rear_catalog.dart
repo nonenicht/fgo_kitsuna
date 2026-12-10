@@ -59,37 +59,6 @@ Future<Map<String, dynamic>> rearCatalog(
       for (final e in fieldReleases.entries)
         int.parse('${e.key}'): e.value as bool,
     });
-  final sv = db.gameData.servantsById, ce = db.gameData.craftEssencesById;
-  final examples = <Map<String, dynamic>>[];
-  bool scan(String kind, int id, String name, List<NiceSkill> skills) {
-    bool found = false;
-    for (final sk in skills) {
-      for (final f in sk.functions) {
-        if (!{'ptFull', 'ptOtherFull'}.contains(f.funcTargetType.name))
-          continue;
-        found = true;
-        examples.add({
-          'kind': kind,
-          'id': id,
-          'name': name,
-          'skillId': sk.id,
-          'skill': sk.name,
-          'target': f.funcTargetType.name,
-          'function': f.funcType.name,
-        });
-      }
-    }
-    return found;
-  }
-
-  final directServants = [
-    for (final s in sv.values)
-      if (scan('servant', s.id, s.name, s.classPassive)) s.id,
-  ];
-  final directCes = [
-    for (final c in ce.values)
-      if (scan('ce', c.id, c.name, c.skills)) c.id,
-  ];
   return {
     ...await fieldCatalog(quest),
     'enemyHash': quest.enemyHash,
@@ -100,19 +69,11 @@ Future<Map<String, dynamic>> rearCatalog(
     'questDigest': sha256
         .convert(utf8.encode(jsonEncode(quest.toJson())))
         .toString(),
-    'allRear': true,
-    'questReadsRear': true,
-    'servants': sv.keys.toList(),
-    'ces': ce.keys.toList(),
-    'frontReaders': sv.keys.toList(),
-    'frontCeReaders': ce.keys.toList(),
-    'directServants': directServants,
-    'directCes': directCes,
-    'examples': examples,
-    'reasons': [
-      '可能读取后排的集合按保守上界返回。直接全队目标仅是扫描线索，仍受场上、装备及活动条件限制。',
-      '尚无法排除嵌套技能、条件计数、技能盘和关卡脚本的后排依赖，请提供实际六槽并区分后排缓存。',
-    ],
+    'frontOnly':true,
+    'allRear':false,
+    'questReadsRear':false,
+    for(final k in ['servants','ces','frontReaders','frontCeReaders','directServants','directCes','examples']) k:[],
+    'reasons':['固定前三格参加战斗。后排从者和所有后排礼装仅参与编队与羁绊计算。'],
     'questMechanics': {
       'waves': quest.stages.length,
       'simpleAi': quest.isLaplaceNeedAi,

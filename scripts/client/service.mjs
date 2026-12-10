@@ -2,7 +2,8 @@
 //   网页文件（客户端自带的网页版产物；/data/data.json 换成当前在用的网页数据）
 //   /__profile   账号目录（沿用开发服务器的插件 scripts/profile-store.mjs）
 //   /__kitsuna   实战计算（沿用 scripts/local-solver.mjs）
-//   /__client    客户端自己的接口：alive（窗口还开着）、update（启动时的数据更新结果）、capture（从模拟器抓取账号）
+//   /__client    客户端自己的接口：alive（窗口还开着）、update（启动时的数据更新结果）、capture（从模拟器抓取账号）、
+//                home（数据目录：查看、选择新位置、确认、撤销，见 home.mjs）
 // 两个插件原来挂在 Vite 上，这里给它们一个同样接口的小适配器，行为和 npm run dev 一致。
 import http from 'node:http';
 import fs from 'node:fs';
@@ -29,8 +30,9 @@ const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  *   onAlive()   页面报平安时调用
  *   onActive(b) 实战计算开始 / 结束
  *   capture     账号抓取（scripts/client/capture.mjs 的 captureRunner），没有就不提供
+ *   home        数据目录接口（scripts/client/home.mjs 的 homeApi），没有就不提供
  */
-export function createService({ webRoot, siteData, clientInfo, spawnWorker, update, onAlive, onActive, capture, log = () => {} }) {
+export function createService({ webRoot, siteData, clientInfo, spawnWorker, update, onAlive, onActive, capture, home, log = () => {} }) {
   const routes = [];
   const server = http.createServer(handle);
   let port = 0;
@@ -91,6 +93,10 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
     }
     const body = await readBody(req).catch(() => ({}));
     if (req.url === '/capture' && capture) return captureApi(body, res);
+    if (req.url === '/home' && home) {
+      try { return res.end(JSON.stringify(await home(body))); }
+      catch (e) { res.statusCode = 409; return res.end(JSON.stringify({ error: e.message })); }
+    }
     if (req.url === '/alive') {
       onAlive?.();
       return res.end('{}');

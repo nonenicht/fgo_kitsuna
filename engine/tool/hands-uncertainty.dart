@@ -63,6 +63,27 @@ Future<void> main() async {
   final unknown = await run((n) => n >= 2);
   if (unknown['status'] != 'unknown' || (unknown['unresolvedActions'] ?? 0) < 1)
     throw StateError('$unknown');
+  // 同一实际战斗分别走分片复查和不依赖游标的完整重算。
+  for (final coverage in [100, 95]) {
+    (req['options'] as Map)['coverage']=coverage;
+    req['exactRecovery']=true;
+    req['uninterrupted']=false;
+    req['maxNodes']=1;
+    req.remove('cursor');
+    var r=await run((_)=>false);
+    if(r['status']!='pending')throw StateError('未进入分片');
+    for(int i=0;i<100 && r['status']=='pending';i++){
+      req['cursor']=r['cursor'];req['maxNodes']=100;
+      r=await run((_)=>false);
+    }
+    if(r['status']!='pass'||r['replayVerified']!=true)throw StateError('复查失败 ${r['reason']} ${r['error']}');
+    req.remove('cursor');req['uninterrupted']=true;req['maxNodes']=1;
+    final direct=await run((_)=>false);
+    if(direct['status']!='pass'||direct['replayVerified']!=true||direct['coveragePercent']!=r['coveragePercent'])throw StateError('完整重算不一致');
+    final fault=await run((n)=>n>=2);
+    if(fault['status']!='unknown')throw StateError('模拟异常被误判');
+    print('$coverage% 复查、独立重放与异常保留通过');
+  }
   print('局部异常与未决覆盖率回归通过');
   exit(0);
 }

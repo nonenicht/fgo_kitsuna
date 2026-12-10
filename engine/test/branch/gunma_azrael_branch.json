@@ -1,0 +1,151 @@
+{
+ "note": "GUNMA 94164108，领主 + 阿兹拉伊尔 + 奥伯龙，阿特拉斯院制服，满配。用户口述的打法（SPEC 第 10 节 2026-12-08）。",
+ "request": {
+  "quest": {
+   "id": 94164108,
+   "phase": 1
+  },
+  "team": [
+   {
+    "svtId": 106500,
+    "lv": 120,
+    "limitCount": 4,
+    "tdLv": 5,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ],
+    "appendLvs": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "atkFou": 3000,
+    "hpFou": 3000,
+    "cardStrengthens": [
+     500,
+     500,
+     500,
+     500,
+     500
+    ],
+    "commandCodes": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "ce": {
+     "id": 9407850,
+     "lv": 100,
+     "limitCount": 4,
+     "limitBreak": true
+    },
+    "classBoard": "full",
+    "battleForm": 4
+   },
+   {
+    "svtId": 605300,
+    "lv": 120,
+    "limitCount": 4,
+    "tdLv": 5,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ],
+    "appendLvs": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "atkFou": 3000,
+    "hpFou": 3000,
+    "cardStrengthens": [
+     500,
+     500,
+     500,
+     500,
+     500
+    ],
+    "commandCodes": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "ce": {
+     "id": 9408390,
+     "lv": 100,
+     "limitCount": 4,
+     "limitBreak": true
+    },
+    "classBoard": "full",
+    "battleForm": 4
+   },
+   {
+    "svtId": 2800100,
+    "lv": 120,
+    "limitCount": 4,
+    "tdLv": 5,
+    "skillLvs": [
+     10,
+     10,
+     10
+    ],
+    "appendLvs": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "atkFou": 3000,
+    "hpFou": 3000,
+    "cardStrengthens": [
+     500,
+     500,
+     500,
+     500,
+     500
+    ],
+    "commandCodes": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "ce": {
+     "id": 9408800,
+     "lv": 100,
+     "limitCount": 4,
+     "limitBreak": true
+    },
+    "classBoard": "full",
+    "battleForm": 4
+   }
+  ],
+  "mysticCode": {
+   "id": 40,
+   "level": 10
+  },
+  "options": {
+   "random": 900,
+   "probability": 100,
+   "critAll": 42,
+   "critFocus": 25,
+   "coverage": 100,
+   "hands": true,
+   "simpleRules": true,
+   "fullBoards": true
+  }
+ }
+}

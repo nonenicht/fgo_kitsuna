@@ -53,6 +53,21 @@ export function randomInstance(seed) {
     cells[cell] = { kind: 'own', id, form: null, ces: [lockCE, 'auto'] };
     if (lockCE === ownAuto[0]) ownAuto.shift();
   }
+  // 程序选从者、礼装指定的格子（SPEC 第 10 节 2026-12-07）：0–2 格，礼装是非羁绊礼装、羁绊礼装或不带
+  if (r() < 0.4) {
+    const n = 1 + Math.floor(r() * 2);
+    for (let k = 0; k < n; k++) {
+      const free = cells.map((c, i) => (c ? -1 : i)).filter((i) => i >= 0);
+      if (!free.length) break;
+      const cell = pick(free);
+      const used = new Set(cells.flatMap((c) => (c?.kind === 'own' || c?.kind === 'ownAny' ? c.ces.filter((x) => x != null && x !== 'auto') : [])));
+      const opts = [null, 999, ...ownAuto].filter((x) => x == null || !used.has(x));
+      const ce = pick(opts);
+      cells[cell] = { kind: 'ownAny', ces: [ce, null] };
+      const at = ownAuto.indexOf(ce);
+      if (at >= 0) ownAuto.splice(at, 1);
+    }
+  }
   const grandQuest = r() < 0.35;
   let grandId = null;
   if (grandQuest) { grandId = ids[ids.length - 1]; if (!cells.some((c) => c?.id === grandId)) forced.push(grandId); }

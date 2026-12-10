@@ -119,7 +119,7 @@ extension _TraceHands on _HandGame {
         branch[key + 'Id'] == null ? branch[key] : refs[branch[key + 'Id']],
       );
       if (reset != null) {
-        if (universal ||
+        if ((universal && !reset.forced) ||
             branch['cards'] != null ||
             branch['next'] != null ||
             branch['nextId'] != null)

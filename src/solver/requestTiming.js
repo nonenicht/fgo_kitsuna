@@ -31,18 +31,19 @@ function classify(q,r){
 // Each completed slice is counted once. As a cursor advances, transfer the
 // preceding slices to its eventual outcome. A dropped or interrupted chain
 // remains pending. Weak keys avoid retaining large battle trees for telemetry.
-export function timeRequests(engine,clock=()=>performance.now()){
+export function timeRequests(engine,clock=()=>performance.now(),onStart=null){
   const totals=Object.fromEntries(categories.map(k=>[k,{count:0,ms:0}]));
   const running=new Set(), chains=new WeakMap();
   const timed=engine[workerClock]===true;
   const object=x=>x!==null&&typeof x==='object';
   function begin(q){
-    const token={start:clock()};
+    const token={start:clock()},settle=onStart?.(q);
     running.add(token);
     return r=>{
       if(!running.delete(token)) return;
       const category=classify(q,r);
       let ms=Math.max(0,clock()-token.start),count=1;
+      settle?.(ms,r); // 按本片实际占用结算，不重复累加游标历史。
       const prior=object(q.cursor)&&chains.get(q.cursor);
       if(prior){
         chains.delete(q.cursor);

@@ -16,6 +16,8 @@
 //                                                    c 为礼装 id、'auto'（程序选）或 null（不带）；c2 是冠位从者的报酬提升位
 //                    { kind:'support', ces:[c1, c2] }         助战位，c 同上
 //                    { kind:'npc' }                            关卡固定的 NPC 占着（不获得羁绊、不算 cost）
+//                    { kind:'ownAny', ces:[c1] }              这一格放一骑程序选的己方从者，普通礼装位必须是 c1（礼装 id 或 null）
+//                                                    （SPEC 第 10 节 2026-12-07）。穿的人从必须上场的和可选的从者里出，站这一格的那一排
 //   maxOwn         己方从者最多几骑（关卡限制；缺省 5）
 //   supportRow     助战必须在 'front' / 'back'（关卡限制；缺省不限）
 //   supportSlots   助战礼装数（1，冠位战里助战是冠位从者时为 2）
@@ -97,6 +99,7 @@ function prepare(inp) {
 
   // 格子
   P.locked = [];
+  P.any = []; // 程序选从者、礼装指定的格子：{ cell, row, ce }
   P.supportCell = null;
   let freeFront = 0, freeBack = 0;
   inp.cells.forEach((c, i) => {
@@ -104,8 +107,10 @@ function prepare(inp) {
     if (!c) { if (row === 'front') freeFront++; else freeBack++; return; }
     if (c.kind === 'npc') return;
     if (c.kind === 'support') { P.supportCell = { row, ces: c.ces ?? [] }; return; }
+    if (c.kind === 'ownAny') { P.any.push({ cell: i, row, ce: c.ces?.[0] ?? null }); return; }
     P.locked.push({ id: c.id, cell: i, row, ces: c.ces ?? ['auto', 'auto'] });
   });
+  P.anyFront = P.any.filter((a) => a.row === 'front').length;
   if (inp.cells.filter((c) => c?.kind === 'support').length > 1) return { error: '只能有 1 个助战' };
   P.forced = (inp.forced ?? []).filter((id) => !P.locked.some((l) => l.id === id));
   P.isGrandQuest = !!inp.grandQuest;
@@ -120,7 +125,8 @@ function prepare(inp) {
   }
   if (inp.supportRow) P.supportOptions = P.supportOptions.filter((o) => o.row === inp.supportRow);
   if (!P.supportOptions.length) return { error: inp.supportRow ? `助战必须在${inp.supportRow === 'front' ? '前' : '后'}排，但那里没有空位` : '没有空位放助战' };
-  if (P.locked.length > (inp.maxOwn ?? 5)) return { error: `这个关卡己方从者最多 ${inp.maxOwn} 骑` };
+  if (P.locked.length + P.any.length > (inp.maxOwn ?? 5)) return { error: `这个关卡己方从者最多 ${inp.maxOwn ?? 5} 骑` };
+  if (P.any.some((a) => a.ce === 'auto')) return { error: '程序选从者的格子要指定礼装' };
 
   // 锁定的礼装（己方）
   P.lockedOwnCE = [];   // [{id, eff, wearer, cost(若在普通位)}]
@@ -132,6 +138,16 @@ function prepare(inp) {
     if (isGrandHere && c2 != null && c2 !== 'auto') P.lockedOwnCE.push({ id: c2, eff: P.ownEff[c2], wearer: l.id });
     l.slot1 = c1 === 'auto';
     l.slot2 = isGrandHere && c2 === 'auto';
+  }
+  // 程序选从者的格子：礼装的全队效果和 cost 一定在；“只给自己”的效果算给穿的人（在叶子上）
+  for (const a of P.any) {
+    if (a.ce == null) continue;
+    lockedCost += inp.ceCost[a.ce] ?? 0;
+    P.lockedOwnCE.push({ id: a.ce, eff: P.ownEff[a.ce], wearer: null, any: a });
+  }
+  if (P.any.length) {
+    const ids = P.lockedOwnCE.map((x) => String(x.id));
+    if (new Set(ids).size !== ids.length) return { error: '同一张礼装不能锁在两格' };
   }
   P.lockedCost = lockedCost;
   P.lockedSvtCost = P.locked.reduce((s, l) => s + inp.servants[l.id].cost, 0);
@@ -279,15 +295,18 @@ function baseState(P, sup, supPick) {
 function searchOwnCEs(P, st, startIdx, top, stats) {
   const cls = P.ownClasses;
   const lockedSlots1 = P.locked.filter((l) => l.slot1).length;
-  const maxPicks = Math.min(P.maxTeam - P.locked.length - P.forced.length, st.sup.ff + st.sup.fb - P.forced.length);
+  // 程序选从者的格子（W 个）也要由必须上场的或选出来的从者站：多出 W 个格子，但这些人的普通礼装位已经用掉
+  const W = P.any.length;
+  const maxPicks = Math.min(P.maxTeam - P.locked.length - P.forced.length, st.sup.ff + st.sup.fb + W - P.forced.length);
   if (maxPicks < 0) return;
+  if (P.forced.length + maxPicks < W) return;
   const hasGrandInTeam = P.isGrandQuest && P.grandId != null && (P.locked.some((l) => l.id === P.grandId) || P.forced.includes(P.grandId));
   const rewardFree = hasGrandInTeam && (P.forced.includes(P.grandId) || P.locked.find((l) => l.id === P.grandId)?.slot2);
-  const maxNormalSlots = lockedSlots1 + P.forced.length + maxPicks;
+  const maxNormalSlots = lockedSlots1 + P.forced.length + maxPicks - W;
   const maxCE = maxNormalSlots + (rewardFree ? 1 : 0);
   const fixedCost = P.lockedSvtCost + P.forcedCost + P.lockedCost;
   if (fixedCost > P.inp.costLimit) return;
-  const ctx = { maxCE, rewardFree, maxPicks, fixedCost, lockedSlots1 };
+  const ctx = { maxCE, rewardFree, maxPicks, fixedCost, lockedSlots1, W };
 
   const counts = new Array(cls.length).fill(0);
   const rec = (i, nCE, costSum, maxCost) => {
@@ -387,7 +406,7 @@ function boundScore(P, st, mKnown, selfMax, lockedList, freeList, remList, left,
   const inp = P.inp;
   const B = inp.base;
   const supPos = st.sup.row === 'front' ? SUPPORT_FRONT_BONUS : 0;
-  const ff = st.sup.ff;
+  const ff = st.sup.ff + (P.anyFront ?? 0);
   const isT = (id) => inp.mode === 'target' && id != null && id === inp.targetId;
   const lams = budget === Infinity ? [0] : LAMBDAS;
   let nB = 0;
@@ -552,7 +571,8 @@ function searchTeam(P, st, ctx, counts, nCE, ceCostSum, optCost, top, stats) {
     if (gi === G.length || left === 0) {
       // 礼装位够不够
       let nPicked = 0; for (const c of pickCounts) nPicked += c;
-      if (nNormal > fixedSlots + nPicked) return;
+      if (nNormal > fixedSlots + nPicked - ctx.W) return;
+      if (P.forced.length + nPicked < ctx.W) return; // 程序选从者的格子没人站
       stats.leaves++;
       leaf(P, st, ctx, G, pickCounts, fixed, counts, nCE, ceCostSum, budget - budgetLeft, top, left);
       return;
@@ -596,20 +616,31 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
   for (let j = 0; j < G.length; j++) {
     for (let c = 0; c < pickCounts[j]; c++) members.push({ group: j, b15: G[j].b15, p: G[j].p, f: G[j].f, hit: G[j].hit, mask: G[j].mask, slot: true, slot2: false, fixedRow: false, row: null });
   }
-  const normalSlots = members.filter((m) => m.slot).length;
+  // 站程序选从者格子的人，普通礼装位已经放了指定的礼装
+  const normalSlots = members.filter((m) => m.slot).length - ctx.W;
   const grandIdx = members.findIndex((m) => m.slot2);
   const baseCost = ctx.fixedCost + picksCost;
 
-  // 站位：未锁定的成员放进空的前排格
+  // 站位：未锁定的成员先站程序选从者的格子（谁站哪格逐一枚举，人数很少），其余放进空的前排格
   const free = members.map((m, i) => i).filter((i) => !members[i].fixedRow);
-  const nFront = Math.min(st.sup.ff, free.length);
-  if (free.length - nFront > st.sup.fb) return; // 放不下
+  if (free.length < ctx.W) return;
+  const wearings = [];
+  const pickWearers = (k, used, acc) => {
+    if (k === ctx.W) { wearings.push(acc.slice()); return; }
+    for (const i of free) {
+      if (used.has(i)) continue;
+      used.add(i); acc.push(i);
+      pickWearers(k + 1, used, acc);
+      acc.pop(); used.delete(i);
+    }
+  };
+  pickWearers(0, new Set(), []);
 
   const m15 = members.filter((m) => m.b15 > 0).length;
   const extra = BOND15_BONUS * m15;
   const supPos = st.sup.row === 'front' ? SUPPORT_FRONT_BONUS : 0;
   const lockedSelf = new Map();
-  for (const x of P.lockedOwnCE) if (x.eff?.to === 'self') lockedSelf.set(x.wearer, (lockedSelf.get(x.wearer) ?? 0) + x.eff.v);
+  for (const x of P.lockedOwnCE) if (x.eff?.to === 'self' && x.wearer != null) lockedSelf.set(x.wearer, (lockedSelf.get(x.wearer) ?? 0) + x.eff.v);
   const isTarget = (m) => inp.mode === 'target' && m.id != null && m.id === inp.targetId;
 
   // 本组合里的“只给自己”礼装（按类别展开）
@@ -626,15 +657,25 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
     if (nNormalCE > normalSlots) continue;
     const cost = baseCost + ceCostSum - (R >= 0 ? P.ownClasses[R].cost : 0);
     if (cost > inp.costLimit) continue;
+    for (const wear of wearings) {
+    const wearer = new Map(wear.map((mi, k) => [mi, P.any[k]]));
+    const rest = free.filter((i) => !wearer.has(i));
+    const nFront = Math.min(st.sup.ff, rest.length);
+    if (rest.length - nFront > st.sup.fb) continue; // 放不下
     // 分配“只给自己”的礼装
     const selfBonus = new Array(members.length).fill(0);
     const selfNormal = new Array(members.length).fill(-1);
+    // 程序选从者格子里锁的礼装：“只给自己”的效果给站那一格的人
+    for (const [mi, a] of wearer) {
+      const e = a.ce == null ? null : P.ownEff[a.ce];
+      if (e?.to === 'self' && members[mi].b15 !== 1) selfBonus[mi] += e.v;
+    }
     const pending = selfCEs.slice();
     if (R >= 0 && P.ownClasses[R].eff.to === 'self') {
       pending.splice(pending.indexOf(R), 1);
       if (members[grandIdx].b15 !== 1) selfBonus[grandIdx] += P.ownClasses[R].eff.v;
     }
-    const cands = members.map((m, i) => i).filter((i) => members[i].slot && members[i].b15 !== 1);
+    const cands = members.map((m, i) => i).filter((i) => members[i].slot && members[i].b15 !== 1 && !wearer.has(i));
     cands.sort((a, b) => isTarget(members[b]) - isTarget(members[a]));
     for (const i of cands) {
       if (!pending.length) break;
@@ -642,10 +683,10 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
       selfBonus[i] += P.ownClasses[ci].eff.v;
       selfNormal[i] = ci;
     }
-    forEachCombo(free, nFront, (frontSet) => {
+    forEachCombo(rest, nFront, (frontSet) => {
       let tgt = 0, oth = 0;
       const detail = members.map((m, i) => {
-        const front = m.fixedRow ? m.row === 'front' : frontSet.includes(i);
+        const front = m.fixedRow ? m.row === 'front' : wearer.has(i) ? wearer.get(i).row === 'front' : frontSet.includes(i);
         const pos = (front ? FRONT_BONUS : 0) + supPos;
         const flat = m.f + (m.id != null ? (lockedSelf.get(m.id) ?? 0) : 0) + selfBonus[i];
         const bond = m.b15 !== 1 ? bondOf(B, pos, m.p + extra, flat) : 0;
@@ -653,8 +694,9 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
         return { front, bond };
       });
       const score = inp.mode === 'target' ? tgt * SCORE_SCALE + oth : tgt + oth;
-      if (!best || score > best.score) best = { score, tgt, oth, detail, R, cost, selfNormal: selfNormal.slice(), nNormalCE };
+      if (!best || score > best.score) best = { score, tgt, oth, detail, R, cost, selfNormal: selfNormal.slice(), nNormalCE, wear: wear.slice() };
     });
+    }
   }
   if (!best) return;
   if (top.full() && best.score <= top.threshold()) return;
@@ -689,7 +731,8 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
     score: best.score, tgt: best.tgt, oth: best.oth, cost: best.cost,
     supRow: st.sup.row, supPick: st.supPick.classes.slice(), ceCounts: ceCounts.slice(),
     rewardClass: best.R,
-    members: members.map((m, i) => ({ ...m, front: best.detail[i].front, bond: best.detail[i].bond, selfClass: best.selfNormal[i], groupIds: m.group != null ? G[m.group].ids : null })),
+    members: members.map((m, i) => ({ ...m, front: best.detail[i].front, bond: best.detail[i].bond, selfClass: best.selfNormal[i], groupIds: m.group != null ? G[m.group].ids : null,
+      anyCell: best.wear.includes(i) ? P.any[best.wear.indexOf(i)].cell : null })),
     pickCounts: pickCounts.slice(), m15,
     acc: { u: st.acc.u, uf: st.acc.uf, c: Array.from(st.acc.c), cf: Array.from(st.acc.cf) },
   }));
@@ -808,9 +851,15 @@ function materialize(P, inp, r) {
     cells[supCell] = { kind: 'support', ces };
     altInfo[supCell] = { ceAlts };
   }
-  // 未锁定成员放空格
+  // 未锁定成员放空格；站程序选从者格子的放进那一格，普通礼装位是指定的礼装
   for (const m of members) {
     if (m.fixedRow) continue;
+    if (m.anyCell != null) {
+      const a = P.any.find((x) => x.cell === m.anyCell);
+      cells[m.anyCell] = { kind: 'own', id: m.id, form: m.formIdx, ces: [a.ce, P.isGrandQuest && m.id === P.grandId ? 'auto' : null] };
+      altInfo[m.anyCell] = { svtAlts: m.alts ?? [], altForms: m.altForms ?? {} };
+      continue;
+    }
     const cell = m.front ? emptyFront.shift() : (emptyBack.length ? emptyBack.shift() : emptyFront.shift());
     cells[cell] = { kind: 'own', id: m.id, form: m.formIdx, ces: ['auto', P.isGrandQuest && m.id === P.grandId ? 'auto' : null] };
     altInfo[cell] = { svtAlts: m.alts ?? [], altForms: m.altForms ?? {} };

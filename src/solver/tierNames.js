@@ -1,3 +1,4 @@
-export const TIERS = ['current', 't1', 't1x', 'high'];
-export const TIER_NAMES = { current: '当前配置', t1: 'T1 基础', t1x: 'T1 额外', high: '综合（含高投入）' };
-
+// 培养档只剩两档（SPEC 第 10 节 2026-12-07）：不培养，和按用户填的上限培养。
+// 结果只显示 custom 一个榜；每条标明“无需培养”（最低档是 current）或要提升的项目。
+export const TIERS = ['current', 'custom'];
+export const TIER_NAMES = { current: '无需培养', custom: '按上限培养' };

@@ -48,6 +48,6 @@ export function bondObjective(settings) {
     }
     return { ...board, initialUpper, tiers };
   }
-  return { info, primary, projectBoard };
+  return { info, primary, projectBoard, projectEntry:entry };
 }
 

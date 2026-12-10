@@ -1,7 +1,8 @@
 // 断点存独立战斗输入的结论、最后一个完整时间片和已验证见证。
 // 恢复时重新建立羁绊堆，避免把进程退出时的半个异步操作当作已经完成。
+import {publish} from '../../scripts/atomic-rename.mjs';
 import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
-import {mkdirSync,readFileSync,writeFileSync,renameSync,readdirSync,statSync,existsSync} from 'node:fs';
+import {mkdirSync,readFileSync,writeFileSync,readdirSync,statSync,existsSync} from 'node:fs';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -15,10 +16,11 @@ const digest=x=>hash(JSON.stringify(canonical(x)));
 // 搜索相关源码的指纹。桌面版打包后源文件不在，构建脚本先算好，用 __KITSUNA_CODE__ 写进包里。
 export function codeDigest(){
   if(typeof __KITSUNA_CODE__==='string')return __KITSUNA_CODE__;
-  const code=['appearances','bondPool','locks','bondObjective','search','training','projectLayouts','inventory','supportLayouts','supportConfig','tiers','battleOptions']
+  const code=['gearRules','depth','dispatch','marginal','practicalSchedule','requestTiming','family','teamPlans','checkQueue','relay','temporal','margins','resourceOrder','mystic','reference','experience','waveTeams','adaptive','appearances','bondPool','locks','bondObjective','search','training','projectLayouts','inventory','supportLayouts','supportConfig','tiers','battleOptions']
     .map(n=>hash(readFileSync(new URL(n+'.js',import.meta.url))));
   for(const n of ['core/input','core/optimizer','core/bond','account/toplogin'])
     code.push(hash(readFileSync(new URL('../'+n+'.js',import.meta.url))));
+  code.push(hash(readFileSync(new URL('../../scripts/clear-routes.mjs',import.meta.url))));
   return digest(code);
 }
 export function engineStamp(exe,dir){
@@ -38,7 +40,7 @@ export function openCheckpoint({id,resume,identity,root=join(process.env.KITSUNA
     const bytes=Buffer.concat([iv,c.update(gzipSync(JSON.stringify(value),{level:1})),c.final(),c.getAuthTag()]);
     const file=join(folder,name),tmp=file+'.'+randomBytes(8).toString('hex')+'.tmp';
     writeFileSync(tmp,bytes,{flag:'wx',mode:0o600,flush:true});
-    renameSync(tmp,file);
+    publish(tmp,file);
   }
   function read(name){
     const b=readFileSync(join(folder,name)),c=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));
@@ -53,9 +55,14 @@ export function openCheckpoint({id,resume,identity,root=join(process.env.KITSUNA
   }
   const stats={id,resumed:!!resume,reused:0,continued:0,restored:0};
   const old=resume?new Set(readdirSync(folder).filter(n=>!n.endsWith('.tmp'))):new Set();
-  return {stats,priority:old.has("priority")&&read("priority")===true,prioritize(){save("priority",true)},
+  const reused=new WeakSet();
+  return {stats,
+    feedback:old.has('feedback')?read('feedback'):undefined,
+    saveFeedback(value){save('feedback',value)},
+    reused:r=>reused.has(r),
+    priority:old.has("priority")&&read("priority")===true,prioritize(){save("priority",true)},
     *wins(){for(const name of old)if(name.startsWith('win-')){stats.restored++;yield read(name)}},
-    win(w){save('win-'+digest([w.f.P,w.f.v,w.item.layout,w.combo,w.tier,w.team]),w)},
+    win(w){save('win-'+(w.archiveId??digest([w.f.P,w.f.v,w.item.layout,w.combo,w.tier,w.team])),w)},
     wrap(engine){
       const request=engine.request.bind(engine);
       engine.request=async q=>{
@@ -65,7 +72,7 @@ export function openCheckpoint({id,resume,identity,root=join(process.env.KITSUNA
         const name='r-'+digest(input);
         if(old.has(name)&&cursor==null){
           const prior=read(name);
-          if(prior.status!=='pending'){stats.reused++;return prior;}
+          if(prior.status!=='pending'){stats.reused++;reused.add(prior);return prior;}
           if(prior.cursor){stats.continued++;q={...q,cursor:prior.cursor};}
           old.delete(name);
         }

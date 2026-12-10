@@ -6,6 +6,7 @@ import {candidates,importText} from '../account/import.js';
 import {previewRefresh,settingsPatch,newProfile} from '../account/profile.js';
 import {download} from '../account/storage.js';
 import {Roster} from './roster.jsx';
+import {Help} from './help.jsx';
 
 function JsonPreview({value}){
   const [visible,setVisible]=useState(false);
@@ -41,7 +42,8 @@ function CaptureBox({onFile}){
   }
   async function stop(){setMsg('正在停止并恢复模拟器设置…');try{const r=await(await post('stop')).json();setMsg(r.ok?'抓取已结束，请查看下方日志。':'请检查下方日志和模拟器设置。');}catch(e){setMsg('无法确认恢复状态，请检查模拟器设置。');}}
   return <details open><summary>从模拟器抓取</summary>
-    <p class="small muted">先打开 MuMu 模拟器（第一次要打开 root、在模拟器里登录日服 FGO，见 tools/capture/README.md）。点“开始抓取”后，在模拟器里点进游戏、登录到主界面；正常领取奖励、关闭公告后回到这里，等待下方出现导入预览。抓到的原始文件保留在 %LOCALAPPDATA%\FGO_Kitsuna\Captures。</p>
+    <p class="small">先打开 MuMu 模拟器，点“开始抓取”，再到模拟器里点进游戏。<Help>第一次用要先在模拟器里打开 root、登录日服 FGO，步骤见 tools/capture/README.md。
+      点“开始抓取”后，到模拟器里点进游戏、登录到主界面；领取奖励、关掉公告后回到这里，等下面出现导入预览。抓到的原始文件留在 %LOCALAPPDATA%\FGO_Kitsuna\Captures。</Help></p>
     <div class="row gap wrap">
       <button onClick={check} disabled={busy}>检查环境</button>
       <button class="primary" onClick={start} disabled={busy}>开始抓取</button>
@@ -56,7 +58,7 @@ function CaptureHelp(){
   const zip=REPO?'https://github.com/'+REPO+'/releases/latest/download/Kitsuna-Capture-windows-x64.zip':null;
   const guide=REPO?'https://github.com/'+REPO+'/blob/main/tools/capture/README.md':null;
   return <details><summary>从模拟器抓取（抓号小程序）</summary>
-    <p class="small muted">网页不能直接控制模拟器，要用单独的抓号小程序（Windows，已带 mitmproxy，不用另装）。</p>
+    <p class="small">网页不能直接控制模拟器，要用单独的抓号小程序。<Help>Windows 用，已经带了 mitmproxy，不用另装。</Help></p>
     <ol class="small">
       <li>第一次：准备 MuMu 模拟器（打开 root，在模拟器里登录日服 FGO），步骤见{guide?<a href={guide} target="_blank" rel="noopener">说明</a>:'仓库 tools/capture/README.md'}。</li>
       <li>下载{zip?<a href={zip}>抓号小程序</a>:'GitHub Releases 里的 Kitsuna-Capture-windows-x64.zip'}，解压到任意文件夹。</li>
@@ -98,8 +100,8 @@ function Importer({session,data,setAll}){
   }
   return <section class="card profile">
     <h2>导入或刷新日服快照</h2>
-    <p>选择 Chaldea 的 userdata.json、包含它的 ZIP 或解压后的备份，也可选择 Kitsuna 快照、已有采集文件或本地登录响应。只读取文件，确认前不改账号。不会登录游戏，也不会自动同步。</p>
-    <p class="muted small">只有已登录游戏时，可在下方手动建档，或按仓库 tools/capture 的兼容性说明取得自己的导出。无需上传密码、引继信息或原始响应。新资料以文件实际内容为准。</p>
+    <p>选一个账号文件，先预览，确认后才会改账号。<Help>可以选：Chaldea 的 userdata.json、包含它的 ZIP 或解压后的备份、Kitsuna 快照、抓号得到的文件，或本地保存的登录响应。
+      只读取文件，不会登录游戏，也不会自动同步。不需要密码、引继信息。新资料以文件的实际内容为准。没有这些文件时，可以在下面手动建档，或按 tools/capture 的说明自己导出。</Help></p>
     <fieldset disabled={busy}>
       <div class="row gap wrap">
         <input type="file" onChange={e=>{const f=e.currentTarget.files[0];e.currentTarget.value='';if(f)run(()=>read(f));}}/>
@@ -112,7 +114,7 @@ function Importer({session,data,setAll}){
       </div>
       {IS_CLIENT?window.__KITSUNA_CLIENT__?.capture&&<CaptureBox onFile={f=>run(()=>read(f))}/>:<CaptureHelp/>}
       <details><summary>迁入旧版未绑定的账号或设置</summary>
-        <p>旧版快照和设置分开预览。旧设置可能包含“默认全持有”，默认只迁移关卡、助战、形态和编队等选项，持有、绊和冠位以当前账号为准。旧版明文仍留在原位置，核对后可自行移除。</p>
+        <p class="small">旧版的快照和设置分开预览。<Help>旧设置里可能有“默认全持有”。默认只迁移关卡、助战、形态和编队等选项；持有、绊和冠位以当前账号为准。旧版的明文文件仍留在原位置，核对后可以自己删掉。</Help></p>
         <button onClick={()=>run(async()=>{const old=await loadAccount();if(!old)throw Error('没有旧快照');reset();O(candidates(data,JSON.stringify(old)));})}>预览旧快照</button>
         <button onClick={()=>run(async()=>{reset();L(oldOptions(loadSettings()));})}>预览旧设置</button>
         <label>旧设置备份 <input type="file" onChange={e=>{const f=e.currentTarget.files[0];e.currentTarget.value='';if(f)run(async()=>{reset();const text=await f.text(),raw=JSON.parse(text);
@@ -146,7 +148,7 @@ function Importer({session,data,setAll}){
           </label>)}</div>
         </details>}
         {acc.confirmJP&&<label><input type="checkbox" checked={yes} onChange={e=>Y(e.currentTarget.checked)}/> 文件未明确标注区服。我已核实是日服 JP</label>}
-        <p class="small muted">预览还没有保存。核对区服、从者数量和手动修改后，点击「先备份，再替换快照」完成导入。只更新 Kitsuna 本地资料，不会改动游戏账号。看到「已备份并更新账号」即可开始配队。</p>
+        <p class="small">还没保存：核对区服、从者数量和手动修改后，点“先备份，再替换快照”。<Help>只更新 Kitsuna 本机的资料，不会改游戏账号。看到“已备份并更新账号”就可以开始配队。</Help></p>
         <button class="primary" disabled={(!yes&&acc.confirmJP)||!count(acc.servants)} onClick={()=>run(approve)}>先备份，再替换快照</button>
         <button onClick={reset}>取消</button>
       </>}
@@ -165,11 +167,12 @@ export function AccountSettings({session,data,all,setAll,account}){
   return <>
     <section class="card profile">
       <h2>{all?'全图鉴假设':'当前持有'} · {summary(account)}</h2>
-      <p>上次保存的数据版本 {p.dataVersion??'未知'}</p>
-      <p>来源 {p.base.source??'手动建档'} · 快照 {p.base.capturedAt??'日期未知'} · 导入 {p.base.importedAt??'无'} · 手动覆盖 {count(all?p.allEdits:p.edits)} 项</p>
-      <p>仅羁绊计算每种礼装最多用一张，优先参考突破最高、同突破时等级最高的副本。实战会分别使用已记录的副本。旧快照只有汇总时，首张沿用汇总，其余按 1 级未破假设。Chaldea 未给副本数时仅计一张，请在下方逐张核对。</p>
-      <p>全图鉴单独设置己方练度。初始为常规满级、技能 10、追加未开、双芙芙 1000。三星以下和活动赠送五宝，其他一宝。礼装、冠位等沿用账号，允许单独覆盖。每次计算后回到持有模式。</p>
+      <p class="small muted">来源 {p.base.source??'手动建档'} · 快照 {p.base.capturedAt??'日期未知'} · 导入 {p.base.importedAt??'无'} · 手动覆盖 {count(all?p.allEdits:p.edits)} 项 · 上次保存的数据版本 {p.dataVersion??'未知'}
+        <Help>礼装副本：只算羁绊时每种礼装最多用一张，按突破最高、同突破时等级最高的那张看；实战会分别用已记录的每一张。
+          旧快照只有汇总时，第一张沿用汇总，其余按 1 级未破算。Chaldea 没给张数时只算一张，请在下面逐张核对。</Help></p>
       <label><input type="checkbox" checked={all} onChange={e=>setAll(e.currentTarget.checked)}/> 本次使用全图鉴假设</label>
+      <Help>全图鉴的己方练度单独设置。初始为常规满级、技能 10、Append 不开、芙芙 1000/1000；三星以下和活动赠送的从者宝具 5，其他宝具 1。
+        礼装、冠位等沿用账号，可以单独改。每次计算后自动回到持有模式。</Help>
       <details><summary>全部手动覆盖 · 可单项还原</summary>
         {Object.entries(all?p.allEdits:p.edits).map(([path,v])=><p>{path} · {show(v)}
           <button onClick={()=>session.edit(old=>{const k=all?'allEdits':'edits',copy={...old[k]};delete copy[path];return {...old,[k]:copy};})}>还原此项</button>
@@ -182,7 +185,7 @@ export function AccountSettings({session,data,all,setAll,account}){
     <Roster key={String(all)} session={session} data={data} account={account} all={all}/>
     <section class="card profile">
       <h2>预设与收藏</h2>
-      <p>预设保存设置和手动覆盖，应用于当前快照。收藏单独保存当时的阵容与策略。</p>
+      <p class="small">预设：保存设置和手动修改，可以套用到当前快照。收藏：保存当时的阵容和打法。</p>
       <input value={name} placeholder="预设名称" onInput={e=>N(e.currentTarget.value)}/><button onClick={preset}>另存为预设</button>
       {p.presets.map((x,i)=><p>{x.name} · {x.all?'全图鉴假设':'账号持有'}
         <button onClick={()=>session.replace(old=>({...old,...x.v,settings:withoutJob(x.v.settings)})).then(()=>setAll(x.all)).catch(e=>M(e.message))}>{x.all?'启用全图鉴并应用':'应用'}</button>

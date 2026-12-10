@@ -8,7 +8,17 @@ import { auditInventoryLayout } from './auditInventory.js';
 import { applyTier } from './tiers.js';
 
 // 复核与替代人选测试共用。按榜单实际通过档组队，保留锁定站位和魔术礼装。
-export function replayRequest({ entry, quest, data, account, support = entry.support, locks = {}, baseOnly = false }) {
+// fresh：后排“可换成”核对时换过的格子（rearSwaps.js）。这些格按账号现有练度重新组队，不和保存的出击配置比对。
+export function replayRequest({ entry, quest, data, account, support = entry.support, locks = {}, baseOnly = false, fresh = [] }) {
+  // 新实战计算的结果（SPEC 第 10 节 2026-12-10）：用照搬核对时存下的出击配置，不按账号重建
+  // （计算基准可能比账号高，例如宝具等级、冠位加成，按账号重建会对不上）。只模拟前排三人。
+  const stored = entry.verification?.request;
+  if (stored) {
+    const base = { quest: { ...stored.quest }, team: structuredClone(stored.team), mysticCode: stored.mysticCode ?? null,
+      options: { ...stored.options, hands: true } };
+    if (baseOnly) return base;
+    throw Error('新实战计算的结果按最弱牌规则核对，没有按全部发牌的手牌打法，不能这样重放');
+  }
   const q = data.quests.find(x => x.id === quest.id);
   if (!q) throw Error('复核关卡不在当前数据中');
   const grandQuest = q.kind === 'grand';
@@ -50,7 +60,7 @@ export function replayRequest({ entry, quest, data, account, support = entry.sup
       const s = applyBattleBoards(cfg.build(support, c, !!entry.supportBondCeNp50), grandQuest, quest.battleOptions);
       const form=support===entry.support?c.battleForm:quest.battleForms?.['s'+support];
       if(form!=null)s.battleForm=form;
-      if (support === entry.support && entry.supportBuild &&
+      if (support === entry.support && entry.supportBuild && !fresh.includes(index) &&
           !isDeepStrictEqual(JSON.parse(JSON.stringify(s)), JSON.parse(JSON.stringify(entry.supportBuild))))
         throw Error('保存的助战配置与重建结果不一致');
       return s;
@@ -64,7 +74,7 @@ export function replayRequest({ entry, quest, data, account, support = entry.sup
       delete s.bondCeNp50;
       s[entry.ownBondCeNp50 ? 'bondCeNp50' : 'bondCe'] = true;
     }
-    if(entry.currentTeam || entry.battleTeam){
+    if((entry.currentTeam || entry.battleTeam) && !fresh.includes(index)){
       const original=applyBattleBoards(s,grandQuest,quest.battleOptions);
       const saved=entry.battleTeam?.[index];
       if(!saved || !entry.currentTeam?.[index] || !same(original,entry.currentTeam[index]))
@@ -78,10 +88,11 @@ export function replayRequest({ entry, quest, data, account, support = entry.sup
       if(!same(identity(saved),identity(original))) throw Error('保存的培养改变了固定出击条件');
       return structuredClone(saved);
     }
-    return applyBattleBoards(applyTier(s, entry.lowestTier).sv, grandQuest, quest.battleOptions);
+    return applyBattleBoards(applyTier(s, fresh.includes(index) ? 'current' : entry.lowestTier).sv, grandQuest, quest.battleOptions);
   });
   while(team.length<6) team.push(null);
-  if(entry.battleTeam && support===entry.support && !same(entry.battleTeam,team))
+  const keep=t=>t.map((x,i)=>fresh.includes(i)?null:x);
+  if(entry.battleTeam && support===entry.support && !same(keep(entry.battleTeam),keep(team)))
     throw Error('保存的战斗队伍与站位不一致');
   const mc = entry.mysticCode;
   const byHand = entry.verification.kind === 'byHand';
@@ -90,7 +101,7 @@ export function replayRequest({ entry, quest, data, account, support = entry.sup
     mysticCode: mc ? { id: mc.id, level: mc.level } : null,
     ...((quest.battleOptions || quest.proveHands || byHand) && {
       options: { ...normalizeBattleOptions(quest.battleOptions,quest.id),
-        fullBoards:quest.battleOptions?.fullBoards===true, manualEvent:quest.battleOptions?.manualEvent===true, hands: byHand || !!quest.proveHands },
+        fullBoards:quest.battleOptions?.fullBoards===true, manualEvent:quest.battleOptions?.manualEvent===true, hands: byHand || !!quest.proveHands,...(entry.verification.strategy?.model==="simple-1"&&{simpleRules:true}) },
     }),
   };
   if (baseOnly) return base;

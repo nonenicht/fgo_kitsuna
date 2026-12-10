@@ -20,11 +20,13 @@ export function inventory(data,account,settings){
   }
   const real=id=>original.get(id)??id;
   const used=new Set(),reserved=new Set();
-  for(const c of settings.cells??[])if(c?.kind==='own')c.ces?.forEach((id,k)=>{
+  // “程序选从者 + 指定礼装”的格子（ownAny）和指定从者的格子一样，占用一张实际副本
+  const pinsCE=c=>c?.kind==='own'||c?.kind==='ownAny';
+  for(const c of settings.cells??[])if(pinsCE(c))c.ces?.forEach((id,k)=>{
     if(c.copyIndex?.[k]!=null)reserved.add(copies.get(id)?.[c.copyIndex[k]]);
   });
   const cells=(settings.cells??[]).map(c=>{
-    if(c?.kind!=='own')return c;
+    if(!pinsCE(c))return c;
     return {...c,ces:c.ces?.map((id,k)=>{
       if(!Number.isInteger(id))return id;
       const list=copies.get(id);

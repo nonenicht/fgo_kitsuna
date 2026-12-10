@@ -1,5 +1,16 @@
 # Kitsuna 文档
 
+**当前版本 v0.2.9**（2026-12-09）。相对 v0.2.6 的全部更新见[项目首页](../README.md)。多面实战按下面的顺序读：
+
+1. [三人分批、简化证明与手动复核](math-batch.md)、[简明打法的复核与最优性](math-simple.md)
+2. [review.7 之后的多面搜索](math-review7-update.md)、[review.8 后的多面实战调度](math-review8-update.md)、[跨回合规划](math-temporal.md)
+3. [分层试跑、集中复核和三人组诊断](adaptive-depth.md)
+4. [单怪普通卡清面、主力提名和覆盖证明](math-card-waves.md)、[次数效果表](card-count-table.md)
+5. [榜首剪枝、复核奖励、续算与普通卡预筛](math-search-feedback.md)（最新，和前面冲突时以这篇为准）
+6. 其他：[桌面版资源估计与最优性边界](math-search-resources.md)、[精确搜索的未决分支](math-proof-recovery.md)、[review.6 数学说明](math-review6.md)
+
+[design-card-waves.md](design-card-waves.md) 是只出卡面的早期草案，已由第 4、5 篇取代，只供追溯。
+
 [返回项目](../README.md) · [下载最新版](https://github.com/nonenicht/fgo_kitsuna/releases/latest) · [旧版本归档](archive/README.md)
 
 ## 使用与验收

@@ -1,6 +1,45 @@
 import {useEffect,useState} from 'preact/hooks';
 import {download,nativeStore,openSession,storage} from '../account/storage.js';
 import {unlock} from '../account/vault.js';
+import {Help} from './help.jsx';
+import {IS_CLIENT} from '../data.js';
+
+// 桌面版的数据目录（scripts/client/home.mjs）：账号、断点、界面设置、缓存、日志都放在这里，可以换到别的盘。
+async function homeCall(body){
+  const r=await fetch('/__client/home',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(j.error??'请求没有成功');
+  return j;
+}
+function DataHome(){
+  const [h,setH]=useState(null),[busy,B]=useState(false),[msg,M]=useState('');
+  useEffect(()=>{homeCall({op:'get'}).then(setH,e=>M(e.message));},[]);
+  async function run(task){
+    if(busy)return;
+    B(true);M('');
+    try{await task();}catch(e){M(e.message);}finally{B(false);}
+  }
+  const change=()=>run(async()=>{
+    const p=await homeCall({op:'pick'});
+    if(p.cancelled)return;
+    const text='数据目录改到：\n'+p.home+'\n\n'+(p.copy
+      ?'下次打开程序时，先把现在的数据（账号、断点、界面设置、缓存）复制过去，原来的目录保留不删。'
+      :'那里已经有 Kitsuna 的数据，下次打开程序直接用它。现在目录里的数据不会复制过去，也不会删。')+'\n确定吗？';
+    if(confirm(text))setH(await homeCall({op:'apply',token:p.token}));
+  });
+  if(!h)return msg?<p class="warn">{msg}</p>:null;
+  return <div class="data-home">
+    <p class="small">数据目录：<code>{h.home}</code>{h.isDefault?'（默认位置）':''}
+      <Help>账号、断点、界面设置、引擎缓存和日志都放在这个目录。换到别的盘：点“更改数据目录”，选一个空文件夹，或已经有 Kitsuna 数据的文件夹。
+        改完要关掉程序窗口、再打开才生效。C 盘的默认位置只留一个小文件记着新位置，替换程序文件夹也不受影响。</Help></p>
+    {h.warning&&<p class="warn">{h.warning}</p>}
+    {h.pending&&<p class="small">已改为 <code>{h.pending.home}</code>，{h.pending.copy?'下次打开时先把现在的数据复制过去（原目录保留）':'下次打开时直接用那里已有的数据'}。关掉程序窗口、再打开后生效。
+      <button disabled={busy} onClick={()=>run(async()=>setH(await homeCall({op:'cancel'})))}>撤销</button></p>}
+    {h.canChange?<button disabled={busy} onClick={change}>{busy?'请在弹出的窗口里选择…':'更改数据目录…'}</button>
+      :<p class="small muted">数据目录由环境变量 KITSUNA_HOME 指定，这里不能改。</p>}
+    {msg&&<p role="alert" class="warn">{msg}</p>}
+  </div>;
+}
 
 export function ProfilePanel({session,login,logout,notify,changed,status,dataVersion,resetView}){
   const [db,setDb]=useState({list:[],locations:[],warnings:[]}),[root,setRoot]=useState(''),[loc,setLoc]=useState('');
@@ -33,17 +72,21 @@ export function ProfilePanel({session,login,logout,notify,changed,status,dataVer
   }}/></label>;
   return <section class="card profile">
     <h2>{current?'当前本地账号 · '+current.name:'本地账号'}</h2>
-    <p class="muted small">{nativeStore?'本机 Windows 目录服务。关闭应用后可复制整个编号目录，也可导出单个加密文件。':'当前使用浏览器本地存储。迁移或清除缓存前请先导出加密文件。'} 用户名和档案编号可见，资料由密码加密。请妥善保存密码，忘记后无法找回。无需游戏密码。</p>
-    <p class="muted small">桌面版和网页版的账号各存一份，不会自动同步。要换着用：在用过的一边登录后点“安全导出”，得到一个 .kitsuna 文件；到另一边点“选择加密备份”选这个文件，输入原用户名和密码恢复。导出后两边再改的内容不会互相带过去，换边前再导出一次。</p>
+    <p class="small">资料用你设的密码加密，<b>忘了密码就找不回来</b>。不需要游戏密码。
+      <Help>{nativeStore?'资料存在本机的 Windows 目录里。关掉应用后可以复制整个编号目录，也可以导出单个加密文件。':'资料存在浏览器的本地存储里。换电脑或清缓存前，请先导出加密文件。'}
+        用户名和档案编号是明文，其余内容都加密。</Help></p>
+    <p class="small">桌面版和网页版的账号各存一份，不会自动同步。<Help>要换着用：在用过的一边登录后点“安全导出”，得到一个 .kitsuna 文件；到另一边点“选择加密备份”选这个文件，输入原来的用户名和密码恢复。
+      导出以后两边再改的内容不会互相带过去，换边前再导出一次。</Help></p>
+    {IS_CLIENT&&window.__KITSUNA_CLIENT__?.dataHome&&<DataHome/>}
     <fieldset disabled={busy}>
       {nativeStore&&<div class="row gap wrap">
-        <label>新档或迁移的上级目录 <select value={destination} onChange={e=>setRoot(e.currentTarget.value)}>{db.locations.map(x=><option value={x.root}>{x.dir}</option>)}</select></label>
+        <label>新账号或迁移的账号存放在 <select value={destination} onChange={e=>setRoot(e.currentTarget.value)}>{db.locations.map(x=><option value={x.root}>{x.dir}</option>)}</select></label>
         <button onClick={()=>run(async()=>{const id=await storage({op:'pick'});if(id)setRoot(id);await refresh();})}>选择位置或添加已有目录</button>
       </div>}
       <button onClick={()=>run(refresh)}>重新扫描</button>
       {db.warnings.map(w=><p class="warn">{w}</p>)}
       {!current?<div>
-        <p>登录已有账号，或使用下方用户名与密码创建独立新档。同名档案按编号和目录区分。</p>
+        <p class="small">选一个已有账号登录，或者填用户名和密码注册新账号。<Help>同名的账号按编号和目录区分。</Help></p>
         {db.list.map(x=><label class="profile-line"><input type="radio" name="localProfile" checked={loc===x.loc} onChange={()=>{setLoc(x.loc);N(x.name);F(null);}}/> {x.name} · {x.dir??x.id}</label>)}
         <div class="row gap wrap">
           <label>用户名 <input value={name} maxLength="64" autoComplete="off" onInput={e=>N(e.currentTarget.value)}/></label>
@@ -54,9 +97,10 @@ export function ProfilePanel({session,login,logout,notify,changed,status,dataVer
           {password('新建或恢复时重复密码',repeat,R)}
           <button disabled={!!restore} onClick={()=>run(()=>start(null))}>注册空白账号</button>
         </div>
-        <p>新密码至少 8 位。旧版未绑定账号的资料可在登录后预览迁入。</p>
+        <p class="small muted">新密码至少 8 位。<Help>旧版没有绑定账号的资料，登录后可以在账号页预览并迁入。</Help></p>
       </div>:<>
-        <p>{db.list.find(x=>x.loc===current.loc)?.dir??current.id} · {status}</p>
+        {/* 每个账号可以各放各的位置（用户 2026-12-10）：登录后在这里显示这个账号存在哪里 */}
+        <p>存放位置：<code>{db.list.find(x=>x.loc===current.loc)?.dir??current.id}</code> · {status}</p>
         <div class="row gap wrap">
           <button onClick={()=>run(()=>logout(false))}>保存并退出 / 切换账号</button>
           <button onClick={()=>run(()=>session.flush())}>重试保存</button>
@@ -68,7 +112,7 @@ export function ProfilePanel({session,login,logout,notify,changed,status,dataVer
             <button onClick={()=>run(async()=>{await session.move(destination);await refresh();})}>复制到选定位置并切换</button></>:
             <button onClick={()=>confirm('永久删除本浏览器里此账号及其备份？')&&run(()=>logout(true))}>删除浏览器档案</button>}
         </div>
-        {nativeStore&&<p class="muted small">迁移复制当前已保存资料，旧副本与历史备份保留在原目录。两份独立修改，不自动合并。要移除本机档案，请退出后自行移走该目录。</p>}
+        {nativeStore&&<p class="small muted">“复制到选定位置”会复制一份，旧的留在原目录。<Help>复制后两份分开修改，不会自动合并。旧副本和历史备份都留在原目录。要彻底移除本机档案，请退出后自己移走那个目录。</Help></p>}
         <details><summary>修改密码</summary>
           <div class="row gap wrap">{password('原密码',pw,P)}{password('新密码',next,Q)}{password('重复新密码',repeat,R)}
             <button onClick={()=>run(async()=>{if(next!==repeat)throw Error('两次新密码不同');await session.password(pw,next);P('');Q('');R('');await refresh();})}>保存新密码</button>

@@ -1,5 +1,5 @@
 // 桌面版启动器（打包后是 app/main.js，由 Kitsuna.exe 载入）。
-// 做的事：只开一个实例 → 选好数据 → 起本机服务 → 用 Edge 应用模式开窗口 → 后台检查数据更新 → 窗口关了就退出。
+// 做的事：只开一个实例 → 定数据目录（home.mjs，需要时先复制）→ 选好数据 → 起本机服务 → 用 Edge 应用模式开窗口 → 后台检查数据更新 → 窗口关了就退出。
 // 客户端文件夹的结构（scripts/build-client.mjs 生成）：
 //   Kitsuna.exe                 Node.js 单文件程序，只负责载入 app/ 里的代码
 //   app/main.js                 本文件打包后
@@ -12,7 +12,6 @@
 //   data/engine/                自带的引擎数据（Chaldea dist + manifest.json）
 import fs from 'node:fs';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fork, spawn } from 'node:child_process';
@@ -20,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { createService } from './service.mjs';
 import { dataStore } from './data-store.mjs';
 import { captureRunner } from './capture.mjs';
+import { defaultHome, resolveHome, homeApi } from './home.mjs';
 
 const PORTS = [47615, 47616, 47617, 47618, 47619]; // 端口固定，页面的本地设置（按网址保存）才不会丢
 const IDLE_MS = 5 * 60 * 1000; // 页面 5 分钟没报平安、也没有计算在跑，就退出
@@ -27,17 +27,25 @@ const IDLE_MS = 5 * 60 * 1000; // 页面 5 分钟没报平安、也没有计算�
 const appDir = path.dirname(fileURLToPath(import.meta.url)); // …/Kitsuna/app
 const rootDir = path.dirname(appDir);
 const info = JSON.parse(fs.readFileSync(path.join(appDir, 'client.json'), 'utf8'));
-const home = process.env.KITSUNA_HOME || path.join(process.env.LOCALAPPDATA || os.homedir(), 'FGO_Kitsuna');
-process.env.KITSUNA_HOME = home;
-fs.mkdirSync(path.join(home, 'logs'), { recursive: true });
+// 数据目录（账号、断点、界面设置、缓存、日志）在拿到单实例锁之后才定（home.mjs）：换位置时要先复制，不能和正在运行的那个抢文件。
+// 单实例锁按默认位置算，不随数据目录改变。
+const lockBase = process.env.KITSUNA_HOME || defaultHome();
+let home = null, logFile = null, logFd = null;
+const early = []; // 日志打开前的记录
 
 // ---------- 日志（窗口程序没有控制台，出问题看这个文件） ----------
-const logFile = path.join(home, 'logs', 'client.log');
-try { if (fs.statSync(logFile).size > 2 * 1024 * 1024) fs.renameSync(logFile, logFile + '.old'); } catch { /* 没有旧日志 */ }
-const logFd = fs.openSync(logFile, 'a');
-if (fs.fstatSync(logFd).size === 0) fs.writeSync(logFd, Buffer.from([0xef, 0xbb, 0xbf])); // 带 BOM，记事本和 PowerShell 都能正确显示中文
+function openLog() {
+  fs.mkdirSync(path.join(home, 'logs'), { recursive: true });
+  logFile = path.join(home, 'logs', 'client.log');
+  try { if (fs.statSync(logFile).size > 2 * 1024 * 1024) fs.renameSync(logFile, logFile + '.old'); } catch { /* 没有旧日志 */ }
+  logFd = fs.openSync(logFile, 'a');
+  if (fs.fstatSync(logFd).size === 0) fs.writeSync(logFd, Buffer.from([0xef, 0xbb, 0xbf])); // 带 BOM，记事本和 PowerShell 都能正确显示中文
+  for (const line of early.splice(0)) fs.writeSync(logFd, line);
+}
 function log(msg) {
-  try { fs.writeSync(logFd, `[${new Date().toISOString()}] ${msg}\n`); } catch { /* 写不了日志也继续 */ }
+  const line = `[${new Date().toISOString()}] ${msg}\n`;
+  if (logFd == null) return void early.push(line);
+  try { fs.writeSync(logFd, line); } catch { /* 写不了日志也继续 */ }
 }
 process.on('uncaughtException', (e) => { log('未处理的错误 ' + (e.stack ?? e)); });
 process.on('unhandledRejection', (e) => { log('未处理的错误 ' + (e?.stack ?? e)); });
@@ -52,12 +60,12 @@ function alert(message) {
 }
 function fail(message) {
   log('启动失败：' + message);
-  alert(message + '\n\n日志：' + logFile);
+  alert(message + (logFile ? '\n\n日志：' + logFile : ''));
   setTimeout(() => process.exit(1), 300);
 }
 
 // ---------- 只开一个实例：第二次打开时让第一个实例再开一次窗口 ----------
-const pipe = '\\\\.\\pipe\\kitsuna-client-' + crypto.createHash('sha256').update(home.toLowerCase()).digest('hex').slice(0, 32);
+const pipe = '\\\\.\\pipe\\kitsuna-client-' + crypto.createHash('sha256').update(lockBase.toLowerCase()).digest('hex').slice(0, 32);
 let openWindow = () => {};
 function lock() {
   return new Promise((resolve, reject) => {
@@ -86,11 +94,15 @@ function findEdge() {
 }
 
 async function main() {
-  if (!(await lock())) {
-    log('已经有一个在运行，让它打开窗口');
-    return process.exit(0);
-  }
+  if (!(await lock())) return process.exit(0); // 已经有一个在运行，让它打开窗口
+  const resolved = resolveHome();
+  home = resolved.home;
+  process.env.KITSUNA_HOME = home;
+  openLog();
   log(`启动 v${info.version}，程序目录 ${rootDir}`);
+  log(`数据目录 ${home}（${{ env: '环境变量 KITSUNA_HOME', pointer: '用户设定', default: '默认位置' }[resolved.source]}）`);
+  if (resolved.copied) log(`已把数据从 ${resolved.copied} 复制到这里，原目录保留`);
+  if (resolved.warning) { log('提示：' + resolved.warning); alert(resolved.warning); }
 
   const engineExe = path.join(rootDir, 'engine', 'kitsuna-engine.exe');
   if (!fs.existsSync(engineExe)) return fail('找不到战斗引擎 engine\\kitsuna-engine.exe。请把客户端文件夹完整解压后再打开。');
@@ -116,8 +128,9 @@ async function main() {
   const service = createService({
     webRoot,
     siteData: () => store.site().dir,
-    clientInfo: { version: info.version, capture: !!capture },
+    clientInfo: { version: info.version, capture: !!capture, dataHome: true },
     capture,
+    home: homeApi({ resolved, programDir: rootDir, log }),
     update: () => store.update(),
     onAlive: () => { lastAlive = Date.now(); },
     onActive: (b) => { solving = b; lastAlive = Date.now(); },
