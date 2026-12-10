@@ -10,10 +10,40 @@ import {bondObjective} from './bondObjective.js';
 
 // 这是用户约定的最弱手牌模型，不宣称枚举了真实牌库。单条幸运发牌重放不满足此条件。
 // 可借助战里不在“参与的从者”里的那几位（大多是账号里没有的），组队时用单独的编号：真实编号 + SUPPORT_BASE。
-// 这种三人组只有一种坐法：这位借来放前排，另外两位是自己的（SPEC 第 10 节 2026-12-10）。
+// 这位必须借来放前排，具体格子按锁位排列，另外两位是自己的（SPEC 第 10 节 2026-12-10）。
 export const SUPPORT_BASE=1e9;
 export const isSupportEntity=id=>id>=SUPPORT_BASE;
 export const realOf=id=>id!=null&&id>=SUPPORT_BASE?id-SUPPORT_BASE:id;
+
+// 单独编号只约束谁必须是助战。锁的是实际格子，技能和卡牌由 fixedPlan 按 order 映射。
+export function frontArrangements(ids,slots,scope,supports){
+  const entity=ids.find(isSupportEntity);
+  if(entity!=null&&(scope==='back'||ids.filter(isSupportEntity).length!==1))return [];
+  const orders=slots.slice(0,3).some(Boolean)?
+    ids.flatMap(a=>ids.filter(b=>b!==a).map(b=>[a,b,ids.find(c=>c!==a&&c!==b)])):[ids];
+  const out=[];
+  for(const order of orders)for(const pos of [-1,0,1,2]){
+    if(entity!=null&&(pos<0||order[pos]!==entity))continue;
+    if(pos<0?scope==='front':scope==='back')continue;
+    // 助战顶替前排某一位：没给这位的实际助战配置就凑不出来，不算进上限也不去试
+    if(pos>=0&&!supports[order[pos]])continue;
+    const cells=slots.slice();let allowed=true;
+    for(let i=0;i<3;i++){
+      const c=cells[i],sup=i===pos;
+      if(c&&(sup?c.kind!=='support'||(c.id!=null&&c.id!==realOf(order[i])):!['own','ownAny'].includes(c.kind)||c.kind==='own'&&c.id!==realOf(order[i]))){allowed=false;break}
+      cells[i]={...c,kind:sup?'support':'own',...(!sup&&{id:order[i]}),ces:c?.ces??['auto',null]};
+    }
+    if(!allowed)continue;
+    if(pos<0&&!cells.some(c=>c?.kind==='support')){
+      const i=cells.findIndex((c,j)=>j>=3&&!c);
+      if(i<0)continue;
+      cells[i]={kind:'support',ces:['auto',null]};
+    }
+    if(cells.filter(c=>c?.kind==='support').length!==1)continue;
+    out.push({cells,order,borrow:order[pos]??null});
+  }
+  return out;
+}
 
 export function verified(r){
   return r?.ok===true && !r.forced && ['np','any','pick'].includes(r.level) &&
@@ -98,41 +128,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     .sort((a,b)=>(atk(b[1].id,b[1].lv)??0)-(atk(a[1].id,a[1].lv)??0));
   const supported=!s.battleCEs?.length&&q.kind!=='grand'&&!restr?.npcSupport&&!restr?.front?.length&&!restr?.grand?.length&&!restr?.notes?.length;
   if(!supported)warn('此类编成继续保留基准路线，不使用实验羁绊剪枝');
-  // 实验脚本的战斗顺序固定为 ids。若有站位锁，逐个排列；补全失败不能作负证明。
-  function arrangements(ids) {
-    // 单独编号的助战：只能坐它自己那一格（助战在前排），前排锁定的格子另外排列没有意义
-    const entity=ids.find(isSupportEntity);
-    if(entity!=null){
-      if(scope==='back'||s.cells.slice(0,3).some(Boolean))return [];
-      const pos=ids.indexOf(entity),cells=s.cells.slice();
-      for(let i=0;i<3;i++)cells[i]=i===pos?{kind:'support',ces:['auto',null]}:{kind:'own',id:ids[i],ces:['auto',null]};
-      if(cells.filter(c=>c?.kind==='support').length!==1)return [];
-      return [{cells,order:ids,borrow:entity}];
-    }
-    const orders=s.cells.slice(0,3).some(Boolean)?
-      ids.flatMap(a=>ids.filter(b=>b!==a).map(b=>[a,b,ids.find(c=>c!==a&&c!==b)])):[ids];
-    const out=[];
-    for(const order of orders)for(const pos of [-1,0,1,2]){
-      if(pos<0?scope==='front':scope==='back')continue;
-      // 助战顶替前排某一位：没给这位的实际助战配置就凑不出来，不算进上限也不去试
-      if(pos>=0&&!supports[order[pos]])continue;
-      const cells=s.cells.slice();let allowed=true;
-      for(let i=0;i<3;i++){
-        const c=cells[i],sup=i===pos;
-        if(c&&(sup?c.kind!=='support'||(c.id!=null&&c.id!==order[i]):!['own','ownAny'].includes(c.kind)||c.kind==='own'&&c.id!==order[i])){allowed=false;break}
-        cells[i]={...c,kind:sup?'support':'own',...(!sup&&{id:order[i]}),ces:c?.ces??['auto',null]};
-      }
-      if(!allowed)continue;
-      if(pos<0&&!cells.some(c=>c?.kind==='support')){
-        const i=cells.findIndex((c,j)=>j>=3&&!c);
-        if(i<0)continue;
-        cells[i]={kind:'support',ces:['auto',null]};
-      }
-      if(cells.filter(c=>c?.kind==='support').length!==1)continue;
-      out.push({cells,order,borrow:order[pos]??null});
-    }
-    return out;
-  }
+  const arrangements=ids=>frontArrangements(ids,s.cells,scope,supports);
   // 找打法时前排三人用的是哪个再临形态（基准是满破，再临 4），羁绊就按这个形态算：
   // 有的从者不同再临技能不一样（例：U-奥尔加玛丽 再临 0–2 和 3–4），换了形态原来的打法就不能照搬。
   // 用户自己指定了形态的不动。wants 不给就按再临 4。
@@ -149,7 +145,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   function solve(a,n=1,wants=null){
     const b=buildInput(ctx.data,{...s,forms:pinForms(a.order,wants),cells:a.cells,topN:n},restr);
     if(b.error)return null;
-    const res=optimize(b.inp,{timeLimitMs:20000}); // 给足时间算完；没算完的话 exact 为假，上限当未知
+    const res=optimize(b.inp); // 剪枝需要可靠的羁绊上界，单次配装计算不设时限。
     if(res.error||!res.results?.length)return null;
     return res.results.map(r=>{
       const v=evaluateLayout(b.inp,r.layout);
