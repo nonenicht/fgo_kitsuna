@@ -1,35 +1,47 @@
 // 新实战计算（普通多面本）在“实战计算”里的设置块（SPEC 第 10 节 2026-12-10）。
-// 候选从者（只对这个关卡）、培养面板里多出来的几行、御主礼装、停止条件和速度。助战范围在 joint.jsx 原来的“可借助战”里。
+// 候选从者（只对这个关卡）、后排范围、培养面板里多出来的几行、御主礼装、停止条件和速度。助战范围在 joint.jsx 原来的“可借助战”里。
 import { useState } from 'preact/hooks';
 import { Field } from './help.jsx';
-import { ServantPickerModal, svtName } from './common.jsx';
+import { Modal, ServantList, ServantPickerModal, svtName } from './common.jsx';
 import { UnownedConfigModal } from './tier-editor.jsx';
 import { TIER_NAMES, tierLists, normalizeRules } from '../solver/servantTiers.js';
-import { benchExtra, codeChoice, questCandidates, stopAndSpeed } from '../solver/practicalSettings.js';
+import { benchExtra, codeChoice, defaultCandidates, questCandidates, rearPool, stopAndSpeed } from '../solver/practicalSettings.js';
+import { isOwnedSvt, svtAllowed } from '../core/input.js';
 
 const nameOf = (data, id) => svtName(data.servants.find((x) => x.id === id)) || String(id);
 
-export function QuestCandidates({ data, s, update, quest, account }) {
+// 默认的说明（用户 2026-12-11 确认的样子）
+const DEFAULT_WHY = { grand: '冠位战', single: '单面本', multi: '多面本', unknown: '还不知道几面；开算后发现是单面本，会换成三层全选' };
+const tiersText = (t) => (t.every(Boolean) ? '三层全选' : TIER_NAMES.filter((_, i) => t[i]).join('、') || '一层都没选');
+
+// waves：这关有几面（joint.jsx 用 questWaves 算好传进来，不知道是 null），定默认用
+export function QuestCandidates({ data, s, update, quest, account, waves = null }) {
   const [pick, setPick] = useState(false), [config, setConfig] = useState(null);
   if (!quest) return null;
   const owned = (id) => !!account?.servants?.[id];
   const lists = tierLists({ servants: data.servants, owned, tdLvOf: (id) => account?.servants?.[id]?.tdLv, rules: normalizeRules(s.tierRules), manual: s.tierManual });
-  const cur = questCandidates(s, quest);
+  const cur = questCandidates(s, quest, waves);
+  const def = defaultCandidates(quest, waves);
+  const changed = s.questCandidates?.[quest.id] != null;
   const save = (v) => update({ questCandidates: { ...s.questCandidates, [quest.id]: v } });
+  const reset = () => { const o = { ...s.questCandidates }; delete o[quest.id]; update({ questCandidates: o }); };
   const tiersNow = cur.mode === 'tiers' ? cur.tiers : [false, false, false];
   const union = (t) => lists.flatMap((l, i) => (t[i] ? l.map((x) => x.id) : []));
   const ids = cur.mode === 'custom' ? cur.ids : [];
   const add = (more) => save({ mode: 'custom', ids: [...new Set([...ids, ...more])] });
   const total = cur.mode === 'custom' ? ids.length : union(tiersNow).length;
-  return <Field label="候选从者" help="只对这个关卡。按分层：用勾选的几层（分层在“候选从者”页改）。自己指定：只用名单里的从者，可以整层加入，也可以选账号里没有的从者（要填配置）。">
+  return <Field wide label="候选从者（前排参与作战）" help="只对这个关卡。新实战计算里只决定前排参与作战的三人，后排看下面一行。没改过时：冠位战、单面本三层全选；多面本和还不知道几面的只用第一层（面数按默认敌方版本，选了别的版本就当不知道）。冠位战、单面本的实战计算还是原来的搜索，六格都按候选从者。按分层：用勾选的几层（分层在“候选从者”页改）。自己指定：只用名单里的从者，可以整层加入，也可以选账号里没有的从者（要填配置）。">
     <div>
       <div class="row gap wrap">
-        <label><input type="radio" checked={cur.mode === 'tiers'} onChange={() => save({ mode: 'tiers', tiers: [true, false, false] })} /> 按分层</label>
+        <label><input type="radio" checked={cur.mode === 'tiers'} onChange={() => save({ mode: 'tiers', tiers: def.tiers })} /> 按分层</label>
         {[0, 1, 2].map((i) => <label><input type="checkbox" disabled={cur.mode !== 'tiers'} checked={tiersNow[i]}
           onChange={(e) => save({ mode: 'tiers', tiers: tiersNow.map((x, j) => (j === i ? e.currentTarget.checked : x)) })} /> {TIER_NAMES[i]} <span class="muted small">{lists[i].length}</span></label>)}
         <label><input type="radio" checked={cur.mode === 'custom'} onChange={() => save({ mode: 'custom', ids: union(tiersNow) })} /> 自己指定</label>
         <span class="muted small">共 {total} 位</span>
       </div>
+      <div class="muted small">{changed
+        ? <>已改（这关默认是{tiersText(def.tiers)}：{DEFAULT_WHY[def.why]}） <button class="link" onClick={reset}>恢复默认</button></>
+        : <>默认：{tiersText(def.tiers)}（{DEFAULT_WHY[def.why]}）</>}</div>
       {cur.mode === 'custom' && <div>
         <div class="row gap wrap">整层加入：{[0, 1, 2].map((i) => <button onClick={() => add(lists[i].map((x) => x.id))}>+ {TIER_NAMES[i]}</button>)}
           <button onClick={() => setPick(true)}>+ 选从者</button><button class="ghost" onClick={() => save({ mode: 'custom', ids: [] })}>清空</button></div>
@@ -42,6 +54,62 @@ export function QuestCandidates({ data, s, update, quest, account }) {
       {config && <UnownedConfigModal data={data} id={config.id} initial={s.tierConfigs?.[config.id]} onClose={() => setConfig(null)}
         onSave={(c) => { update((o) => ({ tierConfigs: { ...o.tierConfigs, [config.id]: c } })); if (config.adding) add([config.id]); setConfig(null); }} />}
     </div>
+  </Field>;
+}
+
+// 后排（只拿羁绊、不参与作战）的范围（用户 2026-12-11 确认的样子）。和“可借助战”一样：从“账号已有角色”或“全角色”开始，
+// 可以再加、再去掉；也可以“只用我选的”。普通本共用一份（s.rearRange）。选人窗口和可借助战的一样，能按层看、整层加入。
+export function RearRangeField({ data, s, update, quest, restr, account }) {
+  const [pick, setPick] = useState(false), [layer, setLayer] = useState(-1);
+  if (!quest) return null;
+  const owned = (id) => isOwnedSvt(s, id);
+  const p = rearPool({ s, data, quest, restr, owned });
+  const r = p.range, allowed = new Set(p.ids);
+  const save = (patch) => update({ rearRange: { ...r, ...patch } });
+  const legal = data.servants.filter((x) => svtAllowed(quest, x, restr));
+  const layers = tierLists({ servants: legal, owned: (id) => !!account?.servants?.[id], tdLvOf: (id) => account?.servants?.[id]?.tdLv,
+    rules: normalizeRules(s.tierRules), manual: s.tierManual });
+  const layerOf = new Map(layers.flatMap((l, i) => l.map((x) => [x.id, i])));
+  // 点一下：只用我选的就增删名单；从账号已有 / 全角色开始的，记成“加入”或“去掉”
+  const toggle = (id) => {
+    if (r.base === 'custom') return save({ ids: r.ids.includes(id) ? r.ids.filter((x) => x !== id) : [...r.ids, id] });
+    const inBase = r.base === 'all' || owned(id);
+    const add = r.add.filter((x) => x !== id), remove = r.remove.filter((x) => x !== id);
+    if (allowed.has(id)) { if (inBase) remove.push(id); } else if (!inBase) add.push(id);
+    save({ add, remove });
+  };
+  const addLayer = (i) => {
+    const more = layers[i].map((x) => x.id);
+    if (r.base === 'custom') return save({ ids: [...new Set([...r.ids, ...more])] });
+    save({ remove: r.remove.filter((x) => !more.includes(x)), add: [...new Set([...r.add, ...more.filter((x) => !(r.base === 'all' || owned(x)))])] });
+  };
+  const chip = (id, sign, onX, title) => <button class="borrow" title={title} onClick={onX}>{sign}{nameOf(data, id)}{owned(id) ? '' : '（没有）'} ×</button>;
+  return <Field wide label="后排（只拿羁绊，不参与作战）" help="前排三人从上面的候选从者里选；后排从这一行定的范围里挑，“只算羁绊”六格都从这里挑。和可借助战一样：从“账号已有角色”或“全角色”开始，可以再加、再去掉；也可以“只用我选的”。后排不作战，练度不影响结果；礼装照旧由羁绊计算从账号的礼装里分配。绊 15 的从者还是按“允许程序加入绊15从者”的设置。普通本共用一份。冠位战、单面本的实战计算还是原来的搜索，不用这一行。">
+    <div>
+      <div class="row gap wrap">
+        <label><input type="radio" checked={r.base === 'own'} onChange={() => save({ base: 'own' })} /> 账号已有角色</label>
+        <label><input type="radio" checked={r.base === 'all'} onChange={() => save({ base: 'all' })} /> 全角色</label>
+        <label><input type="radio" checked={r.base === 'custom'} onChange={() => save({ base: 'custom' })} /> 只用我选的</label>
+        <span class="muted small">共 {p.ids.length} 位</span>
+      </div>
+      <div>
+        {r.base === 'custom' ? (r.ids.length ? r.ids.map((id) => chip(id, '', () => toggle(id), '移出')) : <span class="muted">还没选</span>)
+          : <>{r.add.map((id) => chip(id, '+ ', () => save({ add: r.add.filter((x) => x !== id) }), '取消加入'))}
+            {r.remove.map((id) => chip(id, '− ', () => save({ remove: r.remove.filter((x) => x !== id) }), '取消去掉'))}</>}
+        <button onClick={() => setPick(true)}>{r.base === 'custom' ? '选择后排名单' : '加入或去掉…'}</button>
+        {(r.base === 'custom' ? r.ids.length > 0 : r.add.length > 0 || r.remove.length > 0) && <button class="ghost" onClick={() => save(r.base === 'custom' ? { ids: [] } : { add: [], remove: [] })}>清空调整</button>}
+      </div>
+    </div>
+    {pick && <Modal title="选择后排能放的从者" wide onClose={() => setPick(false)}>
+      <div class="row gap wrap">
+        <b>{'现在共 ' + p.ids.length + ' 位（点一下加入或去掉）'}</b>
+        <span>看：<select value={layer} onChange={(e) => setLayer(+e.currentTarget.value)}>
+          <option value={-1}>全部</option>{TIER_NAMES.map((n, i) => <option value={i}>{n}（{layers[i].length}）</option>)}</select></span>
+        {TIER_NAMES.map((n, i) => <button onClick={() => addLayer(i)}>整层加入{n}</button>)}
+        <button class="primary" onClick={() => setPick(false)}>完成</button>
+      </div>
+      <ServantList servants={layer < 0 ? legal : legal.filter((x) => layerOf.get(x.id) === layer)} isSelected={(id) => allowed.has(id)} onToggle={toggle} onPick={toggle} />
+    </Modal>}
   </Field>;
 }
 
@@ -110,7 +178,7 @@ export function StopSpeed({ s, update }) {
       <span>算羁绊的后台线程 <input type="number" min="1" max="16" value={v.bondThreads} onChange={(e) => update({ bondThreads: +e.currentTarget.value })} /> 个</span>
       {typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? <span class="muted small"> · 本机 {navigator.hardwareConcurrency} 线程</span> : null}
     </Field>
-    <Field label="给电脑留的空闲内存" help="程序按这个数增减引擎：空闲内存少于它就关掉一个引擎，多出一个引擎（约 0.7 GB）就再开一个；一次只增减一个，间隔至少 30 秒。一边算一边用电脑时，开程序它会自动少开，关程序它会自动多开。">
+    <Field label={<>给电脑留的<wbr />空闲内存</>} help="程序按这个数增减引擎：空闲内存少于它就关掉一个引擎，多出一个引擎（约 0.7 GB）就再开一个；一次只增减一个，间隔至少 30 秒。一边算一边用电脑时，开程序它会自动少开，关程序它会自动多开。">
       <input type="number" min="0.5" max="64" step="0.5" value={v.keepFreeGB} onChange={(e) => update({ keepFreeGB: e.currentTarget.value === '' ? null : +e.currentTarget.value })} /> GB
     </Field>
   </>;

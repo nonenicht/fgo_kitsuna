@@ -227,7 +227,7 @@ OpenCC（日文汉字→简体字表）            ┘            （GitHub Acti
 | `grandSupport2` | 冠位战里助战是冠位从者（两张礼装） |
 | `cells` | 6 格编队的锁定：`null` 留空 / `{kind:'own', id, form, ces}` / `{kind:'ownAny', ces:[礼装, null]}`（己方从者由程序选、这一格的礼装指定，见 10.8）/ `{kind:'support', ces}`；礼装 `'auto'` 程序选、`null` 不带、数字指定 |
 
-关卡编成限制现场取到的简表另存在 `fgo-kitsuna:restr2`（键里的数字是简表格式版本，格式改了就换键）。
+关卡编成限制现场取到的简表另存在 `fgo-kitsuna:restr3`（格式改了就换键：2026-12-11 简表加了面数 `waves`，键从 restr2 换成 restr3；简表里的 `v` 仍是 2，本机服务按它判断简表能不能用）。
 
 ## 8. 关卡编成限制：`src/core/quest.js`
 
@@ -607,7 +607,14 @@ search.js 的 record 在主榜截断之前登记已验证方案。按布局、�
 
 ### 22.1 流程：`src/solver/practicalRun.js` 的 `runPractical`
 
-1. 参与的从者：这个关卡的候选从者（`practicalSettings.js` 的 `questCandidates`，按分层 `servantTiers.js` 或自己选的名单），可以有账号里没有的（用加入时填的配置）。
+1. 参与的从者：这个关卡的候选从者（`practicalSettings.js` 的 `questCandidates`，按分层 `servantTiers.js` 或自己选的名单），可以有账号里没有的（用加入时填的配置）。只决定前排参与作战的三人。
+   后排（只拿羁绊）另按“后排范围”（`rearRange`，普通本共用一份：账号已有角色 / 全角色，再加减；或只用我选的）。计算页开算时用 `withRearRange` 把候选换成后排范围，
+   范围里账号没有的记进 `rearOwned`（`searchSettings` 当作有，礼装照旧只用账号的），交给本机服务（`practical.bondSettings`），也存进结果的 `searchSettings` 给“后排可换成”“前排礼装攻击力”用。
+   “只算羁绊”（`app.jsx`）六格也按后排范围。冠位战和单面本（原来的搜索）照旧六格都按候选从者（`withQuestCandidates`）。
+   候选从者没设过时的默认（`defaultCandidates`）：冠位战、单面本三层全选，多面本和不知道几面的第一层。面数（`questWaves`）先看开算时发现的
+   `s.questWaves`（键 `waveKey`：关卡/阶段/敌方版本），再看编成限制简表的 `waves`（`summarizeRestrictions`，数据里的 `quest.r` 或页面现场读的；
+   选了别的敌方版本就不看）。页面把面数传给本机服务（`practical.waves`），`runPractical` 用它定参与名单；试伤发现是单面本、这关又没设过时，
+   本机服务按单面本的默认重算候选再退回原来的搜索，并发 `questWaves` 消息让页面记下。
 2. 计算基准（`benchBuild`）：培养上限和账号现有取高的；单卡强化默认不加；HP 芙芙不动；ATK 芙芙最低 1000；宝具等级和礼装攻击力按“培养 / 计算基准”，冠位从者按账号（多 1000 ATK）。
 3. 单人试伤、“出手者 + 辅助”实测、读本（`questRead.js`）、打法方案（用户勾掉的不试）。
 4. 组队找打法（`practicalRace.js`）：三人组按读本列出（`questTeams.js` 的 `teamStream`），引擎 `planSearch` 按最弱牌规则找打法；羁绊上限在后台线程算（`practicalBondWorker.js`），只和第 1 名比剪枝。

@@ -236,10 +236,16 @@ label.button:hover { border-color: var(--accent); }
 .help-q:hover, .help-q:focus-visible { border-color: var(--accent); color: var(--accent); }
 .help-tip { display: none; position: absolute; left: 22px; top: -4px; z-index: 30; width: max-content; max-width: 320px;
   background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.6;
-  color: var(--ink); font-weight: normal; box-shadow: 0 6px 18px rgba(31, 36, 51, .12); white-space: normal; text-align: left; }
+  color: var(--ink); font-weight: normal; box-shadow: 0 6px 18px rgba(31, 36, 51, .12); white-space: normal; text-align: left;
+  word-break: normal; overflow-wrap: normal; } /* 不跟着设置名称的折行规则走（名称只在标点处断，说明文字照常断） */
 .help:hover .help-tip, .help.open .help-tip, .help-q:focus-visible + .help-tip { display: block; }
 .field { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 5px 0; }
-.field-label { color: var(--ink); white-space: nowrap; }
+/* 名称放不下时折行，不压到右边的控件（用户 2026-12-11：问号把说明文字盖住了）。中文不在字中间断，只在 <wbr>、空格、标点处断；
+   实在没有可断的地方才随便断。“?”放不下就换到下一行。 */
+.field-label { color: var(--ink); word-break: keep-all; overflow-wrap: anywhere; }
+/* 名称单独一行、控件在下面（名称长的用，Field 的 wide） */
+.field.wide { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.field.wide > .field-control { padding-left: 12px; }
 .field-control { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .chip.ok { background: #e8f5ec; color: #1d6b3a; }
 .chip.up { background: #fff4e0; color: #8a5300; }

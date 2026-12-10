@@ -15,11 +15,15 @@
 //   front?: [{ t, npcOk, text }]  这个特性（一般是从者本身的编号）的己方从者必须放在前排；npcOk：没有时可以用 NPC 版本代替
 //   grand?: [职阶特性…],   必须编入这些职阶的己方冠位从者（myGrandSvt）
 //   notes?: [文字…],       程序没有处理的限制，原样显示给用户
+//   waves?: 数,            有几面（默认敌方版本的 stages）。每一面都有敌人才记，和引擎读关卡时的检查一样；记不了就不写（当作不知道）。
+//                          用来定候选从者的默认（用户 2026-12-11：单面本三层全选）
 // }
 const NO_EFFECT = new Set(['uniqueIndividuality', 'uniqueSvtOnly', 'activeGrandBoard']); // 对羁绊计算没有影响
 
 export function summarizeRestrictions(phase) {
   const r = { v: 2 };
+  const stages = phase?.stages;
+  if (Array.isArray(stages) && stages.length && stages.every((x) => x?.enemies?.length)) r.waves = stages.length;
   if (phase?.isNpcOnly) r.npcSupport = 1;
   const notes = [];
   const cap = (n) => { r.maxOwn = Math.min(r.maxOwn ?? 5, n); };

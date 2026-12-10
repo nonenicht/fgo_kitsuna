@@ -86,8 +86,8 @@ export function hintPlanOf(route,ids,order){
   });
 }
 // 只算一个三人组的羁绊上限（给后台线程用）。和 bondRace 里的算法是同一份。
-export function bondUpper({data,account,quest,settings={},scope='global',supports={}}){
-  const race=bondRace({data,account,quest,options:{},settings,scope,supports,build:()=>null});
+export function bondUpper({data,account,quest,settings={},scope='global',supports={},front=[]}){
+  const race=bondRace({data,account,quest,options:{},settings,scope,supports,front,build:()=>null});
   return {upper:ids=>race.upperNow(ids),single:id=>race.singleUpper(id),setTable:t=>race.setTable(t)};
 }
 // upperAsync(ids) 给了的话，剪枝用的上限交给它在后台算，没算出来之前不剪（见 ensure / beaten）。
@@ -102,7 +102,7 @@ export function rankBoard(passed,failed,boardSize){
   ];
   return {board:board.map((x,i)=>({...x,rank:i+1})),backup};
 }
-export function bondRace({data,account,quest,options,settings={},scope='global',targetRank=1,boardSize=5,supports={},build,atk=()=>0,upperAsync=null,backgroundWidth=8,maxTries=Infinity,onWin=()=>{},onPending=()=>{},warn=()=>{}}) {
+export function bondRace({data,account,quest,options,settings={},scope='global',targetRank=1,boardSize=5,supports={},front=[],build,atk=()=>0,upperAsync=null,backgroundWidth=8,maxTries=Infinity,onWin=()=>{},onPending=()=>{},warn=()=>{}}) {
   if(!['global','front','back'].includes(scope))throw Error('scope 必须是 global、front 或 back');
   const q=data.quests.find(x=>x.id===quest.id),restr=q.r?.[quest.phase]??null;
   const ctx=searchSettings({account,settings,data,questId:q.id,phase:quest.phase});
@@ -142,8 +142,8 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     });
     return forms;
   }
-  function solve(a,n=1,wants=null){
-    const b=buildInput(ctx.data,{...s,forms:pinForms(a.order,wants),cells:a.cells,topN:n},restr);
+  function solve(a,n=1,wants=null,more=null){
+    const b=buildInput(ctx.data,{...s,...more,forms:pinForms(a.order,wants),cells:a.cells,topN:n},restr);
     if(b.error)return null;
     const res=optimize(b.inp); // 剪枝需要可靠的羁绊上界，单次配装计算不设时限。
     if(res.error||!res.results?.length)return null;
@@ -172,12 +172,21 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   // 剪枝用的上限 = max(助战在后排的准确值, 能借的每一位 X 对应的 min(表[a], 表[b]))。表里没有就当未知（不剪）。
   let table=new Map();
   function setTable(t){table=new Map(Object.entries(t??{}).map(([k,v])=>[+k,v]))}
+  // 前排第三位可能是任何一位参与的从者（front，己方的 id）。前后排分开以后（用户 2026-12-11），候选只放后排范围，
+  // 不一定有他们；这张表要是真的上限，候选得加上他们（账号里没有的也当作有）。
+  // 绊 15 的参与者也可能坐前排（锁在格子里，不受“允许程序加入绊15从者”限制），所以表里也允许绊 15。
+  // 多出来的人只会让表值更大，不会更小。
+  const frontOwn=front.filter(id=>!isSupportEntity(id));
+  const wide={allowB15:true,...(frontOwn.length&&{
+    candidates:Object.fromEntries(Object.entries(s.candidates??{}).map(([k,v])=>[k,[...new Set([...v,...frontOwn])]])),
+    ownedSvt:{...s.ownedSvt,...Object.fromEntries(frontOwn.map(id=>[id,true]))},
+  })};
   function singleUpper(id){
     if(!supported)return Infinity;
     const cells=s.cells.slice();
     if(cells.slice(0,3).some(Boolean))return Infinity; // 前排有锁时不用这张表
     cells[0]={kind:'own',id,ces:['auto',null]};cells[1]={kind:'support',ces:['auto',null]};
-    try{const rows=solve({cells,order:[id],borrow:null});return rows?.[0]?.exact?rows[0].score:Infinity}catch{return Infinity}
+    try{const rows=solve({cells,order:[id],borrow:null},1,null,wide);return rows?.[0]?.exact?rows[0].score:Infinity}catch{return Infinity}
   }
   function upperNow(ids){
     if(!supported)return Infinity;
@@ -264,7 +273,9 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     if(pinned!=null&&row.borrow!=null&&pinned!==realOf(row.borrow))return null;
     if(row.borrow==null&&pinned!=null&&!data.servants.some(x=>x.id===pinned))return null;
 
-    if(row.layout.some(c=>c?.kind==='own'&&(!account.servants[c.id]||c.ces.some(v=>v!=null&&!(account.ces[v]?.count>0)))))return null;
+    // 己方从者不要求账号里有（用户 2026-12-11）：前排可能是分层里自己加的、填了配置的从者；后排可能是后排范围里“全角色”或自己加的。
+    // 礼装照旧必须是账号里有的。
+    if(row.layout.some(c=>c?.kind==='own'&&c.ces.some(v=>v!=null&&!(account.ces[v]?.count>0))))return null;
     return row.layout.slice(0,3).map((c,i)=>{
       if(c.kind==='support'){
         // 助战是别人的从者，本来就不是找打法时的那一位，按调用者给的实际配置。

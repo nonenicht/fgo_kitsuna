@@ -112,7 +112,7 @@ export function openExternal(url) {
 }
 
 // 关卡编成限制：数据里没有预先取到的，选中时现场向 Atlas 取，结果存在本机
-const RESTR_KEY = 'fgo-kitsuna:restr2'; // 简表格式改过就换个键
+const RESTR_KEY = 'fgo-kitsuna:restr3'; // 简表格式改过就换个键（3：加了面数 waves，2026-12-11）
 export function cachedRestr() {
   try { return JSON.parse(localStorage.getItem(RESTR_KEY) ?? '{}'); } catch { return {}; }
 }

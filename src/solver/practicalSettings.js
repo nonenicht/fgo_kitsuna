@@ -1,18 +1,44 @@
 // 新实战计算（普通多面本）的设置：参与的从者、己方计算基准、助战范围、御主礼装、停止条件和速度（SPEC 第 10 节 2026-12-10）。
 // 只是读写设置和换算，页面和本机计算服务共用。
 import { participants, normalizeRules, normalizeConfig } from './servantTiers.js';
+import { isOwnedSvt, svtAllowed } from '../core/input.js';
 
-/** 这个关卡的候选从者设置。没设过：冠位战和其他关卡三层全选（等于账号里全部从者，和原来不指定候选一样）；普通本默认只用第一层 */
-export function questCandidates(s, quest) {
+/** 开算时发现的面数记在 s.questWaves 里的键：关卡/阶段/敌方版本（和计算页的 fieldKey 一样） */
+export const waveKey = (questId, phase, enemyHash) => `${questId}/${phase}/${enemyHash || 'default'}`;
+/**
+ * 这关这一阶段有几面，不知道就是 null。先看开算时发现的（s.questWaves）；再看编成限制简表（数据里的 quest.r，或页面现场读到的 restr），
+ * 那是默认敌方版本的面数，所以选了别的敌方版本就当不知道（用户 2026-12-11 确认的样子）。
+ */
+export function questWaves({ s, quest, phase, enemyHash = null, restr = null }) {
+  if (!quest) return null;
+  const found = s?.questWaves?.[waveKey(quest.id, phase, enemyHash)];
+  if (Number.isSafeInteger(found) && found > 0) return found;
+  if (enemyHash) return null;
+  const n = (quest.r?.[phase] ?? restr)?.waves;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+/**
+ * 没设过时的默认（SPEC 第 10 节 2026-12-11，用户：“按 SPEC 改，单面本和白纸化地球默认三层全选，但是随时可改”，白纸化地球选“按面数定”）：
+ * 冠位战、单面本三层全选（等于账号里全部从者，和原来不指定候选一样）；多面本和还不知道几面的只用第一层（开算发现是单面本再换）。
+ * why：'grand' | 'single' | 'multi' | 'unknown'
+ */
+export function defaultCandidates(quest, waves = null) {
+  if (quest?.kind === 'grand') return { tiers: [true, true, true], why: 'grand' };
+  if (waves === 1) return { tiers: [true, true, true], why: 'single' };
+  return { tiers: [true, false, false], why: waves > 1 ? 'multi' : 'unknown' };
+}
+/** 这个关卡的候选从者设置，没设过用默认（defaultCandidates）。waves：这关有几面（questWaves），不知道传 null。
+ *  新实战计算里只管前排参与作战的从者，后排另按 rearRange（用户 2026-12-11）。 */
+export function questCandidates(s, quest, waves = null) {
   const saved = s.questCandidates?.[quest?.id];
   if (saved?.mode === 'custom' && Array.isArray(saved.ids)) return { mode: 'custom', ids: [...new Set(saved.ids)] };
   if (saved?.mode === 'tiers' && Array.isArray(saved.tiers)) return { mode: 'tiers', tiers: [0, 1, 2].map((i) => !!saved.tiers[i]) };
-  return { mode: 'tiers', tiers: quest?.kind === 'grand' ? [true, true, true] : [true, false, false] };
+  return { mode: 'tiers', tiers: defaultCandidates(quest, waves).tiers };
 }
 
 /** 参与计算的从者 id（含账号里没有、手动加的） */
-export function questParticipants({ data, account, s, quest }) {
-  const c = questCandidates(s, quest);
+export function questParticipants({ data, account, s, quest, waves = null }) {
+  const c = questCandidates(s, quest, waves);
   return participants({
     servants: data.servants, owned: (id) => !!account?.servants?.[id], tdLvOf: (id) => account?.servants?.[id]?.tdLv,
     rules: s.tierRules, manual: s.tierManual, use: c.tiers, candidates: c.mode === 'custom' ? c.ids : null,
@@ -66,6 +92,34 @@ export function supportRange(roster) {
   const base = roster?.base ?? (roster?.ids?.length ? 'custom' : 'all');
   return { base, ids: roster?.ids ?? [], add: roster?.add ?? [], remove: roster?.remove ?? [] };
 }
+// 后排（只拿羁绊、不参与作战）的从者范围（用户 2026-12-11：“后排的从者……应该……考虑的是这个整个账户所有从者的范围。或者说是……全从者的范围”，
+//   “可以让我自己选……账号里所有的从者是一种……全从者也是一种……我也能自己改”）。和“可借助战”一样：从“账号已有角色”（默认）或
+//   “全角色”开始，可以再加、再去掉；也可以“只用我选的”。普通本共用一份（s.rearRange）。
+//   后排不作战，练度不影响结果；礼装照旧由羁绊计算从账号的礼装里分配。“只算羁绊”六格都按这个范围（用户 2026-12-11）。
+export function rearRange(s) {
+  const r = s?.rearRange ?? {};
+  return { base: ['own', 'all', 'custom'].includes(r.base) ? r.base : 'own', ids: r.ids ?? [], add: r.add ?? [], remove: r.remove ?? [] };
+}
+/** 后排能放的从者（这个关卡能上场的）。owned(id)：账号里有没有。返回 { ids, unowned（其中账号没有的）, whole（就是账号全部，不用限制） } */
+export function rearPool({ s, data, quest, restr = null, owned }) {
+  const r = rearRange(s);
+  const legal = data.servants.filter((x) => !quest || svtAllowed(quest, x, restr));
+  const ids = supportIds(r, legal, owned);
+  return { range: r, ids, unowned: ids.filter((id) => !owned(id)), whole: r.base === 'own' && !r.add.length && !r.remove.length };
+}
+/**
+ * 羁绊计算用的设置（新实战计算的羁绊、后排可换成、礼装下限、只算羁绊）：候选只放后排的范围（前排参与作战的三人由组队决定，
+ * 锁在格子里，不受候选限制）；范围里账号没有的当作有（ownedSvt，羁绊计算的 searchSettings 另认 rearOwned）。
+ * s：存后排范围的页面设置（默认就是 settings）。
+ */
+export function withRearRange(settings, { s = settings, data, quest, restr = null, questCategory }) {
+  if (!quest) return { ...settings, candidates: {}, rearOwned: [] };
+  const owned = (id) => isOwnedSvt(settings, id);
+  const p = rearPool({ s, data, quest, restr, owned });
+  return { ...settings, candidates: p.whole ? {} : { [questCategory(quest)]: p.ids },
+    ownedSvt: { ...settings.ownedSvt, ...Object.fromEntries(p.unowned.map((id) => [id, true])) }, rearOwned: p.unowned };
+}
+
 /** 能借的助战 id。legal：这个关卡能上场的全部从者；owned(id)：账号里有没有 */
 export function supportIds(roster, legal, owned) {
   const r = supportRange(roster);
@@ -131,12 +185,13 @@ export const memoryRoomy = (free, keepFreeGB = KEEP_FREE_GB) => free >= keepByte
 export { normalizeRules };
 
 /**
- * 原来的计算（纯羁绊、冠位战、单面本）也按“这个关卡的候选从者”算：换成 buildInput 认得的 candidates。
+ * 原来的计算（冠位战、单面本）也按“这个关卡的候选从者”算：换成 buildInput 认得的 candidates（六格都受限制）。
+ * 只算羁绊和新实战计算的羁绊改用后排范围（withRearRange，用户 2026-12-11）。
  * 三层全选等于不限制（和原来不指定候选一样）；按关卡分类存的旧名单不再使用（用户 2026-12-10 选“去掉分类名单”）。
  */
-export function withQuestCandidates(s, { data, account, quest, questCategory }) {
+export function withQuestCandidates(s, { data, account, quest, questCategory, waves = null }) {
   if (!quest) return { ...s, candidates: {} };
-  const c = questCandidates(s, quest);
+  const c = questCandidates(s, quest, waves);
   if (c.mode === 'tiers' && c.tiers.every(Boolean)) return { ...s, candidates: {} };
-  return { ...s, candidates: { [questCategory(quest)]: questParticipants({ data, account, s, quest }) } };
+  return { ...s, candidates: { [questCategory(quest)]: questParticipants({ data, account, s, quest, waves }) } };
 }

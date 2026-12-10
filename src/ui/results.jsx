@@ -6,7 +6,7 @@ export function Results({ data, run }) {
   if (!run) return null;
   const { inp, res, teapot, quest, bond, phase, notes } = run;
   if (!res.results.length) {
-    return <div class="card warn">没有找到满足条件的编队。请检查 cost 上限、锁定的格子和候选从者。{res.error ? `（${res.error}）` : ''}</div>;
+    return <div class="card warn">没有找到满足条件的编队。请检查 cost 上限、锁定的格子、持有从者和“后排（只拿羁绊）”的范围。{res.error ? `（${res.error}）` : ''}</div>;
   }
   return (
     <div>

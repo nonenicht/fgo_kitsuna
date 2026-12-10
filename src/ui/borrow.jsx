@@ -83,14 +83,15 @@ export function BorrowSettings({ profile, save, data, eligible, grand, fixedCEs,
   return <div class="borrow-settings">
     {Array.from({ length: grand ? 2 : 1 }, (_, i) => <div class="row gap wrap">
       <b>{i ? '助战报酬位' : '助战普通礼装'}</b>
+      {/* 问号跟在第一行的名称后面（原来写在行外，单独掉到下一行，2026-12-11 排版） */}
+      {i === 0 && <Help>每格可以选多件礼装；只选一件就固定用它。这里的名单代替通用的好友礼装清单，勾“显示全部礼装”可以加入战斗礼装。
+        六格编队里已锁定的礼装也要在这一格的名单里。不指定时沿用原设置。</Help>}
       {!pools[i]?.length && <span class="muted">沿用原设置</span>}
       {(pools[i] ?? []).map(id => <button class="borrow" title="移出本格候选" onClick={() => changePool(i, pools[i].filter(x => x !== id))}>{ceLabel(data, id)} ×</button>)}
       <button onClick={() => setCE(i)}>＋ 添加礼装</button>
       {!!pools[i]?.length && <button class="ghost" onClick={() => changePool(i, [])}>恢复自动</button>}
       {fixedCEs?.[i] !== undefined && fixedCEs[i] !== 'auto' && <span>编队已锁定 {ceLabel(data, fixedCEs[i])}</span>}
     </div>)}
-    <Help>每格可以选多件礼装；只选一件就固定用它。这里的名单代替通用的好友礼装清单，勾“显示全部礼装”可以加入战斗礼装。
-      六格编队里已锁定的礼装也要在这一格的名单里。不指定时沿用原设置。</Help>
     <details class="build-options fold">
       <summary>{grand ? '冠位战' : '普通本'}助战练度<span class="fold-note">{Object.keys(profile.defaults ?? {}).some(k => profile.defaults[k] !== '') ? '已改统一设置' : '用预设'}
         {' · 单骑设置 ' + Object.keys(overrides).filter(id => eligibleIds.has(+id)).length + ' 骑'}</span></summary>

@@ -29,8 +29,8 @@ import { fieldTeam, NpIcon, SkillActions } from './icons.jsx';
 import { AppliedBuild, BorrowSettings } from './borrow.jsx';
 import { supportOptions } from './support-options.js';
 import { LOCAL_SERVICE } from '../data.js';
-import { QuestCandidates, BenchExtraRows, CodesEditor, StopSpeed, PracticalResults } from './practical-options.jsx';
-import { supportIds, supportRange, withQuestCandidates } from '../solver/practicalSettings.js';
+import { QuestCandidates, RearRangeField, BenchExtraRows, CodesEditor, StopSpeed, PracticalResults } from './practical-options.jsx';
+import { supportIds, supportRange, withQuestCandidates, withRearRange, questWaves, waveKey } from '../solver/practicalSettings.js';
 import { questCategory } from '../core/input.js';
 import { TIER_NAMES as LAYER_NAMES, tierLists, normalizeRules } from '../solver/servantTiers.js';
 
@@ -116,6 +116,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   const phaseKey=quest?quest.id+'/'+phaseOf(quest,s.questPhase)[0]:'';
   const enemyHash=s.enemyChoices?.[phaseKey]||null;
   const fieldKey=phaseKey+'/'+(enemyHash||'default');
+  // 这关有几面（不知道是 null），定候选从者的默认用（用户 2026-12-11：单面本三层全选）
+  const waves=quest?questWaves({s,quest,phase:phaseOf(quest,s.questPhase)[0],enemyHash,restr}):null;
   const [fields,setFields]=useState({}),[reading,read]=useState(false);
   const groups=fields[fieldKey]?.groups;
   const choices=s.fieldChoices?.[fieldKey]??{};
@@ -242,8 +244,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       if (!account) throw Error('请先在账号页导入并保存日服账号，建议同时更新设置');
       const locks = { ...options, ...(restricted && { supportIds: [...allowed] }), ...(row && { supportRow: row }) };
       // 求解只用本次生效的设置。其他职阶和未启用的草稿不传给后台线程。
-      // 候选从者按“这个关卡”的设置（SPEC 第 10 节 2026-12-10）
-      const sq = withQuestCandidates(s, { data, account, quest, questCategory });
+      // 候选从者按“这个关卡”的设置（SPEC 第 10 节 2026-12-10）；没设过时按面数定默认（2026-12-11）
+      const sq = withQuestCandidates(s, { data, account, quest, questCategory, waves });
       const settings = Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(k => [k, sq[k]]));
       Object.assign(settings,{actualAppearance:!!s.actualAppearance,topN:s.battleTopN??s.topN,enemyHash,costumes:s.costumes??[],battleForms:s.battleForms??{},rankMode:'party',battleCEs:s.battleCEs??[],training:s.training??{}});
       
@@ -251,21 +253,31 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       if(reference?.enabled)settings.reference=reference;
       const snapshot=battleAccount(account);
       // 新实战计算（普通多面本）要的设置：候选从者、分层、培养 / 计算基准、可借助战、御主礼装、打法方案、停止条件和速度
+      // 羁绊计算（后排和礼装）用的设置：候选只放“后排（只拿羁绊）”的范围，前排参与作战的三人由组队决定（用户 2026-12-11）。
+      // 开算时算一次，交给本机服务，也留给结果区的“后排可换成”“前排礼装攻击力”，保证都按同一个范围算
+      const bondSettings = grand ? null : withRearRange(settings, { s, data, quest, restr, questCategory });
       const practical = grand ? null : { s: Object.fromEntries(['questCandidates','tierRules','tierManual','tierConfigs','training','benchOverrides',
-        'borrowRosters','borrowProfiles','practicalCodes','practicalPlansOff','stopAfter','practicalEngines','bondThreads','keepFreeGB','battleTopN','topN'].map(k => [k, s[k]])) };
+        'borrowRosters','borrowProfiles','practicalCodes','practicalPlansOff','stopAfter','practicalEngines','bondThreads','keepFreeGB','battleTopN','topN'].map(k => [k, s[k]])), bondSettings,
+        waves, waveKey: waveKey(quest.id, phaseOf(quest, s.questPhase)[0], enemyHash) };
       if (practical) setPracticalRun(null);
       const input = { checkpointId,resume,compactStrategies:true, battleOptions, practical, runToken: job.runToken, account:snapshot, settings, locks, minutes: unlimited ? null : +minutes, unlimited, targetScope, targetTier, substitutes, restr, version: data.generatedAt };
       consumeAll?.();
       await runLocal(input, c.signal, msg => {
         if (controller.current !== job || c.signal.aborted) return;
         if(msg.type==="fields")setFields(old=>({...old,[fieldKey]:{...old[fieldKey],groups:msg.groups,mechanics:msg.mechanics}}));
+        // 开算后发现是单面本（本机服务已按单面本的默认重算候选）：记下来，页面的默认跟着换；这关没设过时，留给结果区的设置也换成一样的候选
+        if (msg.type === 'questWaves') {
+          update(o => ({ questWaves: { ...o.questWaves, [msg.key]: msg.waves } }));
+          if (!s.questCandidates?.[quest.id]) settings.candidates = withQuestCandidates(s, { data, account, quest, questCategory, waves: msg.waves }).candidates;
+          return;
+        }
         job.ready = true;
         if (job.requested && msg.type !== 'done') void requestStop(job);
         if (!job.requested && msg.type === 'status') setStatus(msg.message);
         // 新实战计算：羁绊榜每一条用原来的结果区显示（PracticalBoard → Plan）；进度、备选榜、打法方案另外显示
         if (msg.result?.practical) {
           setPracticalRun(old => ({ ...old, ...msg.result.practical, ctx: { profileName: account.profileName, account: snapshot, settings: s, locks,
-            imported: account.importedAt, searchSettings: settings, restr, unlimited, minutes: +minutes } }));
+            imported: account.importedAt, searchSettings: bondSettings ?? settings, restr, unlimited, minutes: +minutes } }));
           if (msg.type === 'done') setStatus(c.signal.aborted || job.requested ? '已停止，保留当前榜单' : '本次计算已结束');
           return;
         }
@@ -327,7 +339,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     </div>
 
     <div class="grp"><p class="grp-title">参与的从者</p>
-      <QuestCandidates data={data} s={s} update={update} quest={quest} account={account} />
+      <QuestCandidates data={data} s={s} update={update} quest={quest} account={account} waves={waves} />
+      <RearRangeField data={data} s={s} update={update} quest={quest} restr={restr} account={account} />
     </div>
 
     <div class="grp"><p class="grp-title">助战</p>
@@ -338,7 +351,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
         <span class="muted small">现在可借 {eligible.length} 骑</span>
         <div>
           {range.base === 'custom' ? (ids.length ? ids.map(id => <button class="borrow" title="移出" onClick={() => toggle(id)}>{name(data, id)} ×</button>) : <span class="muted">还没选</span>)
-            : <>{range.add.map(id => <button class="borrow" title="取消加入" onClick={() => toggle(id)}>+ {name(data, id)} ×</button>)}
+            : <>{range.add.map(id => <button class="borrow" title="取消加入" onClick={() => saveRoster({ add: range.add.filter(x => x !== id) })}>+ {name(data, id)} ×</button>)}
               {range.remove.map(id => <button class="borrow" title="取消去掉" onClick={() => saveRoster({ remove: range.remove.filter(x => x !== id) })}>− {name(data, id)} ×</button>)}</>}
           <button onClick={() => setPicker(true)}>{range.base === 'custom' ? '选择可借名单' : '加入或去掉…'}</button>
           {(range.add.length > 0 || range.remove.length > 0 || ids.length > 0) && <button class="ghost" onClick={() => saveRoster(range.base === 'custom' ? { ids: [] } : { add: [], remove: [] })}>清空调整</button>}

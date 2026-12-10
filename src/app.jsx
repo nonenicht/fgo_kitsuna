@@ -4,7 +4,7 @@ import { effective, settingsPatch } from './account/profile.js';
 import './profile.css';
 import { useSettings } from './store.js';
 import { buildInput, questCategory } from './core/input.js';
-import { withQuestCandidates } from './solver/practicalSettings.js';
+import { withRearRange } from './solver/practicalSettings.js';
 import { checkAppUpdate, checkClientUpdate, IS_CLIENT, FULL, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
 import { phaseOf } from './core/quest.js';
 import { QuestPicker, TeamGrid } from './ui/team.jsx';
@@ -158,8 +158,8 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
     if(new Set(ownCEs).size!==ownCEs.length){
       setErr('仅羁绊计算每种己方礼装最多一张。如要分别使用多个副本，请运行实战搜索。');return;
     }
-    // 候选从者按“这个关卡”的设置（SPEC 第 10 节 2026-12-10）
-    const b = buildInput(data, withQuestCandidates(s, { data, account, quest, questCategory }), restr);
+    // 只算羁绊没有人作战，六格都按“后排（只拿羁绊）”的范围挑，不用这个关卡的候选从者（用户 2026-12-11）
+    const b = buildInput(data, withRearRange(s, { data, quest, restr, questCategory }), restr);
     if (b.error) { setErr(b.error); return; }
     workerRef.current?.terminate();
     const w = new Worker(new URL('./core/worker.js', import.meta.url), { type: 'module' });
@@ -230,8 +230,9 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
               <option value="all">A：所有羁绊礼装</option>
               <option value="list">B：只用好友能借到的（在“礼装”页勾选）</option>
             </select>
+            {/* 问号放在选项里面，窄屏折行时跟着下拉框，不单独掉到下一行（2026-12-11 排版） */}
+            <Help>A：假设好友的助战带什么羁绊礼装都借得到。B：只用你在“礼装”页勾选的好友礼装。</Help>
           </label>
-          <Help>A：假设好友的助战带什么羁绊礼装都借得到。B：只用你在“礼装”页勾选的好友礼装。</Help>
         </div>
         <div class="row gap">
           {busy ? <button onClick={stop}>停止（{elapsed.toFixed(1)} 秒）</button> : <button class="primary" onClick={calc}>{FULL ? '只算羁绊' : '计算'}</button>}

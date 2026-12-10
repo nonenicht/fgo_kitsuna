@@ -187,9 +187,18 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
   if (quest.r?.[phase]?.notes?.length) throw Error('该关卡有未处理的编成限制，暂不能验证');
   if (quest.kind === 'grand' && !settings.grandSupport2) throw Error('冠位战实战计算目前只支持冠位助战');
   // 新实战计算（SPEC 第 10 节 2026-12-10）：普通多面本走 practicalRun.js；冠位战照旧；试伤发现是单面本时退回原来的搜索
-  if (practical && quest.kind !== 'grand') {
+  // 页面已经知道是单面本（practical.waves === 1，用户 2026-12-11 起数据里有面数）就直接用原来的搜索，候选页面已按单面本的默认算好
+  if (practical && quest.kind !== 'grand' && practical.waves !== 1) {
     const r = await runPracticalJob({ practical, account, settings, data, file, quest, phase, battleOptions, minutes, unlimited });
     if (!r.singleWave) return r;
+    // 新算法开的引擎先关掉（以前漏关，原来的搜索开自己的引擎后，这些引擎一直占着内存到计算结束）
+    engine?.stop();
+    engine = null;
+    // 单面本（用户 2026-12-11）：候选从者默认三层全选。这关没设过时按单面本的默认重算候选；告诉页面记下“单面本”，页面的默认跟着换
+    if (practical.waveKey) send({ type: 'questWaves', key: practical.waveKey, waves: 1 });
+    const { withQuestCandidates } = await import('../src/solver/practicalSettings.js');
+    const { questCategory } = await import('../src/core/input.js');
+    settings = { ...settings, candidates: withQuestCandidates({ ...settings, ...practical.s }, { data, account, quest, questCategory, waves: 1 }).candidates };
     send({ type: 'status', message: '这是单面本，用原来的搜索' });
   }
   const mysticCodes = mysticCodeOptions(dataDir, account.mysticCodes).all;
@@ -288,7 +297,7 @@ async function runPracticalJob({ practical, account, settings, data, file, quest
     backup: report.backup.map(backupRow), boardSize: report.boardSize });
   send({ type: 'status', message: `新实战计算：${count}。试伤、读本，然后组队找打法` });
   const out = await runPractical({ data, account, s, quest: q, restr: quest.r?.[phase] ?? null, engines, dataDir, options: battleOptions,
-    seconds: unlimited ? 3600 * 24 * 30 : minutes * 60, signal, bondSettings: settings, worker: { dataUrl: file.href, account },
+    seconds: unlimited ? 3600 * 24 * 30 : minutes * 60, signal, bondSettings: practical.bondSettings ?? settings, waves: practical.waves ?? null, worker: { dataUrl: file.href, account },
     memory: { free: freemem, keepFreeGB: speed.keepFreeGB, max, grow }, engineNote: count,
     log: (m) => send({ type: 'status', message: m }),
     onStage: (label, sec) => send({ type: 'status', message: label + '（' + sec.toFixed(0) + ' 秒）' }),

@@ -12,7 +12,8 @@ export function appearances(data,account,settings,config){
     const forms=borrow?all:[all?.[group]];
     const choices=forms?.flatMap(f=>f?.appearances??[])??[];
     if(!choices.length)return [null];
-    const max=borrow?(config.profile(id).limitCount??4):(account.servants[id].limitCount??4);
+    // 账号里没有的己方从者（后排范围里“全角色”或自己加的、分层里手动加的，用户 2026-12-11）按再临 4；后排的外观不影响战斗
+    const max=borrow?(config.profile(id).limitCount??4):(account.servants[id]?.limitCount??4);
     const pinned=settings.battleForms?.[(borrow?'s':'o')+id]??(settings.actualAppearance?max:null);
     const result=choices.filter(x=>x.lc!=null?x.lc<=max:allowed.has(x.costume))
       .map(x=>x.lc??x.costume).filter(x=>pinned==null||x===pinned);

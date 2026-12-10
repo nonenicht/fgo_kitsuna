@@ -58,12 +58,16 @@ export async function runPractical(o) {
   const opts = { ...options, coverage: 100 };
 
   // 参与的从者（这个关卡的候选从者）和先后（分层）
-  const ids = questParticipants({ data, account, s, quest: q }).filter((id) => svt.has(id) && legal(id));
-  if (ids.length < 3) throw Error('参与的从者不到 3 位，请在“参与的从者 · 候选从者”里多选几位');
+  // o.waves：页面开算前知道的面数（questWaves），定候选从者的默认用
+  const ids = questParticipants({ data, account, s, quest: q, waves: o.waves ?? null }).filter((id) => svt.has(id) && legal(id));
+  const tooFew = () => Error('参与的从者不到 3 位，请在“参与的从者 · 候选从者”里多选几位');
+  // 不知道几面、这关又没设过：默认的第一层不到 3 位时先试伤，发现是单面本就退回原来的搜索（单面本默认三层全选）
+  const unsure = o.waves == null && !s.questCandidates?.[q.id];
+  if (ids.length < 3 && !unsure) throw tooFew();
   const lists = tierLists({ servants: data.servants, owned, tdLvOf: (id) => account.servants?.[id]?.tdLv, rules: normalizeRules(s.tierRules), manual: s.tierManual });
   const layer = new Map(lists.flatMap((l, i) => l.map((x) => [x.id, i])));
   // 自己指定名单时按名单，不再按层分先后；按层时按层
-  const custom = questCandidates(s, q).mode === 'custom';
+  const custom = questCandidates(s, q, o.waves ?? null).mode === 'custom';
   const tierOf = (id) => (id >= SUPPORT_BASE ? 0 : custom ? 0 : layer.get(id) ?? 2);
 
   // 己方练度：培养 / 计算基准（取高的）、逐人调整、账号里没有的用配置；找打法时礼装按设的攻击力
@@ -151,6 +155,7 @@ export async function runPractical(o) {
   // ① 单人试伤（己方两档；单独编号的助战一档）
   const probes = {}; let waves = null, failed = 0;
   const probeIds = [...ids, ...entities];
+  if (!probeIds.length) throw tooFew();
   await each(probeIds, async (e, id) => {
     const a = await e.ask({ mode: 'probe', quest, team: [searchBuild(id)], mysticCode: null, options: opts });
     if (!a.ok) { failed++; return; }
@@ -160,6 +165,7 @@ export async function runPractical(o) {
   });
   if (!waves) throw Error('试伤没有成功，请检查关卡和引擎');
   if (waves.length < 2) return { singleWave: true };
+  if (ids.length < 3) throw tooFew();
   mark(`单人试伤 ${probeIds.length} 位`);
 
   // ② “出手者 + 辅助”实测
@@ -184,7 +190,8 @@ export async function runPractical(o) {
   mark(`读本 ${plans.length} 套方案`);
 
   // 羁绊上限的后台线程；有可借助战时先算“助战前排”的表
-  const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports }, log });
+  // front：参与的从者，“助战前排”的表要能把他们放进前排（verifiedBond.js 的 singleUpper）
+  const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports, front: ids }, log });
   try {
     if (Object.keys(supports).length) {
       const table = {};

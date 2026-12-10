@@ -98,9 +98,11 @@ class Heap {
 export function searchSettings({ account, settings, data, questId, phase }) {
   const actual = applyAccount(structuredClone(DEFAULT_SETTINGS), account, data).settings;
   // 界面的候选可以缩小账号范围。不能让未持有的后排或礼装混入上界和结果。
+  // 例外：新实战计算和只算羁绊的后排范围里，用户选了“全角色”或自己加的账号没有的从者（rearOwned，practicalSettings.js 的 withRearRange，
+  // 用户 2026-12-11），当作有。礼装照旧只用账号里有的。
   const supplied = settings ?? {};
   let s = { ...actual, ...supplied,
-    ownedSvt: { ...supplied.ownedSvt, ...actual.ownedSvt },
+    ownedSvt: { ...supplied.ownedSvt, ...actual.ownedSvt, ...Object.fromEntries((supplied.rearOwned ?? []).map((id) => [id, true])) },
     ownedCE: { ...supplied.ownedCE, ...actual.ownedCE },
     ceMlb: actual.ceMlb, bond15: actual.bond15 };
   s = { ...s, questId, questPhase: phase ?? null, topN: 1 };
