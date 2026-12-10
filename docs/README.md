@@ -1,6 +1,6 @@
 # Kitsuna 文档
 
-**当前版本 v0.2.9**（2026-12-09）。相对 v0.2.6 的全部更新见[项目首页](../README.md)。多面实战按下面的顺序读：
+**当前版本 v0.3.0**（2026-12-10）。相对 v0.2.6 的全部更新见[项目首页](../README.md)和 [CHANGELOG](../CHANGELOG.md)；新实战计算见 [ARCHITECTURE 第 22 节](ARCHITECTURE.md)。多面实战按下面的顺序读：
 
 1. [三人分批、简化证明与手动复核](math-batch.md)、[简明打法的复核与最优性](math-simple.md)
 2. [review.7 之后的多面搜索](math-review7-update.md)、[review.8 后的多面实战调度](math-review8-update.md)、[跨回合规划](math-temporal.md)
