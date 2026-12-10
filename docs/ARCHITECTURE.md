@@ -615,6 +615,8 @@ search.js 的 record 在主榜截断之前登记已验证方案。按布局、�
    `s.questWaves`（键 `waveKey`：关卡/阶段/敌方版本），再看编成限制简表的 `waves`（`summarizeRestrictions`，数据里的 `quest.r` 或页面现场读的；
    选了别的敌方版本就不看）。页面把面数传给本机服务（`practical.waves`），`runPractical` 用它定参与名单；试伤发现是单面本、这关又没设过时，
    本机服务按单面本的默认重算候选再退回原来的搜索，并发 `questWaves` 消息让页面记下。
+   人够不够（`enough`）等助战名单出来再数，规则和 `allowTrio` 一致：己方 3 位，或己方 2 位加 1 位单独编号的助战；助战限前排时三人里要有能借的。
+   助战位置以编队里锁的助战格为准（和页面一样），其次才是“可借助战”里存的位置。面数不知道、人又不够时，不试伤，只用引擎的 `rearCatalog` 读面数，单面本就退回原来的搜索。
 2. 计算基准（`benchBuild`）：培养上限和账号现有取高的；单卡强化默认不加；HP 芙芙不动；ATK 芙芙最低 1000；宝具等级和礼装攻击力按“培养 / 计算基准”，冠位从者按账号（多 1000 ATK）。
 3. 单人试伤、“出手者 + 辅助”实测、读本（`questRead.js`）、打法方案（用户勾掉的不试）。
 4. 组队找打法（`practicalRace.js`）：三人组按读本列出（`questTeams.js` 的 `teamStream`），引擎 `planSearch` 按最弱牌规则找打法；羁绊上限在后台线程算（`practicalBondWorker.js`），只和第 1 名比剪枝。

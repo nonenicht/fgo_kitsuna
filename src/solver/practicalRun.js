@@ -61,9 +61,9 @@ export async function runPractical(o) {
   // o.waves：页面开算前知道的面数（questWaves），定候选从者的默认用
   const ids = questParticipants({ data, account, s, quest: q, waves: o.waves ?? null }).filter((id) => svt.has(id) && legal(id));
   const tooFew = () => Error('参与的从者不到 3 位，请在“参与的从者 · 候选从者”里多选几位');
-  // 不知道几面、这关又没设过：默认的第一层不到 3 位时先试伤，发现是单面本就退回原来的搜索（单面本默认三层全选）
+  // 不知道几面、这关又没设过：默认的第一层人不够时先读面数，发现是单面本就退回原来的搜索（单面本默认三层全选）
   const unsure = o.waves == null && !s.questCandidates?.[q.id];
-  if (ids.length < 3 && !unsure) throw tooFew();
+  // 人够不够要等助战名单出来再数（见下面 enough）
   const lists = tierLists({ servants: data.servants, owned, tdLvOf: (id) => account.servants?.[id]?.tdLv, rules: normalizeRules(s.tierRules), manual: s.tierManual });
   const layer = new Map(lists.flatMap((l, i) => l.map((x) => [x.id, i])));
   // 自己指定名单时按名单，不再按层分先后；按层时按层
@@ -87,7 +87,9 @@ export async function runPractical(o) {
 
   // 可借助战：范围、位置、练度（页面上“助战”那一组）
   const roster = s.borrowRosters?.ordinary ?? (s.borrowRosters ? {} : { ids: s.battleSupports, row: s.battleRow });
-  const row = roster.row ?? '';
+  // 编队里锁了助战格时，助战位置以锁的格子为准（和页面 joint.jsx 一样；“可借助战”里存的位置可能是旧值，2026-12-11 修）
+  const fixedAt = (s.cells ?? []).findIndex((c) => c?.kind === 'support');
+  const row = fixedAt >= 0 ? (fixedAt < 3 ? 'front' : 'back') : roster.row ?? '';
   const scope = row === 'front' ? 'front' : row === 'back' ? 'back' : 'global';
   const profile = s.borrowProfiles?.ordinary ?? {};
   const range = supportRange(roster);
@@ -107,6 +109,14 @@ export async function runPractical(o) {
     supports[inPool.has(id) ? id : SUPPORT_BASE + id] = supportBuild(id);
   }
   const entities = Object.keys(supports).map(Number).filter((k) => k >= SUPPORT_BASE);
+  // 能不能组成一队（和下面 allowTrio 的规则一致）：己方 3 位，或己方 2 位加 1 位单独编号的助战（每组最多一位助战）；
+  // 助战限前排时，三人里要有能借的（单独编号的，或本身在候选里、也能借的）。
+  // 例：己方只选哈桑、领主，助战只借奥伯龙放前排，也能组成一队（2026-12-11 修：以前在助战名单出来前就按己方不到 3 位报错）
+  const pairWithSupport = ids.length >= 2 && entities.length > 0;
+  const enough = scope === 'front' ? pairWithSupport || (ids.length >= 3 && ids.some((id) => supports[id])) : ids.length >= 3 || pairWithSupport;
+  const lacking = () => (scope === 'front' && !Object.keys(supports).length
+    ? Error('助战位置是“前排”，但没有能借的助战，请在“助战 · 可借助战”里选几位') : tooFew());
+  if (!enough && !unsure) throw lacking();
   // 找打法时用的从者：自己的按基准，单独编号的助战按助战练度；都带按攻击力挑的那张礼装
   const searchBuild = (id, crit = false) => {
     if (id >= SUPPORT_BASE) { const { ce, ceLv, ceMlb, ...b } = supports[id]; return { ...b, ...(bench.ce && { ce: bench.ce }) }; }
@@ -155,7 +165,17 @@ export async function runPractical(o) {
   // ① 单人试伤（己方两档；单独编号的助战一档）
   const probes = {}; let waves = null, failed = 0;
   const probeIds = [...ids, ...entities];
-  if (!probeIds.length) throw tooFew();
+  if (!enough) {
+    // 组不成队（走到这里一定是面数不知道、这关又没设过；例：第一层一个能上场的都没有、助战又限后排）。
+    // 不试伤，只读一下关卡有几面（引擎的 rearCatalog 不用队伍）：单面本就退回原来的搜索（单面本默认三层全选）；
+    // 多面本或读不出来才报人不够。点了停止就不读（2026-12-11 修）
+    if (!signal?.aborted) {
+      const e = engines.find((x) => !x.retired) ?? engines[0];
+      const r = await e.ask({ mode: 'rearCatalog', quest });
+      if (r?.ok && r.questMechanics?.waves === 1) return { singleWave: true };
+    }
+    throw lacking();
+  }
   await each(probeIds, async (e, id) => {
     const a = await e.ask({ mode: 'probe', quest, team: [searchBuild(id)], mysticCode: null, options: opts });
     if (!a.ok) { failed++; return; }
@@ -165,7 +185,6 @@ export async function runPractical(o) {
   });
   if (!waves) throw Error('试伤没有成功，请检查关卡和引擎');
   if (waves.length < 2) return { singleWave: true };
-  if (ids.length < 3) throw tooFew();
   mark(`单人试伤 ${probeIds.length} 位`);
 
   // ② “出手者 + 辅助”实测
