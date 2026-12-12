@@ -108,8 +108,8 @@ describe('停止后的宽限（EnginePool.cancel）', () => {
     expect(pool.cancelled).toBeFalsy();
   });
   it('引擎还没就绪就取消：开引擎这一步按“已停止”结束，不会一直等', async () => {
-    // 不报 ready 的“引擎”
-    const pool = new EnginePool({ exe: process.execPath, prefix: ['-e', 'setInterval(() => {}, 1000)'], dataDir: 'x', cacheDir: 'y', workers: 1 });
+    // 不报 ready 的“引擎”。'--' 让 node 把后面的 --serve 当成脚本参数，否则 node 当场退出（bad option）
+    const pool = new EnginePool({ exe: process.execPath, prefix: ['-e', 'setInterval(() => {}, 1000)', '--'], dataDir: 'x', cacheDir: 'y', workers: 1 });
     pools.push(pool);
     const started = pool.start();
     await new Promise((r) => setTimeout(r, 50));
