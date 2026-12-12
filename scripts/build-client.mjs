@@ -145,7 +145,9 @@ function putCapture(dest) {
   fs.copyFileSync(r('tools', 'capture', 'mitmproxy-LICENSE.txt'), path.join(dest, 'mitmproxy', 'LICENSE.txt'));
 }
 putCapture(path.join(OUT, 'app', 'capture'));
-const CAP = r('release', 'Kitsuna-Capture');
+// KITSUNA_CAPTURE_OUT：抓号小程序换一个输出文件夹（只能在 release/ 里面），本机试打包时不动正在用的那份
+const CAP = process.env.KITSUNA_CAPTURE_OUT ? path.resolve(ROOT, process.env.KITSUNA_CAPTURE_OUT) : r('release', 'Kitsuna-Capture');
+if (path.dirname(CAP) !== r('release')) throw Error('KITSUNA_CAPTURE_OUT 必须是 release/ 下的一个文件夹：' + CAP);
 fs.rmSync(CAP, { recursive: true, force: true });
 putCapture(CAP);
 fs.writeFileSync(path.join(CAP, 'capture.cmd'), [

@@ -11,10 +11,12 @@ const maxBytes = 128 * 1024 * 1024;
 // spawnWorker：桌面版传入自己的启动方式（同一个 exe 换角色运行）；开发服务器用默认的 fork。
 // onActive(true/false)：有实战计算在跑时通知桌面版，计算中不要自动退出。
 // 主搜索、降配、打法审核和其他核对各有独立进程与停止凭据。
-const SIDE = ['refine', 'practicalRefine', 'traceRequest', 'playbookRequest', 'rearRequest', 'rearCheck', 'ceRequest', 'inspectQuest'];
+// 备选榜的手动核验（practicalRecheck）和精细降配共用一个位子：一次只跑一个，第二个回 409（用户 2026-12-11）。
+const SIDE = ['refine', 'practicalRefine', 'practicalRecheck', 'traceRequest', 'playbookRequest', 'rearRequest', 'rearCheck', 'ceRequest', 'inspectQuest'];
 export const isSideJob = (input) => SIDE.some((k) => input?.[k] != null);
 export function localSolver({ spawnWorker, onActive } = {}) {
   const slots = { main: null, side: null, refine:null, playbook:null,route:null };
+  let practicalMain=null; // 仅保留正在运行的那一轮的输入和可核验条目。
   const tokens = new Map(); // 停止凭据 → 子进程
   return {
     name: 'kitsuna-local-solver',
@@ -66,15 +68,30 @@ export function localSolver({ spawnWorker, onActive } = {}) {
         }
         if (input?.runToken != null && (typeof input.runToken !== 'string' || !input.runToken.length || input.runToken.length > 256))
           return reject(400, '停止凭据无效');
-        const kind = input?.routeReview?'route':input?.refine || input?.practicalRefine ? 'refine' : input?.playbookRequest ? 'playbook' : isSideJob(input) ? 'side' : 'main';
+        const kind = input?.routeReview?'route':input?.refine || input?.practicalRefine || input?.practicalRecheck ? 'refine' : input?.playbookRequest ? 'playbook' : isSideJob(input) ? 'side' : 'main';
         if (slots[kind]) return reject(409, kind === 'main' ? '本机已有实战计算，请等待完成或先停止'
           : '本机已有同类任务在算，请等待该任务结束');
         if (input?.runToken != null && tokens.has(input.runToken)) return reject(409, '停止凭据重复');
+        // 使用主进程真正发过的条目及开算时的输入。独立核验仍可在原轮结束后进行。
+        const manual=input.practicalRecheck;
+        const source=practicalMain;
+        let origin=null;
+        if(kind==='refine' && source && source.token && manual?.sourceRunToken===source.token){
+          const entry=source.backup.get(JSON.stringify([manual.entry?.ids,manual.entry?.mysticCode, manual.entry?.position??null]));
+          if(entry){
+            origin=source.child;
+            const {account,version,settings,practical,battleOptions,restr}=source.input;
+            input.account=account;input.version=version;
+            input.practicalRecheck={...manual,entry,request:{settings,practical,battleOptions,restr}};
+          }
+        }
         const root = server.config.root;
         const child = spawnWorker ? spawnWorker() : fork(join(root, 'scripts/local-solver-worker.mjs'), [], {
           cwd: root, execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         });
         slots[kind] = child;
+        if(kind==='main' && input.practical && input.runToken)
+          practicalMain={child,token:input.runToken,input,backup:new Map()};
         onActive?.(true);
         const runToken = input?.runToken ?? null;
         if (runToken != null) tokens.set(runToken, child);
@@ -91,10 +108,21 @@ export function localSolver({ spawnWorker, onActive } = {}) {
         const release=()=>{
           if(slots[kind]!==child)return;
           slots[kind]=null;
+          if(practicalMain?.child===child)practicalMain=null;
           if(runToken!=null&&tokens.get(runToken)===child)tokens.delete(runToken);
           onActive?.(Object.values(slots).some(Boolean));
         };
         child.on('message', (msg) => {
+          const rows=msg.result?.practical?.backup;
+          if(practicalMain?.child===child && Array.isArray(rows)){
+            practicalMain.backup.clear();
+            for(const row of rows)if(row.kind==='layoutsFailed' && row.jobs>0)
+              practicalMain.backup.set(JSON.stringify([row.ids,row.mysticCode, row.position??null]),row);
+          }
+          const proof=msg.result?.practicalRecheck;
+          if(msg.type==='done' && proof?.ok===true && Number.isSafeInteger(proof.score) &&
+             origin?.connected && slots.main===origin)
+            origin.send({type:'verifiedManualBest',score:proof.score},()=>{});
           if(msg.type==='done'||msg.type==='error')release();
           send(msg);
           if (msg.type === 'done' || msg.type === 'error') res.end();

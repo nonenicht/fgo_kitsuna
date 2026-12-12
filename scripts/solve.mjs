@@ -1,4 +1,5 @@
 // 联合搜索命令行：node scripts/solve.mjs --quest 关卡id --account 账号文件 [选项]
+// 只支持单面关卡（冠位战、单面本）。普通多面本走新实战计算，旧搜索试伤读出多面会直接报错（SPEC 第 10 节 2026-12-11）。
 //   --extra-buffs 文件  额外百分数，例如 {"704700":{"atk":20,"npSpecial":50}}，保留自动活动效果
 //   --event-bonus 文件  仅供旧榜单复现，关闭从者自动活动加成
 //   --random 0.900   固定伤害乱数（也可填 900），1.100 仅用于手动测试
@@ -14,7 +15,7 @@
 //   --budget 分钟      可选时间上限（默认不限时）
 //   --target-tier all|current|t1|t1x|high   提前停止要求达标的培养档，默认全部
 //   --target-scope all|global|ownGrand|supportFront|supportBack   选择提前停止所需证明的榜单
-//   --no-wave-fast    对照实验，关闭逐面快搜，保留完整证明和手牌复核
+//   --no-wave-fast    对照实验，关闭指定出卡面的快搜（suggestWaves），保留完整证明和手牌复核
 //   --no-deadline     不设总时限，目标已证或当前算法没有更多尝试时结束
 //   --target-rank n   各档前 n 名分数都已证明时可提前结束（默认与 --top 相同）
 //   --checkpoint 分钟 --checkpoint-out 文件   另存该时点的完整榜单
@@ -127,7 +128,7 @@ try {
   const ready = await engine.start();
   if(args.includes('--no-wave-fast')){
     engine.suggestWaves=false;
-    console.log('对照实验，关闭逐面快搜。');
+    console.log('对照实验，关闭指定出卡面的快搜。');
   }
   checkEngineOptions(ready,proveHands,battleOptions);
   if(battleOptions.pointBuffs)console.log('本关活动点数档次',JSON.stringify(battleOptions.pointBuffs));

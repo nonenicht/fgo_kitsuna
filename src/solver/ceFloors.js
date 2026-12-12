@@ -9,11 +9,13 @@ import { buildInput } from '../core/input.js';
 import { optimize } from '../core/optimizer.js';
 import { evaluateLayout } from '../core/bond.js';
 import { phaseOf } from '../core/quest.js';
-import { prepareSupport } from './supportLayouts.js';
+import { prepareSupport, lockedSupportMlb } from './supportLayouts.js';
 import { searchSettings } from './search.js';
 import { replayRequest, checkReplay } from './substitutes.js';
 import { lockedCE } from './ceLocks.js';
-import { verified } from './verifiedBond.js';
+import { ceUseLevel } from './ceStats.js';
+import { supportCeLocks } from './supportConfig.js';
+import { verified,hintPlanOf } from './verifiedBond.js';
 export { lockedCE, adjustableFront } from './ceLocks.js';
 
 // 礼装攻击力：和 Laplace 相同的算法（engine/lib/models/gamedata/const_data.dart SvtExpData.from）。
@@ -58,19 +60,29 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
   if (weak ? !entry.verification.fixedPlan : entry?.verification?.kind !== 'byHand' || !entry.verification.strategy) throw Error('只能给已经用手牌验证过关的结果做');
   if (!entry.battleTeam || !entry.currentTeam) throw Error('请重新搜索以保存完整出击配置');
   const atk = atkFn ?? ceAtkTable(dataDir);
-  const base = replayRequest({ entry, quest, data, account, locks, baseOnly: true });
+  // 助战格锁定的礼装按编队里填的突破和等级重建（supportConfig.js 的 supportCeStats）
+  const grandQuest = data.quests.find((x) => x.id === quest.id)?.kind === 'grand';
+  const base = replayRequest({ entry, quest, data, account, locks: { ...locks, ...supportCeLocks(settings?.cells, grandQuest ? 2 : 1) }, baseOnly: true });
   const strategy = entry.verification.strategy, coverage = base.options?.coverage;
   const stopped = () => signal?.aborted;
-  let replays = 0;
-  async function passes(team) {
+  let replays = 0,failure=null;const replayMemo=new Map(),proofs=new Map();
+  async function passes(team){
+    const key=JSON.stringify(weak?team.slice(0,3):team);
+    if(!replayMemo.has(key))replayMemo.set(key,run(team));
+    return replayMemo.get(key);
+  }
+  async function run(team) {
     if (stopped()) throw Error('已停止');
     replays++;
     if (weak) {
       const v = entry.verification;
       // 在精细降配里（用户 2026-12-10）：技能、宝具照原打法，普通卡按最弱牌规则当场判断（不带记录里的卡和每面级别）
-      const plan = { ...v.fixedPlan, fixedTurns: v.fixedPlan.fixedTurns.map(({ cards, level, ...t }) => t) };
+      const plan = v.fixedPlan;
       const q = await engine.request({ quest: base.quest, mysticCode: base.mysticCode, options: v.request.options, team: team.slice(0, 3), mode: 'planCheck', plan });
-      return !!(q?.ok && q.plan?.fixedWeakHand && q.plan?.fixedCards && verified(q.plan));
+      if(!q?.ok)throw Error(q?.error??'引擎请求失败');
+      if(!q.plan?.fixedWeakHand||!verified(q.plan)){failure=q.plan?.reason??'未取得新版覆盖证明';return false;}
+      proofs.set(JSON.stringify(team.slice(0,3)),hintPlanOf(q.plan,[0,1,2],[0,1,2]));
+      return true;
     }
     const req = { ...base, team, mode: 'replayHands', strategy };
     const r = await engine.request({ ...req, budgetSeconds: 120 });
@@ -79,19 +91,27 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
   const pinned = settings.cells ?? [];
   const front = base.team.slice(0, 3);
   const ceAtkOf = (ce) => (ce?.id == null ? 0 : atk(ce.id, ce.lv) ?? 0);
-  // 候选：账号里的羁绊礼装副本（按副本的实际等级），以及“不带礼装”。
+  // 羁绊用的库存，和这条结果算的时候同一套设置：编队锁定的礼装是单独的锁定副本，锁定占用的账号副本别人不能用
+  const q = data.quests.find((x) => x.id === quest.id);
+  const [phase] = phaseOf(q, quest.phase);
+  const rq = q.kind ? null : q.r?.[phase] ?? restr ?? null;
+  const ctx = searchSettings({ account, settings, data, questId: q.id, phase });
+  // 新实战计算里没锁定的己方礼装按几级上场（SPEC 第 10 节 2026-12-11，ceStats.js 的 ceUseLevel）：
+  // 这条结果算的时候培养面板勾了“礼装等级 · 允许升级”，就按账号里那张的突破能升到的最高等级；不勾、旧算法都按副本的等级。
+  const ceOpts = { raise: weak && !!settings.training?.limits?.ce, training: account.training };
+  const useLv = (b) => (b?.lv == null ? b?.lv : ceUseLevel(data, b, ceOpts));
+  const useCe = (b) => ({ id: b.id, lv: useLv(b), limitBreak: b.limitBreak });
+  // 候选：账号里还能给别人用的羁绊礼装副本（按上场的等级），以及“不带礼装”。
   const bondIds = new Set(data.ces.filter((c) => c.bond).map((c) => c.id));
   const copies = [];
-  for (const [id, a] of Object.entries(account.ces ?? {})) {
-    if (!bondIds.has(+id) || !(a?.count > 0)) continue;
-    for (const k of a.copies?.length ? a.copies : [{ lv: a.lv, limitCount: a.limitCount }])
-      copies.push({ id: +id, lv: k.lv ?? 1, limitBreak: (k.limitCount ?? 0) >= 4 });
+  for (const [v, b] of ctx.inv.builds) {
+    if (bondIds.has(b.id) && !b.locked && ctx.s.ownedCE[v] !== false) copies.push(useCe(b));
   }
   const tierOf = new Map([[0, null]]);
   for (const c of copies) { const v = ceAtkOf(c); if (!tierOf.has(v)) tierOf.set(v, c); }
   // 先确认原编成能重放通过，否则不往下做
   const team = structuredClone(base.team);
-  if (!(await passes(team))) throw Error('原结果按保存的打法重放没有通过，请重新计算后再做');
+  if (!(await passes(team))) throw Error(failure??'原配置的覆盖率未通过核对');
   const floors = [null, null, null], rows = [];
   const order = [0, 1, 2].filter((i) => front[i] && !front[i].support && !lockedCE(pinned[i]))
     .sort((a, b) => ceAtkOf(front[b].ce) - ceAtkOf(front[a].ce));
@@ -103,12 +123,14 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
     const current = ceAtkOf(team[i].ce);
     const tiers = [...tierOf.keys()].filter((v) => v < current).sort((a, b) => a - b);
     onProgress({ stage: 'floor', index: i, replays });
-    const found = await lowestTier(tiers, async (v) => {
+    const testTier=async (v) => {
       const trial = structuredClone(team);
       const c = tierOf.get(v);
       if (c) trial[i].ce = { id: c.id, lv: c.lv, limitBreak: c.limitBreak }; else delete trial[i].ce;
       return passes(trial);
-    });
+    };
+    let found=null;
+    for(const v of tiers)if(await testTier(v)){found=v;break;}
     const floor = found ?? current;
     floors[i] = floor;
     // 后面几位在已降好的前排上继续试，所以最后一次通过的重放就是三人同时在下限的组合
@@ -122,25 +144,8 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
 
   // 羁绊：锁定前排三人（礼装改为程序选，锁了礼装的格子除外），助战照原结果，后排按编队锁定，其余交给羁绊计算器
   onProgress({ stage: 'bond', replays });
-  const q = data.quests.find((x) => x.id === quest.id);
-  const [phase] = phaseOf(q, quest.phase);
-  const rq = q.kind ? null : q.r?.[phase] ?? restr ?? null;
-  const ctx = searchSettings({ account, settings, data, questId: q.id, phase });
-  const used = new Set();
-  const internal = entry.layout.map((c) => {
-    if (c?.kind !== 'own') return c;
-    return { ...c, ces: (c.ces ?? []).map((id, k) => {
-      if (id == null) return id;
-      const b = c.ceBuilds?.[k];
-      for (const [v, copy] of ctx.inv.builds) {
-        if (copy.id !== id || used.has(v)) continue;
-        if (b && (copy.lv !== b.lv || copy.limitBreak !== b.limitBreak)) continue;
-        used.add(v);
-        return v;
-      }
-      return id;
-    }) };
-  });
+  // 结果里的真实礼装编号换回内部编号：锁定的格子用这次锁定的编号，其余按练度和突破找回同一种副本（inventory.js 的 internal）
+  const internal = ctx.inv.internal(entry.layout);
   const cells = internal.map((c, i) => {
     if (i < 3) {
       if (c?.kind !== 'own') return c;
@@ -150,7 +155,9 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
     return c?.kind === 'support' ? c : ctx.s.cells?.[i] ?? null;
   });
   const real = (v) => (v == null ? null : ctx.inv.builds.get(v) ?? { id: ctx.inv.real(v) });
-  const prepared = prepareSupport(ctx.data, { ...ctx.s, cells, supportMlb: entry.supportMlb });
+  // 助战礼装满不满破：结果里存的；没存时按编队助战格锁定的礼装填的突破
+  const supportMlb = entry.supportMlb ?? lockedSupportMlb(ctx.s.cells, q.kind === 'grand' ? 2 : 1);
+  const prepared = prepareSupport(ctx.data, { ...ctx.s, cells, supportMlb });
   const built = buildInput(prepared.data, prepared.settings, rq);
   if (built.error) throw Error(built.error);
   const inp = built.inp;
@@ -164,7 +171,7 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
   // 戴在不拿羁绊（绊 15）的人身上羁绊会变，同攻击力里换个人戴才对。
   // 每种摆法先对前排下限，再用羁绊求值器复算，羁绊不变才算。列表按羁绊从高到低，第一个摆得成的就是这套打法下羁绊最高的编成。
   const movable = (i, c) => c?.kind === 'own' && !lockedCE(pinned[i]) && (c.ces[0] == null || bondIds.has(real(c.ces[0])?.id));
-  const atkOfV = (v) => (v == null ? 0 : ceAtkOf(real(v)));
+  const atkOfV = (v) => (v == null ? 0 : ceAtkOf(useCe(real(v))));
   const perms = (xs) => (xs.length <= 1 ? [xs] : xs.flatMap((x, n) => perms([...xs.slice(0, n), ...xs.slice(n + 1)]).map((p) => [x, ...p])));
   function* arrangements(internalCells) {
     const slots = internalCells.map((c, i) => (movable(i, c) ? i : -1)).filter((i) => i >= 0);
@@ -183,33 +190,44 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
     for (const f of perms(sorted.slice(0, front))) for (const b of perms(sorted.slice(front))) { const x = make([...f, ...b]); if (x) yield x; }
     for (const p of perms(items)) { const x = make(p); if (x) yield x; }
   }
-  const fits = [];
-  for (const r of ranked) {
-    if (stopped()) throw Error('已停止');
-    const base0 = r.layout.cells ?? r.layout;
-    for (const cand of arrangements(base0)) {
-      if (![0, 1, 2].every((i) => floors[i] == null || !movable(i, cand[i]) || atkOfV(cand[i].ces[0]) >= floors[i])) continue;
-      if (valueOf(cand) !== r.score) continue;
-      fits.push({ score: r.score, layout: decode(cand) });
-      break;
+  let considered=0,aboveFloor=0;
+  function* candidates(){
+    for(const r of ranked){
+      if(stopped())throw Error('已停止');
+      for(const prefer of [true,false])for(const cand of arrangements(r.layout.cells??r.layout)){
+        const good=[0,1,2].every(i=>floors[i]==null||!movable(i,cand[i])||atkOfV(cand[i].ces[0])>=floors[i]);
+        if(good!==prefer||valueOf(cand)!==r.score)continue;
+        considered++;
+        if(good)aboveFloor++;
+        yield {score:r.score,layout:decode(cand)};
+      }
     }
-    if (fits.length >= 5) break;
   }
   const current = entry.scoreDetails?.value ?? entry.bond;
   let best = null, tried = 0;
   // 从羁绊最高的编成开始重放，第一个通过的就是答案（一般第一个就通过）
-  for (const r of fits) {
+  for (const r of candidates()) {
     const layout = r.layout;
     const trial = structuredClone(base.team);
     for (const i of [0, 1, 2]) {
       const c = layout[i];
       if (c?.kind !== 'own' || lockedCE(pinned[i])) continue;
       const b = c.ceBuilds?.[0];
-      if (b?.id != null) trial[i].ce = { id: b.id, lv: b.lv, limitBreak: b.limitBreak }; else delete trial[i].ce;
+      if (b?.id != null) trial[i].ce = useCe(b); else delete trial[i].ce;
     }
     tried++;
-    if (await passes(trial)) { best = { layout, team: trial, bond: r.score, gain: r.score - current }; break; }
+    if (stopped())throw Error('已停止');
+    if (await passes(trial)) {
+      // 前排没锁定的礼装要先升级的（账号里那张等级低于上场等级）：交给界面列进培养
+      const ceTraining = [0, 1, 2].flatMap((i) => {
+        const c = layout[i], b = c?.kind === 'own' && !lockedCE(pinned[i]) ? c.ceBuilds?.[0] : null;
+        const to = b && !b.locked ? useLv(b) : null;
+        return to != null && b.lv != null && to > b.lv ? [{ index: i, ceId: b.id, from: b.lv, to }] : [];
+      });
+      best = { ...(weak&&{hint:proofs.get(JSON.stringify(trial.slice(0,3)))}),layout, team: trial, bond: r.score, gain: r.score - current, ceTraining };
+      break;
+    }
   }
-  return { floors: rows, best, currentBond: current, candidates: fits.length, ranked: ranked.length, tried, replays,
-    note: best ? '' : fits.length ? '满足下限的前几个编成重放都没通过' : '没有满足下限的编成' };
+  return { floors: rows, best, currentBond: current, candidates: considered, aboveFloor, ranked: ranked.length, tried, replays,
+    note: best ? '' : considered ? '本次候选均未通过核对' : '没有满足下限的编成' };
 }

@@ -1,4 +1,7 @@
 import {useState} from 'preact/hooks';
+import {CEStatsField,mergeCEStats} from './team.jsx';
+import {isCE} from '../solver/ceStats.js';
+import {referenceProblems} from '../solver/referenceFront.js';
 
 const change=(xs,i,v)=>xs.map((x,k)=>i===k?v:x);
 const wave=()=>({skills:[],cards:[{any:true},{any:true},{any:true}]});
@@ -60,7 +63,56 @@ function Turn({w,index,set,party}){
     {w.cards.map((c,i)=><Card i={i} c={c} party={party} set={v=>set({...w,cards:change(w.cards,i,v)})}/>)}
   </section>;
 }
-export function ReferenceEditor({data,account,grand,value,onChange,disabled,original,supports}){
+
+// ---- 普通多面本的参考打法（SPEC 第 10 节 2026-12-11，用户：“把参考打法做到最简单”） ----
+// 只填前排三位（己方或助战，最多一位助战）和礼装。不验证打法，当作能过；本机服务算出这三人在前排时的最高羁绊，只找比它高的。
+// 选了礼装等同编队锁定，要填突破和等级；不选由羁绊计算挑。存法和原来一样，只改 cells[0..2]，其余（后排、每面操作）原样留着。
+const ownBlank=()=>({kind:'own',id:null,ces:['auto','auto']});
+const emptySimple=()=>({enabled:false,cells:Array.from({length:6},ownBlank),waves:[wave()]});
+// 前排一位。定义在模块顶层：突破和等级框（CEStatsField）里输入到一半的数字不会因为重新渲染丢掉
+function FrontMember({i,c,data,account,mine,supports,put}){
+  const sup=c.kind==='support';
+  const ce=c.ces?.[0]===undefined?'auto':c.ces[0];
+  const stats=c.ceStats?.[0]??null;
+  // 改突破和等级：只动第 1 张，两张都空就去掉 ceStats
+  const setStats=st=>{const all=[st,c.ceStats?.[1]??null];put({ceStats:all.some(Boolean)?all:undefined});};
+  return <div class="ref-member"><b>前排 {i+1}</b>
+    <select aria-label={'前排 '+(i+1)+' 己方或助战'} value={sup?'support':'own'} onChange={e=>put({kind:e.currentTarget.value,id:null})}>
+      <option value="own">己方</option><option value="support">助战</option></select>
+    <Pick list={sup?supports:mine} value={c.id} set={id=>put({id})} placeholder={sup?'借哪位助战':'己方从者'}/>
+    <Pick ce catalog={data.ces} list={data.ces} value={ce} placeholder="礼装（自动）"
+      set={v=>{const st=[null,c.ceStats?.[1]??null];put({ces:[v,c.ces?.[1]??null],ceStats:st.some(Boolean)?st:undefined});}}/>
+    {isCE(ce)&&<CEStatsField key={i+'-'+ce} data={data} id={ce} value={stats}
+      copies={!sup&&account?account.ces?.[ce]?.copies??[]:null} own={!sup}
+      onChange={p=>setStats(mergeCEStats(stats,p))}/>}
+  </div>;
+}
+// problem：页面查出来的问题（referenceProblems，带上关卡、编队、可借助战）；不给就在这里按能查的查
+function SimpleEditor({data,account,value,onChange,disabled,supports,problem}){
+  const r=value??emptySimple(),patch=x=>onChange({...r,...x});
+  const cells=Array.from({length:6},(_,i)=>r.cells?.[i]??ownBlank());
+  const mine=data.servants.filter(x=>account?.servants?.[x.id]);
+  const put=i=>x=>{
+    const next={...cells[i],...x};
+    if(next.ceStats===undefined)delete next.ceStats;
+    patch({cells:change(cells,i,next)});
+  };
+  const why=problem!==undefined?problem:referenceProblems(data,r,{account,supports});
+  return <details class="fold ref-editor"><summary>参考打法（可选） · {r.enabled?'已启用':'未启用'}</summary>
+    <fieldset disabled={disabled}>
+      <label><input type="checkbox" checked={!!r.enabled} onChange={e=>patch({enabled:e.currentTarget.checked})}/>启用：以这套前排的羁绊为下限，只找比它高的</label>
+      <p class="small muted">只填前排三位（可以有一位助战）和礼装，不验证打法。程序算出这三人在前排时的最高羁绊，榜上只列比它高的；选了礼装要填突破和等级，不选由程序挑。</p>
+      {r.enabled&&<>
+        {[0,1,2].map(i=><FrontMember key={i} i={i} c={cells[i]} data={data} account={account} mine={mine} supports={supports} put={put(i)}/>)}
+        {why&&<p class="small warn">{why}</p>}
+      </>}
+    </fieldset>
+  </details>;
+}
+
+// simple：普通多面本（新实战计算）用简单版；冠位战、单面本（原来的搜索）照旧能填技能和出卡
+export function ReferenceEditor({data,account,grand,value,onChange,disabled,original,supports,simple=false,problem}){
+  if(simple)return <SimpleEditor {...{data,account,value,onChange,disabled,supports,problem}}/>;
   const r=value??empty(),patch=x=>onChange({...r,...x});
   const pos=r.cells.findIndex(c=>c.kind==='support');
   const party=three.map(i=>[i,(i+1)+' '+(data.servants.find(x=>x.id===r.cells[i].id)?.cn??'号位')]);

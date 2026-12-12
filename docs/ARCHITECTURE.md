@@ -1,5 +1,9 @@
 # 开发者文档：程序结构与逻辑
 
+2026-12-11 · 旧搜索（`search.js` 的 `jointSearch`）删掉了多面分支（SPEC 第 10 节 2026-12-11）。普通多面本早已走新实战计算（第 22 节），APP 走不到那段代码。旧搜索现在只管冠位战和单面本，行为不变；试伤读出多面就报错“旧搜索只支持单面关卡”。删掉的模块：`waveTeams.js`（各面分工）、`relay.js`（队友轮转）、`checkQueue.js`（多面复核排队）、`engine/tool/adaptive-smoke.mjs`。`search.js` 里一起删掉的：多面实战的封组（`seal`、`replayWinner`）、组内调度（`practicalSchedule.js` 的 `scheduler`）、组内重排和换礼装、纯宝具分支和联合打法、位置变体、“转手动”（`fastCertificateOnly`、`manualDepth`、S1 累计 60 秒）、`practicalTargetRank` / `practicalScope` / `expandPool`。清场记录和手动复核（`routeStore`）照旧给冠位战和单面本用。下面各节提到这些的地方是历史记录。
+
+2026-12-11 · 接着删掉多面分支留下的无用代码。`dispatch.js` 整个删了。`practicalSchedule.js` 只留 `workerCount`、`mergeListeners`；`depth.js` 只留 `margin`、`bondTracker`；`family.js` 只留 `reviewKey`、`challengeBank`（组内重排 `replans` 等删了）；`teamPlans.js` 删了 `combinePlans`。引擎 `simple.dart` 删了“转手动”（`fastCertificateOnly` → `manualDepth`）和多面拼接（请求里的 `teamPlans`）。`certifyHands` 的输入键给 `teamPlans` 留了 null 占位，旧断点照样对得上。
+
 2026-12-09 · [共享配队离线调参与验收](math-ranking-fit.md)。按活动分组交叉验证，最终参数方案为 manual。仅更新本地源码和文档。
 
 2026-12-09 · [宝具补刀、技能再开与搭档轮转](math-mixed-partners.md)。按逐敌缺口比较给星、双宝具、减冷却和允许的御主礼装。保留首批提名，新增独立轮转和离线评估。只更新本地源码，未发版。
@@ -15,27 +19,29 @@
 
 ## review.7 之后的多面调度
 
+（旧搜索里的多面调度已在 2026-12-11 删除，见文首。下面的读本、经验候选和礼装规则仍给新实战计算和单面本用。）
+
 读本（SPEC 第 10 节 2026-12-09；现在是新实战计算的第一步，见第 22 节）：`src/solver/questRead.js` 的 `readQuest({waves, roster})` 只用每面血量和单人试伤，给出每一面的形状、难易、合格出手者、可选打法，以及关键面和“谁打哪一面”的骨架；`describeReading` 写成中文。`tools/learning/read-quests.mjs` 把全部三面 90++ 本读一遍，报告在 `.cache/learning/quest-reading.md`。
 
 离线调参（第四阶段，SPEC 第 10 节 2026-12-09）：`tools/learning/fetch-shared.mjs` 抓 90++ 关卡的 Laplace 共享配队，`build-dataset.mjs` 按用户规则筛选、记特征、按活动分训练 / 验证 / 测试，`probe-roster.mjs` 按调参基准给账号五星试伤，`evaluate.mjs <代码根目录> driver|grid|partner|cycle|share <split>` 评估搜索次序。数据都在不提交的 `.cache/learning/`。排序参数集中在 `experience.js` 的 `TUNE` 和 `CARD_QUOTA`，评估时用 `o.tuning` 覆盖。
 
 主力和搭档的先后见 `src/solver/experience.js`（SPEC 第 10 节 2026-12-09）：`driverTier`（能力档）、`driverClass`（克制、宝具特攻、技能特攻的组合）、`driverQueue`（分层、按时间放开、4:2:1:1 交错）、`partnerOrder`（各方向代表在前，其余按星级）。`experiencePages` 用 `o.driverYield`（`search.js` 记的每位主力最好成绩）决定开新主力还是往深处扫，用 `o.elapsed` 决定放开哪一层。技能特攻来自引擎试伤的 `matchup[面][敌人].skillSpecial`（千分比，威力括号里只对这个敌人生效的部分）。
 
-魔术礼装按缺口挑选见 `src/solver/gearRules.js`（SPEC 第 10 节 2026-12-09）：`gearPlan` 判断这一套分工的缺口能不能靠换礼装补上并排先后，`gearGate` / `gearAllowed` 按“三人组 + 分工”记录结论，`search.js` 在逐面试跑没找到、复核反例、组内重排没找到这三处更新它，`dispatch.js` 和 `depth.js` 挑选组内任务时跳过补不上的换礼装尝试。
+魔术礼装按缺口挑选见 `src/solver/gearRules.js`（SPEC 第 10 节 2026-12-09）：`gearPlan` 判断这一套分工的缺口能不能靠换礼装补上并排先后，`gearGate` / `gearAllowed` 按“三人组 + 分工”记录结论。原来 `search.js` 的多面分支在逐面试跑没找到、复核反例、组内重排没找到这三处更新它，`dispatch.js` 和 `depth.js` 挑选组内任务时跳过补不上的换礼装尝试；这些调用随多面分支在 2026-12-11 删除。
 
-阅读顺序为 practicalSchedule.js（额度与调度）、search.js（派发和复核）、family.js 与 temporal.js（技能时序）、requestTiming.js 与 engine.js（实际开工计时）、scripts/local-solver-worker.mjs（进程与堆保护）。见 [数学说明和故障分析](math-review7-update.md)。
+（历史，2026-12-11 前）阅读顺序为 practicalSchedule.js（额度与调度）、search.js（派发和复核）、family.js 与 temporal.js（技能时序）、requestTiming.js 与 engine.js（实际开工计时）、scripts/local-solver-worker.mjs（进程与堆保护）。见 [数学说明和故障分析](math-review7-update.md)。
 
 ## 三人组、实测反馈与复核（review.4）
 
-- search.js 将分组、验证、排名分开。rosterKey 是有重数的三人集合。seal 在独立验证通过并记录结果后冻结该组，清理待处理队列和时序规划。replayWinner 只移植已验证策略。精确战斗输入相同才能直接共用通过结论。否则只在新输入重放成功后计分。组内停止不外推给其他组合。
+- （历史：seal、replayWinner 随多面分支在 2026-12-11 删除。）search.js 将分组、验证、排名分开。rosterKey 是有重数的三人集合。seal 在独立验证通过并记录结果后冻结该组，清理待处理队列和时序规划。replayWinner 只移植已验证策略。精确战斗输入相同才能直接共用通过结论。否则只在新输入重放成功后计分。组内停止不外推给其他组合。
 - family.js 的 reviewKey 保留技能及卡牌数组顺序，归一对象字段顺序、默认敌方位置和默认三卡位置。简单验证以 hintPlan 为准。正在审核的任务共享回调。未决移交手动，不产生负证明。challengeBank 在本轮保留有限反例，同站位可以共享提示。simple.dart 重新生成真实可达发牌，按新状态选择合法动作。扩大牌库失败要在真实路径重现才允许提前否决。
-- wave_search.dart 与 simple.dart 输出资源快照。resourceOrder.js、temporal.js、experience.js 和 family.js 分别用于礼装分配、时序、换人及组内重排。设缺口为 g、预计新增有效资源为 d。对正缺口，边际贡献以 min(1,max(0,d)/g) 为基础，跨过阈值再加 1。换队友允许负贡献。对伤害按敌人分别计算，结合卡色和两名队友乘区。对减冷却考虑受益人的技能是否能再次释放。充能、星数和冷却按已安排的御主技能更新。不同路径的反馈只决定先试谁，不会拼接为通过见证。
+- wave_search.dart 与 simple.dart 输出资源快照。resourceOrder.js、temporal.js 和 experience.js 分别用于礼装分配、时序和换人（family.js 的组内重排 2026-12-11 删了）。设缺口为 g、预计新增有效资源为 d。对正缺口，边际贡献以 min(1,max(0,d)/g) 为基础，跨过阈值再加 1。换队友允许负贡献。对伤害按敌人分别计算，结合卡色和两名队友乘区。对减冷却考虑受益人的技能是否能再次释放。充能、星数和冷却按已安排的御主技能更新。不同路径的反馈只决定先试谁，不会拼接为通过见证。
 - 快照是某次失败的观测，无法分离所有旧增益、敌方行动或随机因素。若没有可用快照，沿用估计。独立重放和覆盖门槛不受排序影响。实用搜索不承诺枚举所有模板或达到全局最优。
 - 回归入口为 tests/joint.test.js、tests/family.test.js、tests/resource-order.test.js 和 engine/tool/deficit-regress.mjs。
 
 ## 本机技能分支（review.3）
 
-引擎把选择条件与效果目标分开传出。ptOne 是选中者，ptOneOther 是除选中者外的成员。margins.js 的支援和试伤粗排各取一个代表分支，保留完整 variants。temporal.js 按技能槽建模，每次从合法目标和候选按钮生成动作，只施加该分支与公共效果。family.js 也使用同一施放函数。若同槽有多个分支，去重键保留选择历史，禁止直接交换顺序。估算无法判定的条件交给真实引擎。
+引擎把选择条件与效果目标分开传出。ptOne 是选中者，ptOneOther 是除选中者外的成员。margins.js 的支援和试伤粗排各取一个代表分支，保留完整 variants。temporal.js 按技能槽建模，每次从合法目标和候选按钮生成动作，只施加该分支与公共效果。若同槽有多个分支，去重键保留选择历史，禁止直接交换顺序。估算无法判定的条件交给真实引擎。
 
 wave_search.dart 对明确提供的 choice 和 tdChoice 做精确匹配。省略时在当前预算内尝试备选。建议路线仍需独立复核。相关回归见 tests/branch-skills.test.js、engine/tool/branch-regress.mjs 和 choices-regress.mjs。
 
@@ -43,7 +49,7 @@ wave_search.dart 对明确提供的 choice 和 tdChoice 做精确匹配。省略
 
 `src/account` 将导入快照、手动覆盖和培养限制投影到两页。Windows 通过本地服务保存加密档案。静态网页使用浏览器存储。实战依赖本地 worker，发布版静态页面不运行 Dart。
 
-`scripts/local-solver-worker.mjs` 固定本次输入。搜索过程见 [实战说明](solver-hands.md)。`inventory.js` 为己方礼装实体分配内部编号，助战独立。`projectLayouts.js` 逐步固定成员、装备和羁绊形态，对剩余分支重求放宽上界。`appearances.js` 按战斗外观继续展开。`training.js` 与 `refineTraining.js` 分别处理培养候选和单条降配。完整六槽传至引擎。后排影响不能仅靠扫描技能名排除。
+`scripts/local-solver-worker.mjs` 固定本次输入。搜索过程见 [实战说明](solver-hands.md)。`inventory.js` 为己方礼装实体分配内部编号，助战独立。编队里锁定的己方礼装按填的突破和等级另编一张虚拟副本，账号里有同名的就占用一张。`projectLayouts.js` 逐步固定成员、装备和羁绊形态，对剩余分支重求放宽上界。`appearances.js` 按战斗外观继续展开。`training.js` 与 `refineTraining.js` 分别处理培养候选和单条降配。完整六槽传至引擎。后排影响不能仅靠扫描技能名排除。
 
 `checkpoint.js` 用本机密钥和 AES-GCM 保存见证及战斗游标，恢复时校验范围、重建外层队列。`requestTiming.js` 仅按实际派发记录并行请求耗时。关卡数据来源及未知处理见 [覆盖说明](../engine/tool/coverage.md)。旧版算法和测速文档仅描述对应版本。
 
@@ -51,7 +57,7 @@ wave_search.dart 对明确提供的 choice 和 tdChoice 做精确匹配。省略
 
 - 用户怎么用：[README.md](../README.md)
 - 需求、规则、用户做过的每个决定（**改规则前必须先看**）：[SPEC.md](../SPEC.md)，尤其第 4 节（结算规则）、第 10 节（用户的回答和补充）、第 11 节（待实测的规则）
-- 每个版本改了什么：[CHANGELOG.md](../CHANGELOG.md)
+- 每个正式发布版改了什么：[README.md 的“更新记录”](../README.md#更新记录)
 - 给 AI 的工作守则：[AGENTS.md](../AGENTS.md)
 - Python 版规划（还没写代码）：[https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/python-plan.md](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/python-plan.md)
 
@@ -225,7 +231,7 @@ OpenCC（日文汉字→简体字表）            ┘            （GitHub Acti
 | `grands`、`grands2`、`grandUse` | 冠位从者；EX Ⅰ/Ⅱ 可以有第二骑（不同职阶），`grandUse` 是这次用哪骑 |
 | `supportMode`、`friendCEs` | 助战礼装来源：A 所有羁绊礼装 / B 只用勾选的 |
 | `grandSupport2` | 冠位战里助战是冠位从者（两张礼装） |
-| `cells` | 6 格编队的锁定：`null` 留空 / `{kind:'own', id, form, ces}` / `{kind:'ownAny', ces:[礼装, null]}`（己方从者由程序选、这一格的礼装指定，见 10.8）/ `{kind:'support', ces}`；礼装 `'auto'` 程序选、`null` 不带、数字指定 |
+| `cells` | 6 格编队的锁定：`null` 留空 / `{kind:'own', id, form, ces}` / `{kind:'ownAny', ces:[礼装, null]}`（己方从者由程序选、这一格的礼装指定，见 10.8）/ `{kind:'support', ces}`；礼装 `'auto'` 程序选、`null` 不带、数字指定。指定的礼装另有 `ceStats:[{limitCount 0～4, lv}|null, …]`，和 `ces` 一一对应，是用户填的突破和等级（SPEC 第 10 节 2026-12-11，规则和工具函数在 `src/solver/ceStats.js`）：锁定的礼装可以是账号里没有的，填多少按多少算；哪几张算锁定看 `lockedCESlots`，没填好不能开算（`cellsCEProblems`）。旧设置的 `copyIndex`（选账号里的第几张副本）在 `src/account/profile.js` 读的时候换成那张的值（`migrateCopyIndex`） |
 
 关卡编成限制现场取到的简表另存在 `fgo-kitsuna:restr3`（格式改了就换键：2026-12-11 简表加了面数 `waves`，键从 restr2 换成 restr3；简表里的 `v` 仍是 2，本机服务按它判断简表能不能用）。
 
@@ -340,13 +346,14 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 - `locks.js`：`anyCells`（格子 → 礼装）。这些格子不放助战，也不放 P 里的其他人；`locks.active` 为真，关掉“对称共用羁绊上界”的捷径（`bondSymmetry`）。`cellsOptions(P, front)` 列出一套前排的几种摆法：前排的这类格子由 P 里的哪一位站，每位一种（P 只是分支前缀时，也可以先空着交给优化器）；没有这类格子时只有一种，和原来完全一样。`matches` 检查这一格是己方从者、带指定礼装。
 - `search.js` 的 `solveBond`：每种摆法各算一次纯羁绊，取最高的。
 - `projectLayouts.js`：前排的每种摆法各是一个起点；后排的这类格子先按“站这一格的是谁”分区，每位一个分支。最优补全里站这一格的那位，它的分支最优就是手上的最优补全（已经交出证明过），不再重算重证，直接接着往下分区（否则同一套队伍会被证明两次）。
-- `inventory.js`：这类格子的礼装和指定从者的礼装一样占一张实际副本。
+- `inventory.js`：这类格子的礼装和指定从者的礼装一样，按格子里填的突破和等级算（`cells[i].ceStats`），编成一张虚拟副本；账号里有同名礼装时占用其中一张（有几张按几张算），没有就只按填的值。
 - `rearSwaps.js`：后排“可换成”里，这一格的人可以换，第一个礼装位不能换。
 - 对拍：`tests/own-any.test.js`（前排第 2 格；后排第 2 格按六人出击，只有某几位站这一格才能过关）和独立的暴力穷举比前 N 名羁绊。
 
 ## 11. 界面
 
 - `src/app.jsx`：顶部标签页；“配队计算”页（`CalcPage`）= 关卡（`QuestPicker` + 编成限制说明 `RestrInfo` + 冠位从者选择）→ 6 格编队（`TeamGrid`）→ 选项 → 计算（新开 Web Worker，可以停止）→ 结果（`Results`）。
+- 6 格编队里锁定的礼装下面有“突破 / 等级”框（`src/ui/team.jsx` 的 `CEStatsField`，定义在 `TeamGrid` 外面，输入到一半的数字不会丢）：突破必选，等级不超过这个突破次数的上限，“满级”按上限填；账号里有这种礼装时可以“照账号里的某张填”（只抄数，不记是哪一张）。换礼装时这一张填的值清掉。没填好时“只算羁绊”和实战计算的开始按钮都停用，显示 `cellsCEProblems` 的第一条。“只算羁绊”按填的突破定锁定己方礼装满不满破，每种礼装最多锁一张。
 - 关卡选择：常用的（白纸化地球、冠位战）在下拉框；其余点搜索框打开 `QuestBrowser`（`src/ui/quests.jsx`）。搜索：关卡名（日/中）、章节、地点、编号拼成一段文字，用 `src/core/search.js` 归一（NFKC、全角半角、平假名→片假名、日文汉字→简体字、去掉标点空格）后做子串匹配，多个关键词都要出现。搜索框点一下才打开窗口，这样中文/日文输入法的拼写过程不会被打断。
 - 结果（`src/ui/results.jsx`）：每套方案显示 6 格、每骑的羁绊和加成明细；“等价从者”可以点选替换（`evaluateLayout` 现场复算 cost 和羁绊）；礼装名鼠标移上去（手机上点一下）显示卡面（`CEName`）。
 - 注意：`Plan` 里的小组件（`ResultCell`、`AltSvts` 等）是在 `Plan` 函数里定义的，每次渲染都是新函数，**自己的 state 会被重置**；需要保留的状态（展开、替换）放在 `Plan` 里。
@@ -357,7 +364,7 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 - 程序新版本：桌面版查 GitHub Releases 的最新标签，比 `package.json` 的版本新就提示下载，不自动更新。仓库名构建时由 `VITE_GITHUB_REPO` 注入。
 - `.github/workflows/pages.yml`：推送到 main、手动运行，或每小时第 23 分的定时检查发现上游有更新（`scripts/check-upstream.mjs`：比较 Chaldea `version.json` 的 `timestamp`、Atlas `/info` 日服的 `hash` 和网站上 `version.json` 记下的这两项，任一不同才继续；上游取不到时这次不生成，下个小时再查）→ `npm ci` → `node scripts/fetch-engine-data.mjs .cache/engine-data`（下载完整 Chaldea 数据，生成 `manifest.json`）→ 带 `KITSUNA_DATA=.cache/engine-data` 跑 `npm run data`（网页数据和引擎数据用同一份 Chaldea 快照）→ `npm test` → `vite build` → 把 `.cache/engine-data` 复制到 `dist/data/engine` → 发布 Pages。
 - `.github/workflows/release.yml`：推送 `v*` 标签 → Windows 上装 Node 26（生成 exe 要用 `node --build-sea`）和 Dart 3.14 → `dart pub get` → 检查标签和 `package.json` 版本一致 → 下载引擎数据、生成网页数据 → `node scripts/build-client.mjs --zip`（引擎用 dart 现编）→ zip 上传到 Releases。手动运行时只上传成构建产物。
-- **发版步骤**：改 `package.json`（和 `package-lock.json`，用 `npm version x.y.z --no-git-tag-version`）的版本号 → 更新 `CHANGELOG.md` → 提交推送 → `git tag vx.y.z` → `git push origin vx.y.z`。不再需要改 `src-tauri/Cargo.toml`。
+- **发版步骤**：改 `package.json`（和 `package-lock.json`，用 `npm version x.y.z --no-git-tag-version`）的版本号 → 在 `README.md` 的“更新记录”最上面写这一版（只写正式发布的版本，分“新功能”“修正”）→ 提交推送 → `git tag vx.y.z` → `git push origin vx.y.z`。不再需要改 `src-tauri/Cargo.toml`。
 
 ## 13. 测试
 
@@ -400,7 +407,7 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 
 桌面版由 Kitsuna.exe 启动本机服务。开发模式用 Vite。二者都通过 Node worker 调用常驻 Dart 引擎。操作见[手牌求解说明](solver-hands.md)。切换引擎后重启服务并新建计算。
 
-- `src/solver/search.js` 维护各榜可行下界、未展开上界与受限模型证明。历史字段 npUpper 等在 proveHands 模式表示手牌上界。projectLayouts.js 拆分前排礼装，adaptive.js 调度，bondObjective.js 区分展示羁绊与字典序排序。
+- `src/solver/search.js`（只管冠位战和单面本，2026-12-11 起）维护各榜可行下界、未展开上界与受限模型证明。历史字段 npUpper 等在 proveHands 模式表示手牌上界。projectLayouts.js 拆分前排礼装，adaptive.js 调度，bondObjective.js 区分展示羁绊与字典序排序。
 - `engine/lib/kitsuna/hands.dart` 负责发牌、精确概率、操作、时间片和重放。math_bound.dart 只提供必要条件。api.dart 构建满盘和额外参数。战斗 damage.dart 按实际卡色写入伤害、回收与出星公式。
 - `src/solver/ceFloors.js`（本机服务用）：精细降配的“前排礼装攻击力”。羁绊礼装对战斗的影响只有攻击力和 HP。按结果的打法逐位二分找礼装攻击力下限（每次用 `replayHands` 重放，`checkReplay` 判定；后面的人在已降好的前排上继续试，所以最后一次通过的重放就是三人同时在下限的组合）。再锁定前排三人分配礼装：羁绊优化器算一次，取它按羁绊排好的前 400 个编成。优化器为了快，礼装在效果相同的人之间互换只列一种，所以每个编成要“重新摆”：先按攻击力从高到低，最高的几张放前排（前排、后排各自全排列，前排最多 6 种），再试其余摆法（没锁礼装的格子最多 5 个，最多 120 种；“只给本人加”的礼装戴在绊 15 的人身上羁绊会变，靠它们换人）。每种摆法先对下限，再用 `evaluateLayout` 复算，羁绊和优化器给的一样才算。列表按羁绊从高到低，第一个摆得成的就是这套打法下羁绊最高的编成（测试用暴力穷举对拍）。羁绊核心不改。最终编成再重放一次。礼装攻击力 = 基础 + (满级 − 基础) × 曲线 ÷ 1000（引擎数据 `craftEssences.*.json` 和 `constData.svtExp`，同 Laplace `SvtExpData.from`）。锁定判断在 `ceLocks.js`（界面也用，不依赖 Node）。
 - `engine/lib/kitsuna/skill_effects.dart`：技能实际会执行哪些效果。分支技能（`condBranchSkillInfo`，按选自己 / 选别人或特性执行子技能）、选项技能（`SelectAddInfo`，带 `ActSelectIndex` 的效果只在选中对应按钮时执行）、追加技能（`additionalSkillId`）都按拉普拉斯开技能的规则列出。验证器选目标、逐面搜索给技能打分、手牌证明判断锁卡和换牌、试伤都用它，不直接读 `skill.functions`。试伤结果里这类技能的每条效果带 `branch`（`self` / `other` / `trait:…` / `option:N`），JS 的 `margins.js` `settleBranches` 在入口处每个技能只留一种（有“选别人”用它，否则取效果最多的一种），全部分支放在 `variants`。
@@ -418,7 +425,7 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 
 同前排复用打法：手牌模式每有一个组合通过，就按“前排三格（从者、是否助战）+ 魔术礼装”记下它的策略（每个前排最多 3 套）。之后同一前排的组合（后排、只影响羁绊的礼装、培养不同）在完整证明前先用 `replayHands` 把这套策略放到新输入上独立重放：每条发牌路径都按原操作重新模拟，覆盖率达到门槛才算通过，结论和完整证明一样严格。重放失败（牌库不符、覆盖不足、出错）就照常 `proveHands`，所以不会多删组合。跟锁无关，锁几个前排都生效。`stats.proof.replays` / `replayPasses` 是重放次数和通过次数。
 
-`waveTeams.js` 依据逐敌试伤和充能预算提出各面分工。`engine/lib/kitsuna/wave_search.dart` 用有限宽度试跑，产出待验证的技能与宝具顺序。`certifyHands` 补齐出牌并核对覆盖率，`proveHands` 在模型内搜索更一般的应对。`damage_subsets.dart` 对首面敌人子集计算必要伤害上界，单体攻击不能把一次伤害同时计给每个目标。只有能证明达不到整场覆盖门槛时才能排除对应输入。通过必要条件检查后仍需验证。详见[保证条件](solver-hands.md)和[本轮实测](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/archive/v0.2.0/wave-results.md)。
+（多面部分已删除，见文首 2026-12-11。）原来由 `waveTeams.js` 依据逐敌试伤和充能预算提出各面分工；现在旧搜索只在经验候选指定了出卡面时调用 `suggestWaves`。`engine/lib/kitsuna/wave_search.dart` 用有限宽度试跑，产出待验证的技能与宝具顺序。`certifyHands` 补齐出牌并核对覆盖率，`proveHands` 在模型内搜索更一般的应对。`damage_subsets.dart` 对首面敌人子集计算必要伤害上界，单体攻击不能把一次伤害同时计给每个目标。只有能证明达不到整场覆盖门槛时才能排除对应输入。通过必要条件检查后仍需验证。详见[保证条件](solver-hands.md)和[本轮实测](https://github.com/nonenicht/fgo_kitsuna/blob/v0.2.4/docs/archive/v0.2.0/wave-results.md)。
 
 ## 第 17 至 19 节的旧实现
 
@@ -621,7 +628,7 @@ search.js 的 record 在主榜截断之前登记已验证方案。按布局、�
 3. 单人试伤、“出手者 + 辅助”实测、读本（`questRead.js`）、打法方案（用户勾掉的不试）。
 4. 组队找打法（`practicalRace.js`）：三人组按读本列出（`questTeams.js` 的 `teamStream`），引擎 `planSearch` 按最弱牌规则找打法；羁绊上限在后台线程算（`practicalBondWorker.js`），只和第 1 名比剪枝。
 5. 找到打法就换实际礼装照搬核对（`verifiedBond.js`：技能、目标、宝具、指令卡都照抄，引擎 `planCheck`），过了按羁绊进榜（前 N 名），其余进备选榜。
-6. 可借助战：参与的从者里能借的，找到打法后再试“借来放前排”；不在参与名单里的（多是账号没有的）单独编号（`SUPPORT_BASE + 编号`），每队最多一位，只有“借来放前排”一种坐法，剪枝上限查“助战前排”的表。
+6. 可借助战：参与的从者里能借的，找到打法后再试“借来放前排”；不在参与名单里的（多是账号没有的）单独编号（`SUPPORT_BASE + 编号`），每队最多一位，只有“借来放前排”一种坐法，羁绊剪枝固定同组三名参战者，对允许的前后排助战站位分别用羁绊优化器求最高分。判断能否剪枝时，一种合法配装能追平榜首即可放行，榜首升高后从剩余站位继续。只有全部站位的最高分都低于榜首才剪。入榜另按实际战斗配置核验。
 
 实验脚本 `tools/learning/from-scratch.mjs` 和 APP 的本机服务（`scripts/local-solver-worker.mjs` 的 `runPracticalJob`）调用同一份 `runPractical`。
 

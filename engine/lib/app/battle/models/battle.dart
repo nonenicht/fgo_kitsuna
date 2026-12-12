@@ -1497,6 +1497,7 @@ class BattleData {
 
   Future<void> _applyColorChainFunction(BattleChainType chainType, List<CombatAction> actions) async {
     if (!chainType.isSameColorChain()) return;
+    if (Zone.current[#kitsunaZeroFaceIncome] == true && actions.any((a)=>!a.cardData.isTD)) return;
     battleLogger.action('${chainType.name} Chain');
     await withFunctions(() async {
       await withFunction(() async {

@@ -16,7 +16,8 @@ const digest=x=>hash(JSON.stringify(canonical(x)));
 // 搜索相关源码的指纹。桌面版打包后源文件不在，构建脚本先算好，用 __KITSUNA_CODE__ 写进包里。
 export function codeDigest(){
   if(typeof __KITSUNA_CODE__==='string')return __KITSUNA_CODE__;
-  const code=['gearRules','depth','dispatch','marginal','practicalSchedule','requestTiming','family','teamPlans','checkQueue','relay','temporal','margins','resourceOrder','mystic','reference','experience','waveTeams','adaptive','appearances','bondPool','locks','bondObjective','search','training','projectLayouts','inventory','supportLayouts','supportConfig','tiers','battleOptions']
+  // 2026-12-11 删了只给多面分支用的 checkQueue、relay、waveTeams、dispatch（旧搜索只管冠位战和单面本）
+  const code=['gearRules','depth','marginal','practicalSchedule','requestTiming','family','teamPlans','temporal','margins','resourceOrder','mystic','reference','experience','adaptive','appearances','bondPool','locks','bondObjective','search','training','projectLayouts','inventory','supportLayouts','supportConfig','tiers','battleOptions','ceStats']
     .map(n=>hash(readFileSync(new URL(n+'.js',import.meta.url))));
   for(const n of ['core/input','core/optimizer','core/bond','account/toplogin'])
     code.push(hash(readFileSync(new URL('../'+n+'.js',import.meta.url))));

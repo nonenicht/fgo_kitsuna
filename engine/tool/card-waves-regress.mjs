@@ -117,7 +117,7 @@ try {
   for(const active of [false,true]){
     const plan=structuredClone(hintPlan);
     plan[0].skills=active?[{svt:0,skill:0}]:[];
-    const check=await ask({...special,quest:{id:99000001,phase:1},mode:'certifyHands',hintPlan:plan,budgetSeconds:3,fastCertificateOnly:true});
+    const check=await ask({...special,quest:{id:99000001,phase:1},mode:'certifyHands',hintPlan:plan,budgetSeconds:3});
     console.log('limited',active,check.status,check.cardReview,check.reason);
     assert.ok(check.cardReview);
     assert.equal(check.cardReview.risks.some(x=>x.includes('103300')),active);
@@ -125,7 +125,7 @@ try {
   }
   let r,ms=0;
   for(let i=0;i<80;i++){
-    r=await ask({...q,quest:{id:99000001,phase:1},mode:'certifyHands',hintPlan,budgetSeconds:8,fastCertificateOnly:true,cursor:r?.cursor});
+    r=await ask({...q,quest:{id:99000001,phase:1},mode:'certifyHands',hintPlan,budgetSeconds:8,cursor:r?.cursor});
     ms+=r.ms;console.log('natural',r.status,r.totalNodes,ms,r.cardReview);
     if(r.status!=='pending')break;
   }

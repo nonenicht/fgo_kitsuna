@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:async' show Zone;
 
 import 'package:chaldea/app/battle/functions/battle_point_calc.dart';
 import 'package:chaldea/app/battle/models/battle.dart';
@@ -703,14 +704,15 @@ class Damage {
       if (activator.isPlayer) {
         atkNpParameters.isOverkill = isOverkill;
         starParameters.isOverkill = isOverkill;
-        final hitNpGain = calculateAttackNpGain(atkNpParameters);
+        final suppressFace = !currentCard.isTD && Zone.current[#kitsunaZeroFaceIncome] == true;
+        final hitNpGain = suppressFace ? 0 : calculateAttackNpGain(atkNpParameters);
         final previousNP = activator.np;
         final maxLimited = Ref<bool>(false);
         activator.changeNP(hitNpGain, maxLimited: maxLimited);
         result.npGains.add(activator.np - previousNP);
         result.npMaxLimited.add(maxLimited.value);
 
-        final hitStar = calculateStar(starParameters);
+        final hitStar = suppressFace ? 0 : calculateStar(starParameters);
         result.stars.add(hitStar);
       }
 

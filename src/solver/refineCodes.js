@@ -1,0 +1,281 @@
+import {preferred} from './refinePreference.js';
+import {changedNpPlans} from './npChanges.js';
+// 只在用户点精细降配后运行。每个结果同时保存实际礼装、技能、选敌和牌位。
+import {linkedTable} from './refineTable.js';
+import {cheapest,ownedCodeIds} from './refineSelection.js';
+import {mysticCodeOptions} from './mystic.js';
+import {fixedPlan,hintPlanOf,verified} from './verifiedBond.js';
+import {makeCheck,refineStart,teamOf,discreteState} from './practicalRefine.js';
+import {sOf} from './refineAtk.js';
+const slots=[0,1,2];
+/**
+ * 一种练法的代价：每位 [ATK（能调的礼装等级 + 从者等级 + 芙芙，sOf）, 各追加技能比账号多几级]。
+ * extra：追加技能一共多练几级；attack：ATK 一共比账号现有（sMin，能调时含礼装）多多少。
+ */
+export function rowCost(model,state,actual){
+  let extra=0,attack=0;
+  const cost=state.flatMap((x,i)=>{
+    if(!x)return [];
+    const m=model[i],a=x.app.map((n,j)=>Math.max(0,n-m.appMin[j]));
+    const atk=sOf(m,actual[i]);extra+=a.reduce((s,n)=>s+n,0);attack+=atk-m.sMin;
+    return [atk,...a];
+  });
+  return {cost,extra,attack};
+}
+export function allowedCodes(dataDir,account,settings,snapshot){
+  const owned=account.mysticCodes??{};
+  const choice=settings.practicalCodes ?? (Array.isArray(snapshot)?{mode:'custom',ids:snapshot.map(c=>c.id)}:null);
+  const levels=Object.fromEntries(ownedCodeIds(owned,choice).map(id=>[id,owned[id]]));
+  return mysticCodeOptions(dataDir,levels).all;
+}
+
+// 技能再次使用时，优先把上一轮给该人的技能移到其最后一次开技能之后。
+// 不看从者编号。跨越其他效果的重排必须交给引擎核实。
+export function reordered(turns){
+  const out=structuredClone(turns);
+  for(let w=0;w<out.length-1;w++){
+    const later=out.slice(w+1).flatMap(t=>t.skills);
+    const acts=out[w].skills;
+    for(const a of [...acts]){
+      if(a.svt===a.target||a.mc!=null)continue;
+      const j=acts.findLastIndex(b=>b.svt===a.target&&later.some(c=>c.svt===b.svt&&c.skill===b.skill));
+      const i=acts.indexOf(a);
+      if(j>i){acts.splice(i,1);acts.splice(j,0,a);}
+    }
+  }
+  return out;
+}
+export function* variants(base,code,original){
+  const turns=base.fixedTurns.map(({cards,level,pattern,...t})=>({...t,skills:t.skills.filter(a=>a.mc==null)}));
+  const pack=fixedTurns=>({...base,flexTarget:true,fixedTurns});
+  if(original)yield base;
+  const effects=[...new Set(code.effects.map(e=>e.slot))];
+  const cuts=new Set(code.effects.filter(e=>/shortenSkill/i.test(e.key)).map(e=>e.slot));
+  const orders=[reordered(turns),turns];
+  if(original)yield pack(reordered(base.fixedTurns));
+  for(const ts of orders)yield pack(ts);
+  for(let w=turns.length-1;w>=0;w--){
+    const targets=[...new Set([...base.waves[w].np,...slots])];
+    for(const target of targets)for(const ts of orders){
+      const add=effects.map(mc=>({mc,target}));
+      for(const moves of [add,...add.map(a=>[a])]){
+        if(!moves.length)continue;
+        const x=structuredClone(ts),acts=x[w].skills;
+        const at=acts.findIndex(a=>a.svt===target&&x.slice(0,w).some(t=>t.skills.some(b=>b.svt===target&&b.skill===a.skill)));
+        acts.splice(at<0?acts.length:at,0,...moves.filter(a=>cuts.has(a.mc)));
+        acts.push(...moves.filter(a=>!cuts.has(a.mc)));
+        yield pack(x);
+        if(!moves.some(a=>cuts.has(a.mc))){
+          const y=structuredClone(ts);y[w].skills.unshift(...moves);yield pack(y);
+        }
+      }
+    }
+  }
+}
+export function frontier(rows){
+  const dominates=(a,b)=>a.cost.every((v,i)=>v<=b.cost[i])&&a.cost.some((v,i)=>v<b.cost[i]);
+  return rows.filter(b=>!rows.some(a=>dominates(a,b))).sort((a,b)=>a.extra-b.extra||a.attack-b.attack);
+}
+// 只在礼装比较的短试中用。换装后某次重开因冷却不可用，可省去该次；
+// 失败面可使用这件礼装的一项技能。每次调整都从头交给引擎验证。
+export async function quickProof(base,code,original,tryPlan){
+  const clear={...base,flexTarget:true,fixedTurns:base.fixedTurns.map(t=>({...t,skills:t.skills.filter(s=>s.mc==null)}))};
+  const ordered={...clear,fixedTurns:reordered(clear.fixedTurns)};
+  const changed=changedNpPlans(ordered).next().value;
+  const queue=[...(original?[base]:[]),...(changed?[changed]:[]),ordered,clear];
+  const seen=new Set(),effects=[...new Set(code.effects.map(e=>e.slot))];
+  while(queue.length&&seen.size<18){
+    const p=queue.shift(),key=JSON.stringify([p.waves,p.fixedTurns,p.flexTarget]);
+    if(seen.has(key))continue;
+    seen.add(key);
+    const proof=await tryPlan(p);
+    if(verified(proof))return proof;
+    const w=proof?.failAt,turn=p.fixedTurns[w];
+    if(!turn)continue;
+    const cd=/第\s*(\d+)\s*位\s*技能\s*(\d+)\s*不可用/.exec(proof.reason??'');
+    if(cd){
+      const slot=Number(cd[1])-1,skill=Number(cd[2])-1;
+      const j=turn.skills.findIndex(a=>a.svt===slot&&a.skill===skill);
+      if(j>=0){
+        const changedTurn={...turn,skills:turn.skills.filter((_,i)=>i!==j)};
+        queue.unshift({...p,fixedTurns:p.fixedTurns.map((t,i)=>i===w?changedTurn:t)});
+      }
+    }else{
+      const used=new Set(p.fixedTurns.flatMap(t=>t.skills.map(a=>a.mc)));
+      for(const target of [...new Set([...p.waves[w].np,...slots])])for(const mc of effects){
+        if(used.has(mc))continue;
+        const changedTurn={...turn,skills:[...turn.skills,{mc,target}]};
+        queue.push({...p,fixedTurns:p.fixedTurns.map((t,i)=>i===w?changedTurn:t)});
+      }
+    }
+  }
+  return null;
+}
+export async function compareCodes({entry,model,codes,ask,width,signal,progress,fixedCe=[]}){
+  const v=entry.verification,base=v.fixedPlan,original=v.request.mysticCode;
+  const bench=entry.battleTeam.slice(0,3);
+  const rows=[],seen=new Set();let checks=0,done=0;
+  const finished = new Set(), visited = new Set();
+  function outfits() {
+    return codes.map(({id,name,level}) => {
+      const choices = rows.filter(r=>r.mysticCode.id===id);
+      const pair = mode => {
+        const r=preferred(choices,mode);
+        return r ? {attack:r.attack,extra:r.extra} : null;
+      };
+      const status = choices.length ? '已验证' : finished.has(id) ? (errors.some(e=>e.id===id) ? '检查遇到错误' : '此次未找到') : visited.has(id) ? '已开始比较' : '待比较';
+      return {id,name,level,status,atkFirst:pair('atkFirst'),appendFirst:pair('appendFirst')};
+    });
+  }
+  const stop=()=>{if(signal?.aborted)throw Error('已停止')};
+  const request=async req=>{stop();checks++;const q=await ask(req);if(!q.ok)throw Error(q.error??q.reason??'战斗引擎失败');return q};
+  async function reduce(code,r){
+    const mysticCode={id:code.id,level:code.level,name:code.name};
+    const plan={...fixedPlan(r,slots,slots,base.critAll),critFocus:base.critFocus};
+    const key=JSON.stringify([code.id,plan.fixedTurns.map(({skills,target,pattern})=>[skills,target,pattern])]);
+    if(seen.has(key))return;seen.add(key);
+    const alt={...entry,verification:{fixedPlan:plan,request:{...v.request,mysticCode}}};
+    const ctx={entry:alt,model,width,check:makeCheck({entry:alt,ask:request})};
+    const result=await refineStart(ctx,{signal,onStage:stage=>progress({stage:code.name+' · '+stage,checks,done,outfits:outfits(),rows:frontier(rows)})});
+    for(const [mode,state] of Object.entries(result.starts)){
+      // 页面按能练出来的礼装等级、等级和芙芙档展示（先礼装、再等级、最后芙芙），按同一套配置再验一次。
+      const actual=discreteState(model,state);
+      const team=teamOf(ctx,actual);
+      const proof=await ctx.check.detail(team);
+      if(!verified(proof))continue;
+      const {cost,extra,attack}=rowCost(model,state,actual);
+      if(rows.some(x=>x.mysticCode.id===code.id&&String(x.cost)===String(cost)))continue;
+      rows.push({actual,model,...result,mode,cost,extra,attack,mysticCode,plan,hint:hintPlanOf(proof,slots,slots),checks});
+      progress({stage:code.name,checks,done,outfits:outfits(),rows:frontier(rows)});
+    }
+  }
+  const floorReached=code=>rows.some(r=>r.extra===0&&r.attack===0&&r.mysticCode.id===code.id);
+  const errors=[];
+  const orderedCodes=[...codes].sort((a,b)=>Number(b.id===original?.id)-Number(a.id===original?.id));
+  const quickSeeds=new Map();
+  // 先给每件礼装机会。账号现状、本轮允许的中间练度、计算上限都是探针；
+  // 低档未通过不会阻止后面的较高练度或原有的深入降配。
+  for(const [portion,useAppend] of [[0,false],[0.5,false],[1,true]]){
+    const state=model.map(m=>m.own?{s:Math.round(m.sMin+(m.sMax-m.sMin)*portion),app:[...(useAppend?m.appMax:m.appMin)]}:null);
+    const actual=discreteState(model,state),team=teamOf({entry,model},actual);
+    let next=0;
+    async function checkCode(){
+      while(next<orderedCodes.length){
+        stop();
+        const code=orderedCodes[next++]; visited.add(code.id);
+        if(quickSeeds.has(code.id))continue;
+        const mysticCode={id:code.id,level:code.level,name:code.name};
+        try{
+          progress({stage:'按账号培养区间比较 '+code.name,checks,done,outfits:outfits(),rows:frontier(rows)});
+          const proof=await quickProof(base,code,code.id===original?.id,async plan=>(await request({
+            ...v.request,team,mysticCode,mode:'planCheck',plan
+          })).plan);
+          if(!proof)continue;
+          quickSeeds.set(code.id,proof);
+          const plan={...fixedPlan(proof,slots,slots,base.critAll),critFocus:base.critFocus};
+          const replay=await request({...v.request,team,mysticCode,mode:'planCheck',plan});
+          if(!verified(replay.plan)){quickSeeds.delete(code.id);continue}
+          const costs=rowCost(model,state,actual);
+          rows.push({...costs,actual,model,starts:{atkFirst:state,appendFirst:state},mode:'atkFirst',mysticCode,plan,hint:hintPlanOf(replay.plan,slots,slots),checks});
+          progress({stage:code.name,checks,done,outfits:outfits(),rows:frontier(rows)});
+        }catch(error){if(signal?.aborted)throw error;errors.push({id:code.id,name:code.name,reason:error.message})}
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(Math.max(1,width||1),orderedCodes.length)},checkCode));
+  }
+  // 所有已找到的礼装先各自降配一次，再逐件深入搜索其他打法。
+  for(const code of orderedCodes)if(quickSeeds.has(code.id)&&!floorReached(code)){
+    try{await reduce(code,quickSeeds.get(code.id))}catch(error){if(signal?.aborted)throw error;errors.push({id:code.id,name:code.name,reason:error.message})}
+  }
+  // 原解和重排各保留机会。首个可行的增益方案也做降配，避免无技能过关就跳过增伤。
+  for(const code of orderedCodes){
+    try {
+    const mc={id:code.id,level:code.level};
+    let working=null;
+    const tried=new Set(),failed=new Set();let enhanced=false;
+    const prefix=(p,n)=>JSON.stringify([p.flexTarget??false,p.waves.slice(0,n),p.fixedTurns.slice(0,n)]);
+    // 优先试一次末面的单／双宝具互换，免得大量原分工重排挤占它的机会。
+    const clean={...base,fixedTurns:base.fixedTurns.map(t=>({...t,skills:t.skills.filter(a=>a.mc==null)}))};
+    const seed0=code.id===original?.id?base:clean;
+    const early=changedNpPlans(seed0);
+    const firstAlternate=early.next().value;
+    const plans=function*(){
+      if(firstAlternate)yield firstAlternate;
+      yield* variants(base,code,code.id===original?.id);
+    };
+    for(const plan of plans()){
+      if(floorReached(code))break;
+      const key=JSON.stringify(plan);if(tried.has(key))continue;tried.add(key);
+      if(plan.fixedTurns.some((_,w)=>failed.has(prefix(plan,w+1))))continue;
+      progress({stage:'比较 '+code.name,checks,done,outfits:outfits(),rows:frontier(rows)});
+      const q=await request({...v.request,team:bench,mysticCode:mc,mode:'planCheck',plan});
+      if(!verified(q.plan)){
+        if(Number.isInteger(q.plan?.failAt)&&!q.plan.budget)failed.add(prefix(plan,q.plan.failAt+1));
+        continue;
+      }
+      await reduce(code,q.plan);
+      working=fixedPlan(q.plan,slots,slots,base.critAll);
+      if(tried.size>4&&plan.fixedTurns.some(t=>t.skills.some(a=>a.mc!=null))){enhanced=true;break;}
+    }
+    if(!enhanced&&!floorReached(code)){
+      const q=await request({...v.request,team:bench,mysticCode:mc,mode:'planSearch',plan:{
+        waves:base.waves,critAll:base.critAll,critFocus:base.critFocus,proposalOnly:true,extended:true,bounds:false,maxInvest:3,maxSims:2400}});
+      if(verified(q.plan))await reduce(code,q.plan);
+      else if(q.plan?.candidate){
+        const plan={...fixedPlan(q.plan,slots,slots,base.critAll),critFocus:base.critFocus,repairMulti:true};
+        const replay=await request({...v.request,team:bench,mysticCode:mc,mode:'planCheck',plan});
+        if(verified(replay.plan))await reduce(code,replay.plan);
+      }
+    }
+    // 原打法已通过也要试新分工：更换输出手可能把培养降得更低。
+    const seed=working && working.waves.every((w,i)=>String(w.np)===String(base.waves[i].np)) ? working : (code.id===original?.id?base:{
+      ...base,fixedTurns:base.fixedTurns.map(t=>({...t,skills:t.skills.filter(s=>s.mc==null)}))
+    });
+    for(const plan of changedNpPlans({...seed,critFocus:base.critFocus})){
+      if(floorReached(code))break;
+      const check=await request({...v.request,team:bench,mysticCode:mc,mode:'planCheck',plan});
+      if(verified(check.plan)){await reduce(code,check.plan);continue}
+      const search=await request({...v.request,team:bench,mysticCode:mc,mode:'planSearch',
+        plan:{waves:plan.waves,critAll:base.critAll,critFocus:base.critFocus,proposalOnly:true,extended:true,bounds:false,maxInvest:3,maxSims:2400}});
+      if(verified(search.plan)){await reduce(code,search.plan);continue}
+      if(search.plan?.candidate){
+        const fixed={...fixedPlan(search.plan,slots,slots,base.critAll),critFocus:base.critFocus,repairMulti:true};
+        const q=await request({...v.request,team:bench,mysticCode:mc,mode:'planCheck',plan:fixed});
+        if(verified(q.plan))await reduce(code,q.plan);
+      }
+    }
+    } catch(error) {
+      if(signal?.aborted)throw error;
+      errors.push({id:code.id,name:code.name,reason:error.message});
+    }
+    finished.add(code.id);
+    done++;
+  }
+  // 各件礼装的两个培养偏好都用整队 ATK 搭配再比一次，然后用同一张表打开推荐面板。
+  const tables=new Map();
+  for(const code of orderedCodes){
+    const choices=rows.filter(r=>r.mysticCode.id===code.id);
+    const seeds=new Set(['atkFirst','appendFirst'].map(m=>preferred(choices,m)).filter(Boolean));
+    for(const seed of seeds){
+      stop();
+      try{
+        const alt={...entry,verification:{fixedPlan:seed.plan,request:{...v.request,mysticCode:seed.mysticCode}}};
+        const table=await linkedTable({entry:alt,model,width,check:makeCheck({entry:alt,ask:request})},seed.actual,
+          {signal,onProgress:(n,total)=>progress({stage:code.name+' · 三人 ATK 搭配 '+n+'/'+total,done,checks,outfits:outfits(),rows:frontier(rows)})});
+        table.fixedCe=fixedCe;
+        const best=cheapest(table.rows,[null,null,null],seed.actual.map((x,i)=>x?sOf(model[i],x):null));
+        if(!best)continue;
+        const state=best.actual.map((x,i)=>x&&({s:best.atk[i],app:x.app}));
+        const metrics=rowCost(model,state,best.actual);
+        const result={...seed,...metrics,actual:best.actual,hint:table.hints[best.hint],starts:{...seed.starts,[seed.mode]:state}};
+        // 通过的原起点也在表里；联合取舍的最佳行可能与它按人逐项取的值不同。
+        if(result.attack<=seed.attack){
+          rows.splice(rows.indexOf(seed),1,result);
+          tables.set(result,table);
+        }
+      }catch(error){if(signal?.aborted)throw error;errors.push({id:code.id,name:code.name,reason:error.message});}
+    }
+  }
+  const kept=frontier(rows), winners=new Set(['atkFirst','appendFirst'].map(mode=>preferred(kept,mode)));
+  return {outfits:outfits(),rows:kept.map(r=>winners.has(r)&&tables.has(r)?{...r,linked:tables.get(r)}:r),checks,done,errors};
+}

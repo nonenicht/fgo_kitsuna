@@ -43,7 +43,7 @@ try {
   const dmg=await ask({...q,team:charged});
   console.log('HP',JSON.stringify(dmg.obstacle));
   const hintPlan=[0,1,2].map((i)=>({wave:i+1,skills:[],nps:[i],enemyTarget:[0,2,1][i]}));
-  const check={mode:'certifyHands',team:charged,options,fastCertificateOnly:true,hintPlan,budgetSeconds:15};
+  const check={mode:'certifyHands',team:charged,options,hintPlan,budgetSeconds:15};
   const a=await ask(check);
   console.log('S1',JSON.stringify(a).slice(0,1200));
   assert.ok(dmg.obstacle.remainingHp.some(h=>h>0));

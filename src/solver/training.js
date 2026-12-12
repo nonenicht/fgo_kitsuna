@@ -125,7 +125,11 @@ export function onlyCodes(base,team){
   const items=trainingItems(base,team);
   return items.length>0 && items.every(x=>x.key.includes('/commandCodes.'));
 }
-export function trainingChanges(base,team){
+/**
+ * 每骑的培养改动，给培养清单显示用：[{ svtId, changes: ['等级 90→100', …] }]。
+ * opts.ceName(id)：给了就把礼装等级写成“礼装 名字 Lv60→100”（新实战计算用）；不给照旧写“礼装等级 60→100”。
+ */
+export function trainingChanges(base,team,opts={}){
   const result=[];
   base.forEach((s,p)=>{
     if(!own(s)) return;
@@ -133,6 +137,10 @@ export function trainingChanges(base,team){
     for(const path of paths){
       const [k,i]=path.split('.'), a=val(s,k,i), b=val(team[p],k,i);
       if(a===b) continue;
+      if(k==='ce' && opts.ceName){
+        changes.push('礼装 '+opts.ceName(team[p]?.ce?.id??s.ce?.id)+' Lv'+a+'→'+b);
+        continue;
+      }
       const fmt=k==='commandCodes'?label:String;
       changes.push(names[k]+(i!=null&&i!=='lv'?' '+(+i+1):'')+' '+fmt(a)+'→'+fmt(b));
     }
@@ -193,7 +201,8 @@ export function createTraining({account={},options={}}={}){
     const dims=[];
     for(const [p,s] of base.entries()) if(own(s)) for(const path of paths){
       const [k,i]=path.split('.'), equip=i==='lv', code=k==='commandCodes';
-      if(equip && (!limits.ce || !s[k])) continue;
+      // 编队里锁定的礼装按格子里填的等级，绝不升（用户 2026-12-11：“锁定礼装就是锁定礼装，它动不了”）
+      if(equip && (!limits.ce || !s[k] || s[k].locked)) continue;
       const id=s.svtId;
       if(locked(cfg.locks?.[id],path) || (equip && locked(cfg.ceLocks?.[s[k].id],'lv'))) continue;
       const a=val(s,k,i)??(code?null:0);

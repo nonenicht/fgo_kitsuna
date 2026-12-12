@@ -1,0 +1,395 @@
+part of 'plan_check.dart';
+
+// 负数编码宝具，非负数编码真实牌位。实际执行和证明共用出牌顺序。
+List<CombatAction> _actions(BattleData b, List<int> chain, List<int> crit) => [
+  for (final i in chain)
+    if (i < 0)
+      CombatAction(
+        b.onFieldAllyServants[-i - 1]!,
+        b.onFieldAllyServants[-i - 1]!.getNPCard()!,
+      )
+    else
+      CombatAction(
+        b.onFieldAllyServants[i ~/ 5]!,
+        b.onFieldAllyServants[i ~/ 5]!.getCards()[i % 5]
+          ..critical = crit.contains(i),
+      ),
+];
+Future<void> _strictTurn(BattleData b, List<CombatAction> actions) => runZoned(
+  () => b.playerTurn(actions),
+  zoneValues: {#kitsunaZeroFaceIncome: true},
+);
+
+bool _safeClear(BattleData b, int w) =>
+    b.clearedBeforeEnemyTurn &&
+    !b.allyDeparted &&
+    !b.unobservedDecision &&
+    b.unsupportedBattleFunction == null &&
+    (b.isBattleWin || b.waveCount == w + 2);
+
+// 最差的一手可能是同一人的五张，而且没有打全体的普通卡：这时一个宝具后还剩两只，“宝卡卡”一定过不了
+// （同一人连着出的两张卡打死目标后不换目标，只能打一只）。强制出卡时手牌是定的，不算。
+bool _oneServantHand(BattleData b, PlanDeck deck) {
+  if (deck.forced != null) return false;
+  final per = <int, int>{};
+  for (final i in deck.groups.expand((x) => x)) {
+    final card = b.onFieldAllyServants[i ~/ 5]?.getCards()[i % 5];
+    if (card == null || card.cardDetail.attackType == CommandCardAttackType.all) return false;
+    per[i ~/ 5] = (per[i ~/ 5] ?? 0) + 1;
+  }
+  return per.values.any((n) => n >= 5);
+}
+
+// 搜索没有任何获胜出法的五张牌。只做位运算，不逐手调用战斗引擎。
+bool _covers(List<int> deck, Set<int> wins) {
+  bool bad(int at, int mask, int count) {
+    if (count == 5) return true;
+    for (int j = at; j <= deck.length - 5 + count; j++) {
+      final m = mask | (1 << deck[j]);
+      bool ok = true;
+      for (int sub = m; sub != 0; sub = (sub - 1) & m)
+        if (wins.contains(sub)) {
+          ok = false;
+          break;
+        }
+      if (ok && bad(j + 1, m, count + 1)) return true;
+    }
+    return false;
+  }
+
+  return !bad(0, 0, 0);
+}
+
+Iterable<List<int>> _orders(List<int> xs) sync* {
+  if (xs.isEmpty) {
+    yield [];
+    return;
+  }
+  for (final x in xs)
+    for (final tail in _orders([...xs]..remove(x))) yield [x, ...tail];
+}
+
+Iterable<List<int>> _patterns(List<int> np) sync* {
+  if (np.isEmpty) {
+    yield [0, 0, 0];
+    return;
+  }
+  for (final order in _orders(np.map((n) => -n - 1).toList())) {
+    for (final mask in switch (np.length) {
+      1 => [1, 2, 4],
+      2 => [3, 5, 6],
+      _ => [7],
+    }) {
+      int k = 0;
+      yield [
+        for (int j = 0; j < 3; j++) (mask & (1 << j)) == 0 ? 0 : order[k++],
+      ];
+    }
+  }
+}
+
+class _Outcome {
+  final List<int> chain, crit, floor;
+  final String state;
+  final bool npOnly;
+  _Outcome(this.chain, this.crit, this.floor, this.state, this.npOnly);
+}
+
+Future<_Hit> _checkCards(
+  BattleData b,
+  int w,
+  List<int> np,
+  Map plan,
+  Future<T> Function<T>(Future<T> Function()) trial,
+  void Function() count,
+  bool Function() exhausted,
+) async {
+  final fixed = plan['fixedTurns']?[w] as Map?;
+  final old = fixed?['cards'] as List?;
+  final locked =
+      (fixed?['pattern'] as List?) ??
+      (old == null
+          ? null
+          : [
+              for (final c in old) c['np'] == true ? -1 - (c['svt'] as int) : 0,
+              for (int i = old.length; i < 3; i++) 0,
+            ]);
+  final deck = PlanDeck(b, plan);
+  final forced = deck.forced;
+  final groups = deck.groups;
+  final ids = groups.expand((x) => x).toList();
+  final stars = b.criticalStars.floor();
+  final all = stars >= (plan['critAll'] ?? 42);
+  final critical = all
+      ? ids.toSet()
+      : forced != null
+      ? deck.critical(forced)
+      : deck.guaranteed();
+  final types = {
+    for (final i in ids)
+      i: b.onFieldAllyServants[i ~/ 5]!.getCards()[i % 5].cardType,
+  };
+  final info = <String, dynamic>{'stars': stars, 'crit': all};
+  int hp = 0;
+  _Hit miss() => _Hit(null, [], false, hp, 0, info);
+  if (np.isEmpty && !deck.faces) return miss();
+  final suffix = <String, _Outcome>{};
+  final sometimes = stars >= (plan['critFocus'] ?? 25) && !all && forced == null
+      ? deck.possible().difference(critical)
+      : <int>{};
+  Future<_Outcome?> concrete(int target, List<int> chain, List<int> crit) =>
+      trial(() async {
+        b.enemyTargetIndex = target;
+
+        final acts = _actions(b, chain, crit);
+        if (acts.any((a) => !a.isValid(b))) return null;
+        final alias = chain.first < 0 ? deck.npKey(target, chain, crit) : null;
+        final prior = suffix[alias];
+        if (prior != null)
+          return _Outcome(chain, crit, prior.floor, prior.state, true);
+        if(exhausted())return null;
+        count();
+        await _strictTurn(b, acts);
+        if (!_safeClear(b, w)) {
+          if (chain.every((i) => i < 0)) {
+            info['left'] = [
+              for (final e in b.nonnullEnemies)
+                {'name': e.lBattleName, 'hp': e.hp},
+            ];
+            hp = b.nonnullEnemies.fold<int>(0, (n, e) => n + e.hp);
+          }
+          return null;
+        }
+        final floor = [0, 0, 0, (b.criticalStars * 1000).round()];
+        if (!b.isBattleWin) {
+          for (final a in b.nonnullPlayers) floor[a.fieldIndex] = a.np;
+        }
+        final r = _Outcome(
+          chain,
+          crit,
+          floor,
+          b.isBattleWin ? '' : deck.continuation(),
+          !b.reachedNormalCard,
+        );
+        if (alias != null && r.npOnly) suffix[alias] = r;
+        return r;
+      });
+  Future<_Outcome?> test(int target, List<int> chain) async {
+    final crit = chain.where(critical.contains).toList(),
+        maybe = chain.where(sometimes.contains).toList();
+    final base = await concrete(target, chain, crit);
+    if (base == null) return null;
+    final floor = [...base.floor];
+    bool pure = base.npOnly;
+    for (int mask = 1; mask < 1 << maybe.length; mask++) {
+      final r = await concrete(target, chain, [
+        ...crit,
+        for (int k = 0; k < maybe.length; k++)
+          if (mask & (1 << k) != 0) maybe[k],
+      ]);
+      if (r == null || r.state != base.state) return null;
+      pure = pure && r.npOnly;
+      for (int k = 0; k < 4; k++) floor[k] = min(floor[k], r.floor[k]);
+    }
+    return _Outcome(chain, crit, floor, base.state, pure);
+  }
+
+  _Hit pass(
+    String level,
+    int target,
+    List<_Outcome> results,
+    List<int> shape, [
+    List<List<String>>? choices,
+  ]) {
+    final first = results.first;
+    return _Hit(
+      level,
+      [
+        for (final i in first.chain)
+          if (i >= 0) _Card(i ~/ 5, i % 5, types[i]!, 0),
+      ],
+      all,
+      hp,
+      0,
+      {
+        ...info,
+        'target': target,
+        'pattern': shape,
+        'chain': first.chain,
+        'criticalIds': first.crit,
+        'floor': [
+          for (int j = 0; j < 4; j++)
+            results.map((r) => r.floor[j]).reduce(min),
+        ],
+        if (choices != null) 'choices': choices,
+      },
+    );
+  }
+
+  final shapes = _patterns(np);
+  final pinned = locked?.cast<int>();
+  if(pinned!=null && !shapes.any((s)=>s.join(',')==pinned.join(',')))return miss();
+  // 一个宝具、两张卡（用户 2026-12-11）：先按原来的选敌只放宝具打一次。正好剩两只、最差的一手又可能是同一人的五张时，
+  // “宝卡卡”一定过不了（同一人连打不换目标，只能打一只），直接跳过。修补（repairMulti）时只试“卡宝卡”：
+  //   宝具本来打的那只还活着（伤害不够）→ 选它，第一张补血、宝具收掉、最后一张换目标；
+  //   死了（三只里剩两只小怪）→ 选剩下的小怪，第一张打死它，宝具自动换到下一只。
+  // 剩 0、1、3 只以上都不修补：剩一只时“卡宝卡”的两张站第 1、3 位，比第 2、3 位弱；剩三只以上最后一张也收不完。
+  // 两个宝具的面照旧：多怪时试各种先后和位置。
+  final single = np.length == 1;
+  final aimed = fixed != null ? fixed['target'] as int : b.enemyTargetIndex;
+  bool npFirst(List<int> s) => s[0] < 0;
+  bool middle(List<int> s) => s[0] == 0 && s[1] < 0 && s[2] == 0;
+  List<int>? two;
+  if (single && pinned != null && (plan['repairMulti'] == true || npFirst(pinned)) && _oneServantHand(b, deck)) {
+    final left = await trial(() async {
+      b.enemyTargetIndex = aimed;
+      final acts = _actions(b, [-np.single - 1], []);
+      if (acts.any((a) => !a.isValid(b)) || exhausted()) return null;
+      count();
+      await _strictTurn(b, acts);
+      return _safeClear(b, w) ? <int>[] : [for (final e in b.nonnullEnemies) e.fieldIndex];
+    });
+    if (left != null && left.length == 2) two = left;
+  }
+  final repairTwo = plan['repairMulti'] == true && two != null;
+  final repairOld = plan['repairMulti'] == true && !single && b.nonnullEnemies.length > 1;
+  final allowed = pinned==null ? shapes : <List<int>>[
+    if (!(two != null && npFirst(pinned))) pinned,
+    if (repairTwo) ...shapes.where((s) => middle(s) && s.join(',') != pinned.join(',')),
+    if (repairOld) ...shapes.where((s) => s.join(',') != pinned.join(',')),
+  ];
+  if (allowed.isEmpty) return miss();
+  final keptPinned = pinned != null && allowed.first == pinned;
+  final targets = <int>{
+    // 剩两只小怪时，“卡宝卡”选原来那只（宝具已打死的大怪）没用，只选小怪；原打法保留时它的选敌照试
+    if (!repairTwo || two.contains(aimed) || keptPinned) aimed,
+    if (repairTwo && !two.contains(aimed)) ...two,
+    if (fixed == null || plan['flexTarget'] == true || repairOld)
+      for (final e in b.nonnullEnemies) e.fieldIndex,
+  };
+  for (final shape in allowed) {
+    if(exhausted())return miss();
+    for (final target in targets) {
+      if (shape.first < 0 && !shape.skipWhile((i) => i < 0).any((i) => i < 0)) {
+        final bare = await test(target, shape.where((i) => i < 0).toList());
+        if (bare != null && np.length == 3)
+          return pass('np', target, [bare], shape);
+        if (bare!=null && shape.length==3 && np.isNotEmpty && np.length<3) {
+          final signatures=<String,List<int>>{};
+          bool safe=true;
+          void collect(List<int> chain, Set<int> taken) {
+            if(!safe)return;
+            if(chain.length==3) {
+              final actions=_actions(b,chain,[]);
+              if(actions.any((a)=>!a.isValid(b))){safe=false;return;}
+              final key=deck.npKey(target,chain,[]);
+              if(key==null){safe=false;return;}
+              signatures.putIfAbsent(key,()=>chain);
+              return;
+            }
+            final slot=shape[chain.length];
+            if(slot<0){collect([...chain,slot],taken);return;}
+            for(final group in groups){
+              final id=group.where((i)=>!taken.contains(i)).firstOrNull;
+              if(id!=null)collect([...chain,id],{...taken,id});
+            }
+          }
+          collect([], {});
+          final outcomes=<_Outcome>[];
+          if(safe)for(final chain in signatures.values) {
+            final r=await test(target,chain);
+            if(r==null || !r.npOnly || outcomes.isNotEmpty && outcomes.first.state!=r.state){
+              safe=false;break;
+            }
+            outcomes.add(r);
+          }
+          if(safe && outcomes.isNotEmpty && !exhausted())return pass('np',target,outcomes,shape);
+        }
+      }
+      if (np.length == 3) continue;
+      if(exhausted())return miss();
+      // 每类保留实体数量。先试同人连打，整手没有可用出法即可放弃此排列。
+      final records = <({List<int> picks, _Outcome? hit})>[];
+      int? owner;
+      Future<void> fill(List<int> chain, List<int> picks) async {
+        if(exhausted())return;
+        if (chain.length == 3) {
+          if (owner == null &&
+              picks.map((i) => groups[i].first ~/ 5).toSet().length == 1)
+            return;
+          records.add((picks: picks, hit: await test(target, chain)));
+          return;
+        }
+        final slot = shape[chain.length];
+        if (slot < 0) {
+          await fill([...chain, slot], picks);
+          return;
+        }
+        for (int k = 0; k < groups.length; k++) {
+          if (owner != null && groups[k].first ~/ 5 != owner) continue;
+          final n = picks.where((i) => i == k).length;
+          if (n < groups[k].length)
+            await fill([...chain, groups[k][n]], [...picks, k]);
+        }
+      }
+
+      bool impossible = false;
+      for (final k in ids.map((i) => i ~/ 5).toSet()) {
+        owner = k;
+        final start = records.length;
+        await fill([], []);
+        if (records.skip(start).every((x) => x.hit == null)) {
+          impossible = true;
+          break;
+        }
+      }
+      if (impossible) continue;
+      owner = null;
+      await fill([], []);
+      if(exhausted())return miss();
+      if (records.isEmpty) continue;
+      final good = records.where((x) => x.hit != null).toList();
+      if (good.isEmpty) continue;
+      if (good.length == records.length &&
+          good.every((x) => x.hit!.state == good.first.hit!.state)) {
+        return pass('any', target, good.map((x) => x.hit!).toList(), shape);
+      }
+      // 只接受用户能按站位和颜色识别的出法。同色不同刻印必须全部通过。
+      String label(int g) =>
+          '${groups[g].first ~/ 5}/${types[groups[g].first]}';
+      final buckets = <String, List<int>>{};
+      for (int i = 0; i < records.length; i++) {
+        (buckets[records[i].picks.map(label).join(',')] ??= []).add(i);
+      }
+      for (final state in good.map((x) => x.hit!.state).toSet()) {
+        final masks = <int>{},
+            accepted = <_Outcome>[],
+            choices = <List<String>>[];
+        for (final e in buckets.entries) {
+          if (!e.value.every((i) => records[i].hit?.state == state)) continue;
+          for (final i in e.value) {
+            final r = records[i];
+            accepted.add(r.hit!);
+            void add(int j, int mask) {
+              if (j == r.picks.length) {
+                masks.add(mask);
+                return;
+              }
+              for (final id in groups[r.picks[j]])
+                if ((mask & (1 << id)) == 0) add(j + 1, mask | (1 << id));
+            }
+
+            add(0, 0);
+          }
+          choices.add(e.key.split(','));
+          if (_covers(ids, masks)) {
+            if (choices.length <= 6)
+              return pass('pick', target, accepted, shape, choices);
+            break;
+          }
+        }
+      }
+    }
+  }
+  return miss();
+}

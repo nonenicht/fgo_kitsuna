@@ -1,0 +1,24 @@
+export const defaultCodeIds=[110,120,190,170,330,40,410];
+
+export function ownedCodeIds(owned, choice) {
+  const ids=choice?.mode==='custom' ? choice.ids ?? [] : defaultCodeIds;
+  return [...new Set(ids.map(Number))].filter(id=>Number(owned?.[id])>0);
+}
+
+export function pinMatches(row,pins,except=-1){
+  return pins.every((value,i)=>i===except || value==null || value===row.atk[i]);
+}
+
+// 同一账号下总 ATK 的差等于额外培养量的差。平局先保持用户正在看的其余配置，再按位置确定顺序。
+export function cheapest(rows,pins,previous=[]){
+  let best=null, least=Infinity, movement=Infinity;
+  for(const row of rows){
+    if(!pinMatches(row,pins))continue;
+    const sum=row.atk.reduce((a,b)=>a+(b??0),0);
+    const diff=row.atk.reduce((n,b,i)=>n+Math.abs((b??0)-(previous[i]??b??0)),0);
+    if(sum<least || sum===least && (diff<movement || diff===movement && String(row.atk)<String(best.atk))){
+      best=row;least=sum;movement=diff;
+    }
+  }
+  return best;
+}

@@ -180,7 +180,7 @@ it('把一队的安排变成引擎“照方案打一遍”的输入：每面谁�
   expect(p.unsupported).toBe(false);
   // 不出手也帮不上别人的人没有安排
   expect(planScript(assess([200, 300, 700])).spend[2]).toBeNull();
-  // 只出卡的面：宝具名单是空的，并标明简化验证还不支持
+  // 只出卡的面：宝具名单是空的，主搜索不试，标明 unsupported
   const r = readQuest({ waves: [[90000], [60000, 70000], [1000000]], roster });
   const locked = planScript(teamAssessor({ reading: r, roster }).assess([200, 300, 500]));
   expect(locked.waves[0]).toEqual({ np: [] });

@@ -1,59 +1,15 @@
-// 照方案打，在方案范围内找打法：简化验证（SPEC 第 10 节 2026-12-09、12-10）。
-// This file is part of the Kitsuna headless engine (AGPL-3.0).
-//
-// 完整验证（verifier.dart、hands.dart）自己找技能时机、证明手牌覆盖，要穷举，慢。
-// 这里不改方案：读本和选人已经定了每一面谁放宝具，剩下的血用指令卡补。方案规定的事做不到就否决；
-// 技能怎么开是要试的（用户 2026-12-10：“并不是说我现在随意的去开一些技能，用一个技能顺序，然后发现过不了就直接否了”）。
-// 判“通过”是真的打过了；判“不通过”是试过的开法都不行。
-//
-// 输入 plan：{ "waves": [ { "np": [站位, …] }, … ]   每一面谁放宝具（按出手顺序）
-//             "spend": [面 或 null, ×3], "mcSpend": 面  账面的提示：每个人、御主礼装的爆发技能大概开在哪一面（可以不给）
-//             "critAll": 42                           出卡时星数到这个数就全体暴击（和手牌验证同一条规则）
-//             "invest": [[{svt|mc, skill, target}], …] 每一面额外提前开的技能（planSearch 用）
-//             "maxSims": 1500                         最多试算多少次（引擎打一回合算一次）
-//             "force": true                           诊断用：能量不够时记下差多少，当作充满接着打（结果仍是不通过）
-//             "bound": 面 }                           只量这一面的上限（见 bound）
-// 怎么试（不是排技能的先后：同一回合里加成谁先开结果一样；试的是“每个技能给哪一面”）：
-//   对清场没有影响的技能不开（回血、防御、扣血等；用户：“对造成伤害本身没有影响的事情，是完全没必要试的”）。
-//   每一面（必须一回合清掉）：
-//   1. 能量：要放宝具的人不满 100% 才充。每个能充到他的技能让引擎试开一次，量出实际充多少，
-//      列出“刚好够”的几种组合（去掉任何一个就不够，最多 2 种），按多出来的最少、代价最小排先后，一种不行换下一种。
-//      代价的意思是“这个技能留着更有用”：自己的技能和全队充能没有代价；御主礼装的 1；队友的单体充能 2，
-//      这位队友后面自己还要放宝具就是 3；带给星的技能不是最后一面再加 3。
-//      怎么都不够时才开减冷却，再看有没有充能技能能再开一次。还不够，这条路否决（方案规定他这一面要放宝具）。
-//      两种组合只差在“只管充能”的技能上，而前一种后面卡的都是伤害：后一种伤害一样，不用试。
-//   2. 能一直持续到最后一面的全队或自身加成，第一时间开（早开没有损失）。带触发类、延迟类效果的先开；
-//      只有开了以后出现“有人放不了宝具”，才再试不开（延迟发动的效果可能害人；伤害、能量不够的话不开只会更差）。
-//      plan.hints 为 true 时，账面提示“开在这一面”的加成（spend、mcSpend）先开了试一次，打不通再按第 3 步找（默认不用）。
-//   3. 先什么都不多开打一次。清得掉就进下一面：多开只会让后面能用的更少，不用试。
-//      清不掉：先把这一面还能开的全开了试一次（这一面的上限），还清不掉就否决这条路；
-//      清得掉，再找“刚好够”的组合：一个一个试，再按效果从大到小凑，再按从少到多补其他组合。
-//      每找到一种就接着打后面的面，后面打不通就换下一种。单体技能给这一面的出手者（两位出手者时各算一种）。
-//   4. 最后一面：剩下的全开（先开减冷却，再把因此能再开的也开掉）。两位出手者时，单体技能给谁逐种试。
-//   “多开可能更差”的技能（变身、换宝具类型、给自己人的减伤害状态、扣自己人的能量；用户：“这些要试”）：
-//      每一面开和不开都试。有次数的加成不算持续，按第 3 步试。
-//   出手：先只放宝具。还有敌人活着就看指令卡：出卡时星数达到 critAll 就全体暴击。
-//      一回合三张，补 3 − 宝具数 张。每位从者每种颜色的卡各试一张，量出补刀伤害，排出全队 15 张卡的强弱：
-//        any ：最弱的几张补上去也清掉（两种顺序都试），任意手牌、随便出都过；
-//        pick：最差的一手牌（最弱的五张）里挑最强的几张能清掉，任意手牌都过，但要挑卡；
-//        都不行就算这一面没清掉，另外报告最强的几张行不行。
-//   补刀的指令卡给从者回的能量不计入后面的面（别的手牌不一定回这么多）。
-// 上限（bound）：一面的上限是“所有技能都没用过、全部开给这一面”。还清不掉，凡是让这些人在这一面出手的安排都不用试。
-//   为了是真的上限：前面的面照方案放宝具（宝具带的持续加成会留下来），但不开技能，敌人直接当作打死；
-//   这一面出手者的能量按上限、指令卡按全暴击；单体技能给每一位出手者；技能当作第一回合就开过（已经转了几回合），
-//   再开减冷却，能再开的都再开一次。开得早可能比当面开更有用的技能（触发类、延迟类、没见过的效果）：
-//   哪些在前面每一面也开，逐种试，有一种够就算够（例：奥伯龙三技能早开会让人睡着，那种开法不算）。
-//   “多开可能更差”的技能：不开、只在这一面开、只在前面开、都开，逐种试，有一种够就算够。开法超过 48 种时不判（返回 null）。
-// 伤害乱数、概率门槛沿用整场设置（默认最低乱数 0.9）。
-// 已知的简化：三回合的手牌其实互相制约，这里每一面单独按最差算（偏保守）；同色卡当作一样强；
-//   星数在 critFocus 和 critAll 之间时的集星暴击不算；技能可选分支用默认；为了更高的蓄力阶段多充能不试；只出卡的面不支持。
-// 结果里的 turns 是 playTurn 能直接重放的操作，供独立重放核对。
+// 实战规划。候选排序不签发覆盖证明。出牌验证见 plan_cards.dart。
+ // 每面固定技能、选敌、宝具和卡位。普通卡按可执行规则验证。
 import 'dart:math';
+import 'dart:convert';
+import 'dart:async' show runZoned;
 
 import 'package:chaldea/app/battle/models/battle.dart';
-import 'package:chaldea/app/battle/utils/battle_logger.dart';
 import 'package:chaldea/models/models.dart';
+import 'package:chaldea/app/battle/utils/battle_logger.dart';
 import 'skill_effects.dart';
+import 'verifier.dart' show PlanDeck;
+part 'plan_cards.dart';
 
 class _Card {
   final int svt, index, type, damage;
@@ -278,6 +234,24 @@ List<List<int>> _combos(int n, int size) {
   return out;
 }
 
+// 仅在当前进程复用完全相同的实际输入及已执行前缀。不能跨配置继承证明。
+final _fixedPrefix=<String,_Hit>{};
+// 搜索记录的一面 → 固定打法的一面（照 JS verifiedBond.fixedPlan 的格式：选敌、开技能时的选敌、宝具位置、技能）
+Map<String,dynamic> _fixedTurnOf(Map t){
+  final attack=t['attack'] as Map;
+  final cards=(attack['cards'] as List).cast<Map>();
+  return {
+    'target':attack['target'],
+    'skillTarget':t['skillTarget']??attack['target'],
+    'pattern':[for(final c in cards)c['np']==true?-1-(c['svt'] as int):0,for(int i=cards.length;i<3;i++)0],
+    'skills':[for(final m in (t['skills'] as List))Map<String,dynamic>.from(m as Map)],
+  };
+}
+// 前 upTo+1 面的打法（不含代表出牌）。完整证明只看这些，所以同一前缀判不过，后面怎么打都判不过。
+String _routeKey(List turns,int upTo){
+  List keyOf(Map t){final f=_fixedTurnOf(t);return [f['skills'],f['target'],f['skillTarget'],f['pattern']];}
+  return jsonEncode([for(int i=0;i<=upTo&&i<turns.length;i++)keyOf(turns[i] as Map)]);
+}
 Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   final sw = Stopwatch()..start();
   final waves = [
@@ -289,10 +263,12 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   while (spend.length < 3) spend.add(null);
   final mcSpend = plan['mcSpend'] as int?;
   final hints = plan['hints'] == true;
-  final critAll = (plan['critAll'] as int?) ?? 42;
+
   final force = plan['force'] == true;
   final invest = (plan['invest'] as List?) ?? const [];
   final maxSims = (plan['maxSims'] as int?) ?? 1500;
+  final critAll=(plan['critAll'] as num?)??42;
+  final proposal = plan['proposalOnly']==true && plan['fixedTurns']==null;
   final boundAt = plan['bound'] as int?;
   final rows = <Map<String, dynamic>>[];
   final turns = <Map<String, dynamic>>[];
@@ -340,6 +316,10 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   // 缓存仅存在于同一 planSearch 的固定战斗输入内。键为完整、按顺序的实际动作，
   // 不用 NP、HP 等不完整摘要。上界构造会直接改状态，因此完全绕开此缓存。
   final memoHits=plan['_hits'] as Map<String,(_Hit,int)>?;
+  // 已完整证明判不过的前几面（键 → 证明给的原因），见 planSearch 的 attempt。
+  // rejectedAt：最近一次因此不推进的是第几面；判一面时据此区分“这一面这样开已证明不过，接着多开技能”和别的失败。
+  final rejectedRoutes=plan['_rejected'] as Map<String,String>?;
+  int? rejectedAt;
   final memoGain=plan['_gains'] as Map<String,int>?;
   final counts=plan['_counts'] as Map<String,int>?;
   String path='';
@@ -401,6 +381,9 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       for (final x in rows) {...x, if (x['skills'] is List) 'skills': [...(x['skills'] as List)]},
     ];
   }
+  List<CombatAction> npActions(List<int> nps) => [for (final f in nps) CombatAction(ally(f)!, ally(f)!.getNPCard()!)];
+  bool canFire(List<int> nps) => nps.every((f) => ally(f)?.canSelectNP(battle) == true);
+
   int cardDamage(int start) {
     int sum = 0;
     for (final r in battle.recorder.records.skip(start).whereType<BattleAttackRecord>()) {
@@ -409,20 +392,18 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     }
     return sum;
   }
-  List<CombatAction> npActions(List<int> nps) => [for (final f in nps) CombatAction(ally(f)!, ally(f)!.getNPCard()!)];
   CombatAction play(_Card c, bool crit) => CombatAction(ally(c.svt)!, ally(c.svt)!.getCards()[c.index]..critical = crit);
-  bool canFire(List<int> nps) => nps.every((f) => ally(f)?.canSelectNP(battle) == true);
-
-  // 出手检查：这一面照现在的状态能不能清掉。只试，不改变状态。cap：只放宝具后剩的血超过它就不用看指令卡了。
-  Future<_Hit> assessRaw(int w, List<int> nps, {bool forceCrit = false, int? cap}) async {
+  Future<_Hit> scoutCards(int w, List<int> nps, {bool forceCrit = false, int? cap}) async {
     final out = <String, dynamic>{};
     bool cleared() => battle.isBattleWin || battle.waveCount > w + 1;
+    if(over() || nps.isEmpty && !PlanDeck(battle,plan).faces)return const _Hit(null,[],false,0,0,{});
     final left = await trial(() async {
-      await battle.playerTurn(npActions(nps));
-      return cleared() ? null : [for (final e in battle.nonnullEnemies) {'name': e.lBattleName, 'hp': e.hp}];
+      if(nps.isNotEmpty)await battle.playerTurn(npActions(nps));
+      return cleared() ? null : [for (final e in battle.nonnullEnemies) {'name': e.lBattleName, 'hp': e.hp, 'at': e.fieldIndex}];
     });
     sims++;
     if (left == null) return _Hit('np', const [], false, 0, 0, out);
+    final aimed = battle.enemyTargetIndex;
     int hp = 0;
     for (final e in left) hp += (e['hp'] as int);
     out['left'] = left;
@@ -441,6 +422,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       if (s == null || !s.canAttack()) continue;
       final types = [for (final c in s.getCards()) c.cardType];
       for (final type in types.toSet()) {
+        if(over())return _Hit(null,[],false,hp,0,out);
         final idx = types.indexOf(type);
         final dmg = await trial(() async {
           final start = battle.recorder.records.length;
@@ -479,13 +461,55 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return ok;
     }
 
+    // 一个宝具、两张卡，只放宝具后正好剩两只，最差的一手又可能是同一人的五张：“宝卡卡”一定过不了，不再试，
+    // 直接按最差的两张试“卡宝卡”（用户 2026-12-11）。宝具本来打的那只还活着（伤害不够）就选它；
+    // 死了（三只里剩两只小怪）就选小怪：第一张打死它，宝具自动换到下一只，最后一张再换目标。
+    final twoLeft = r == 2 && nps.length == 1 && left.length == 2 && _oneServantHand(battle, PlanDeck(battle, plan));
+    final aims = !twoLeft ? const <int>[]
+        : left.any((e) => e['at'] == aimed) ? [aimed] : [for (final e in left) e['at'] as int];
+    Future<bool> mid(List<_Card> cs, int t) async {
+      final ok = await trial(() async {
+        battle.enemyTargetIndex = t;
+        await battle.playerTurn([play(cs[0], crit), ...npActions(nps), play(cs[1], crit)]);
+        return cleared();
+      });
+      sims++;
+      return ok;
+    }
+    _Hit midHit(String level, List<_Card> cs, int t) {
+      final ids = [5 * cs[0].svt + cs[0].index, 5 * cs[1].svt + cs[1].index];
+      return _Hit(level, cs, crit, hp, capNow, {...out, 'chain': <int>[ids[0], -nps.single - 1, ids[1]], 'target': t,
+        'criticalIds': crit ? ids : <int>[]});
+    }
+    if (twoLeft && !forceCrit) {
+      final weak = all.take(2).toList();
+      for (final t in aims) {
+        if (await mid(weak, t) && await mid(weak.reversed.toList(), t)) return midHit('any', weak, t);
+      }
+      final hand = all.take(5).toList(), best = hand.skip(hand.length - 2).toList();
+      for (final t in aims) {
+        for (final cs in [best, best.reversed.toList()]) if (await mid(cs, t)) return midHit('pick', cs, t);
+      }
+      out['weakest'] = [for (final c in weak) c.toJson()];
+      out['pick'] = [for (final c in best) c.toJson()];
+      return _Hit(null, const [], crit, hp, capNow, out);
+    }
     // any：最弱的几张，两种顺序都要清掉
     final weakest = all.take(r).toList();
     bool any = true;
     if (r > 1) any = await tryCards(weakest);
-    if (any && await tryCards(weakest.reversed.toList())) {
-      return _Hit('any', weakest.reversed.toList(), crit, hp, capNow, out);
+    if (any) any = await tryCards(weakest.reversed.toList());
+    // 同一人两张连打：前一张打死目标后，同一人的下一张不换目标（Laplace shouldRemoveDeadActors）。
+    // 还剩两只以上时，每人自己最弱的两张、两种顺序也要清掉，否则不报“任意卡”。最多多试 6 次。
+    // 量上界（forceCrit）时不做：上界要往宽里算，这一步只给主搜索筛候选用。
+    if (any && r == 2 && left.length >= 2 && !forceCrit) {
+      for (int k = 0; k < 3 && any; k++) {
+        final own = all.where((c) => c.svt == k).take(2).toList(); // all 已按伤害从小到大排
+        if (own.length < 2) continue;
+        any = await tryCards(own) && await tryCards(own.reversed.toList());
+      }
     }
+    if (any) return _Hit('any', weakest.reversed.toList(), crit, hp, capNow, out);
     // pick：最弱的五张里挑最强的几张（强的放后面，位置加成高）
     final hand = all.take(5).toList();
     final best = hand.skip(hand.length - r).toList();
@@ -497,8 +521,20 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     out['bestHand'] = await tryCards(all.skip(all.length - r).toList());
     out['weakest'] = [for (final c in weakest) c.toJson()];
     out['pick'] = [for (final c in best) c.toJson()];
+    // 量上界（forceCrit）要往宽里算：正好剩两只时，最强的两张按“卡宝卡”能过也算够
+    if (twoLeft && forceCrit) {
+      final strong = all.skip(all.length - 2).toList();
+      for (final t in aims) {
+        for (final cs in [strong, strong.reversed.toList()]) if (await mid(cs, t)) return midHit('pick', cs, t);
+      }
+    }
     return _Hit(null, const [], crit, hp, capNow, out);
   }
+
+  Future<_Hit> assessRaw(int w,List<int> nps,{bool forceCrit=false,int? cap}) =>
+    proposal || forceCrit
+        ? scoutCards(w,nps,forceCrit:forceCrit,cap:cap)
+        : _checkCards(battle,w,nps,plan,trial,()=>sims++,over);
 
   Future<_Hit> assess(int w, List<int> nps, {bool forceCrit = false, int? cap}) async {
     final key='$path;w$w/${battle.enemyTargetIndex}/$nps/$forceCrit/$cap';
@@ -509,14 +545,15 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     }
     final s0 = sims;
     final h = await assessRaw(w, nps, forceCrit: forceCrit, cap: cap);
-    if(memoHits!=null&&memoHits.length<512)memoHits[key]=(h,sims-s0);
+    // 试算次数用完时的结果可能没算完，不存（别的尝试额度还够，会拿到这个半截的“清不掉”）
+    if(memoHits!=null&&!spent&&memoHits.length<512)memoHits[key]=(h,sims-s0);
     tally('w${w + 1} 评估');
     if (h.info.containsKey('cardKinds')) tally('w${w + 1} 评估里量了指令卡的');
     tally('w${w + 1} 评估用的试算', sims - s0);
     return h;
   }
 
-  // 真的打这一回合，并把补刀指令卡回的能量扣掉。没清掉返回 false（外面的 branch 会退回）。
+  // 用已核对的代表出牌推进，写回所有允许出法共同保证的资源。
   Future<bool> commit(int w, List<int> nps, _Hit hit, List used, Map<String, dynamic> row, int target) async {
     // script 接受多余的友方目标，手牌证明要求无目标技能省略 target。
     // 保留原脚本，另给验证器输出其规范格式。变身后若槽位含义变化，验证器仍会逐步检查。
@@ -530,34 +567,53 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         if(needs&&m['target']!=null)'target':m['target'],
       });
     }
-    final start = battle.recorder.records.length;
-    await battle.playerTurn([...npActions(nps), for (final c in hit.cards) play(c, hit.crit)]);
+    final skillTarget=target;target=hit.info['target']??target;
+    battle.enemyTargetIndex=target;
+    final chain=(hit.info['chain'] as List<int>?) ?? [
+      for(final f in nps) -1-f,
+      for(final c in hit.cards) 5*c.svt+c.index,
+    ];
+    final criticalIds=(hit.info['criticalIds'] as List<int>?) ??
+        (hit.crit ? chain.where((i)=>i>=0).toList() : <int>[]);
+    await _strictTurn(battle,_actions(battle,chain,criticalIds));
     sims++;
     tally('w${w + 1} 真打');
-    if (!(battle.isBattleWin || battle.waveCount > w + 1)) return false;
-    for (final r in battle.recorder.records.skip(start).whereType<BattleAttackRecord>()) {
-      if (!r.attacker.isPlayer || r.card == null || r.card!.isTD || r.attackNp <= 0) continue;
-      for (final s in battle.onFieldAllyServants) {
-        if (s != null && s.uniqueId == r.attacker.uniqueId) s.np = (s.np - r.attackNp).clamp(0, s.np);
-      }
+    if (!_safeClear(battle,w)) return false;
+    final floor=hit.info['floor'] as List<int>?;
+    if(floor!=null){
+      for(final a in battle.nonnullPlayers)a.np=floor[a.fieldIndex];
+      battle.criticalStars=floor[3]/1000;
     }
     if(memoHits!=null){
       final cards=hit.cards.map((c)=>'${c.svt}/${c.index}').join(',');
-      path+=';w$w/$target/$nps/$cards/${hit.crit}';
+      path+=';w$w/$target/$chain/$cards/${hit.info['floor']}';
     }
-    turns.add({
-      'proofSkills':proofSkills,
+    final rec = <String, dynamic>{
+      'skillTarget':skillTarget,'proofSkills':proofSkills,
+      if(proposal)'cuts':[for(int j=0;j<used.length;j++)
+        if(traits(_Skill(used[j]['svt'] as int?,(used[j]['skill']??used[j]['mc']) as int)).cut) j],
       'skills': [
         for (final s in used) {for (final k in const ['svt', 'skill', 'mc', 'target']) if (s[k] != null) k: s[k]},
       ],
       'attack': {
         'target': target,
         'cards': [
-          for (final f in nps) {'svt': f, 'np': true},
-          for (final c in hit.cards) {'svt': c.svt, 'card': c.index, if (hit.crit) 'critical': true},
+          for(final id in chain) if(id<0){'svt':-id-1,'np':true} else
+            {'svt':id~/5,'card':id%5,if(criticalIds.contains(id))'critical':true},
         ],
       },
-    });
+    };
+    // 这几面的打法已经完整证明过判不过（planSearch 的 attempt 记下的），换别的开法
+    final why = proposal && rejectedRoutes != null && rejectedRoutes.isNotEmpty
+        ? rejectedRoutes[_routeKey([...turns, rec], turns.length)]
+        : null;
+    if (why != null) {
+      tally('w${w + 1} 已证明判不过');
+      rejectedAt = w;
+      note(w, 'damage', '第 ${w + 1} 面这样开，完整证明判不过：$why');
+      return false;
+    }
+    turns.add(rec);
     for (final k in const ['left', 'stars', 'crit', 'cardKinds', 'bestHand', 'weakest', 'pick', 'noCards']) row.remove(k);
     row.addAll(hit.info);
     row['cards'] = [for (final c in hit.cards) c.toJson()];
@@ -716,8 +772,14 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     // 什么都不多开
     final base = await assess(w, nps);
     if (base.level != null) {
-      if (!await commit(w, nps, base, used, row, target)) return false;
-      return solve(w + 1);
+      rejectedAt = null;
+      final ok = await branch(used, () async {
+        if (!await commit(w, nps, base, used, row, target)) return false;
+        return solve(w + 1);
+      });
+      if (ok) return true;
+      // 只有“这一面什么都不多开”已完整证明判不过时，才接着试多开技能；其他失败照旧到此为止
+      if (rejectedAt != w) return false;
     }
     final String short = nps.length >= 3 ? '第 ${w + 1} 面三发宝具打完还有敌人' : '第 ${w + 1} 面宝具之后还有敌人，最差的一手牌补不完';
     // 这一面还能多开的技能（纯充能、纯减冷却对这一面的伤害没有影响，不在这里）。单体技能给这一面的出手者，两位就各算一种。
@@ -747,7 +809,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       if (!canFire(nps)) return const _Hit(null, [], false, 0, 0, {});
       return assess(w, nps);
     });
-    if (top.level == null) {
+    if (top.level == null && (proposal || items.isEmpty)) {
       row.addAll(top.info);
       note(w, 'damage', '第 ${w + 1} 面把这时能开的技能全开了，宝具之后还有敌人，最差的一手牌补不完', who: nps.first);
       return false;
@@ -784,14 +846,21 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     }
 
     bool covered(List<int> set) => found.any((f) => f.every(set.contains));
+    // 试一组“刚好够”的。这一面这样开已完整证明判不过的，不算“够了”，它的超集还要试
+    Future<bool> tryFound(List<int> set, _Hit hit) async {
+      rejectedAt = null;
+      found.add(set.toSet());
+      if (await go(set, hit)) return true;
+      if (rejectedAt == w) found.removeLast();
+      return false;
+    }
     // 一个一个试
     for (int i = 0; i < n; i++) {
       if (over()) return false;
       final hit = await eval([i]);
       lefts[i] = hit.level != null ? 0 : hit.left;
       if (hit.level == null) continue;
-      found.add({i});
-      if (await go([i], hit)) return true;
+      if (await tryFound([i], hit)) return true;
     }
     // 按单开时的效果从大到小凑，够了再把多余的去掉
     final order = [for (int i = 0; i < n; i++) if (!found.any((f) => f.contains(i))) i]
@@ -821,8 +890,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         }
       }
       if (!covered(greedy)) {
-        found.add(greedy.toSet());
-        if (await go(greedy, greedyHit!)) return true;
+        if (await tryFound(greedy, greedyHit!)) return true;
       }
     }
     // 再按从少到多补其他“刚好够”的组合
@@ -836,8 +904,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         evals++;
         final hit = await eval(set);
         if (hit.level == null) continue;
-        found.add(set.toSet());
-        if (await go(set, hit)) return true;
+        if (await tryFound(set, hit)) return true;
       }
     }
     if (found.isEmpty) {
@@ -919,7 +986,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       }
       if (cut) {
         // 减冷却技能自身也可能充能。补搜用发动后的真实值，避免将这份 NP 重复计给每个技能。
-        if(plan['extended']==true){
+        {
           before=ally(f)?.np??0;
           need=10000-before;
           if(need<=0)return energy(w,idx+1,used,row,next);
@@ -999,6 +1066,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     final target = strongest.fieldIndex;
     battle.enemyTargetIndex = target;
     row['enemies'] = [for (final e in battle.nonnullEnemies) {'name': e.lBattleName, 'hp': e.hp}];
+    // 只出卡的面不在主搜索里试：每面要多试 3×2 种开法，失败路径上会成倍拖慢（用户 2026-12-11：慢一倍都不能接受）。
     if (nps.isEmpty) {
       note(w, 'unsupported', '第 ${w + 1} 面不放宝具：只出卡的打法简化验证还不支持');
       rows.removeLast();
@@ -1025,6 +1093,8 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       });
       if (ok) return true;
     }
+    // 不在主搜索里补试“先开出手者的技能再减冷却”：每个后面的出手者都要整面重搜，失败路径上成倍拖慢。
+    // 技能先后交给精细降配的御主礼装比较（用户 2026-12-11）。
     if (rows.isNotEmpty && identical(rows.last, row)) rows.removeLast();
     return false;
   };
@@ -1218,9 +1288,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     };
   }
 
-  // 换实际礼装后只核对已有打法：选哪个敌人、开哪些技能给谁、谁放宝具，都照记录来，先后也一样。
-  // 指令卡：记录里带 cards 时完全照搬（出哪几张、暴不暴击都不重新挑，用户 2026-12-10 定）；
-  //   记录是暴击而现在星数不到 critAll，这手牌不成立，判不过。不带 cards 时按新状态重新试伤（旧做法）。
+  // 固定打法只锁技能、选敌和宝具位置。无论记录是否带示例牌，都重新验证。
   // 与搜索共用 commit，保留实际跨面状态以及扣除普通卡回收的约定。
   bool fixedCards = false;
   Future<bool> checkFixed(List fixed) async {
@@ -1233,7 +1301,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       final target = step['target'] as int;
       if (!battle.nonnullEnemies.any((e)=>e.fieldIndex==target)) return false;
       battle.recorder.records.clear();
-      battle.enemyTargetIndex=target;
+      battle.enemyTargetIndex=step['skillTarget']??target;
       final used=<Map<String,dynamic>>[];
       final row=<String,dynamic>{'wave':w,'skills':used};
       rows.add(row);
@@ -1242,49 +1310,32 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         final s=_Skill(m['svt'] as int?,(m['skill']??m['mc']) as int);
         final t=m['target'] as int;
         if (!usable(s) || ally(t)==null) {
-          note(w, 'state', '第 ${w + 1} 面记录里的技能开不了');
+          note(w,'state','第 ${w+1} 面 ${s.svt==null?'御主':'第 ${s.svt!+1} 位'} 技能 ${s.index+1} 不可用，剩余 CD ${info(s)?.chargeTurn}');
           return false;
         }
         await fire(s,t);
         used.add(s.move(t));
       }
       final nps=waves[w];
-      if (nps.isEmpty || nps.length>3 || nps.toSet().length!=nps.length) return false;
+      if (nps.length>3 || nps.toSet().length!=nps.length) return false;
       if (!canFire(nps)) {
         note(w, 'np', '第 ${w + 1} 面照记录开完技能，${ally(nps.first)?.lBattleName} 等出手者放不了宝具', who: nps.first);
         return false;
       }
-      final copied = step['cards'] as List?;
-      _Hit hit;
-      if (copied == null) {
-        hit = await assess(w, nps);
-        if (hit.level == null) {
-          note(w, 'damage', '第 ${w + 1} 面照记录的技能打，最弱的牌补不完', who: nps.first);
-          return false;
-        }
-      } else {
-        final cs = <_Card>[];
-        bool crit = false;
-        for (final raw in copied) {
-          final m = raw as Map;
-          if (m['np'] == true) continue; // 宝具按 waves 里的先后放
-          final k = m['svt'] as int, i = m['card'] as int;
-          final a = ally(k);
-          if (a == null || !a.canAttack() || i < 0 || i >= a.getCards().length) return false;
-          cs.add(_Card(k, i, a.getCards()[i].cardType, 0));
-          if (m['critical'] == true) crit = true;
-        }
-        if (nps.length + cs.length > 3) return false;
-        row['stars'] = double.parse(battle.criticalStars.toStringAsFixed(1));
-        if (crit && battle.criticalStars.floor() < critAll) {
-          note(w, 'state', '第 ${w + 1} 面记录里指令卡是暴击，现在只有 ${battle.criticalStars.floor()} 颗星，不到 $critAll');
-          return false;
-        }
-        final level = step['level'] as String? ?? (cs.isEmpty ? 'np' : 'any');
-        hit = _Hit(level, cs, crit, 0, 0, const {});
+      final input=plan['_actualInput'];
+      final key=input==null?null:jsonEncode([input,plan['critAll'],plan['critFocus'],plan['flexTarget'],plan['repairMulti'],
+        waves.take(w+1).toList(),fixed.take(w+1).toList()]);
+      final hit=(key==null?null:_fixedPrefix[key])??await assess(w,nps);
+      if(key!=null&&!spent){
+        if(_fixedPrefix.length>=192)_fixedPrefix.remove(_fixedPrefix.keys.first);
+        _fixedPrefix[key]=hit;
       }
-      if (!await commit(w,nps,hit,used,row,target)) {
-        note(w, 'damage', '第 ${w + 1} 面照记录打完还有敌人', who: nps.first);
+      if(hit.level==null){
+        note(w,'damage','第 ${w+1} 面未证明全部手牌可清场（目标、伤害或跨面状态）');
+        return false;
+      }
+      if (!await commit(w,nps,hit,used,row,step['skillTarget']??target)) {
+        note(w, 'damage', '第 ${w + 1} 面照记录打完还有敌人', who: nps.firstOrNull);
         return false;
       }
     }
@@ -1311,7 +1362,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       'ok': ok,
       if (fixed!=null) 'fixedWeakHand':true,
       if (fixedCards) 'fixedCards': true,
-      if (ok) 'level': order[worst],
+      if (ok) 'level': order[worst], if(ok&&!force&&!proposal)'proof':'cards-v2', if(ok&&proposal)'candidate':true,
       if (!ok) 'reason': reason,
       if (!ok) 'failAt': shown.isEmpty ? 0 : shown.last['wave'],
       if (!ok) 'kind': solved ? (shortNote != null ? 'np' : 'state') : (kind ?? 'state'),
@@ -1358,6 +1409,17 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
   final hits=<String,(_Hit,int)>{}, gains=<String,int>{}, counts=<String,int>{};
   String prefix(List xs,int n)=>xs.take(n).map((row)=>(row as List).map((m)=>
       '${m["svt"]}/${m["skill"]}/${m["mc"]}/${m["target"]}').join(',')).join('|');
+  // 快速试伤只是筛选。找到清场候选后，先在这套队伍上按全部出法完整证明一次；
+  // 不过就记下判不过的那几面（技能、选敌、宝具位置），同一次搜索里接着找别的开法，
+  // 不把过不了的候选交给实际编成去逐份核对（用户 2026-12-11 定的方案）。
+  final rejected=<String,String>{};
+  // cap：这次证明最多试打几次。用这份安排剩下的额度（不再用 planCheck 的默认 1500），
+  // 超了记为“没证明完”，交给延后的补搜（深搜额度更大），不当作判不过（用户 2026-12-11）
+  Map<String,dynamic> proofPlan(Map r,int cap)=>{
+    'waves':plan['waves'],'critAll':plan['critAll'],'critFocus':plan['critFocus'],
+    '_actualInput':plan['_actualInput'],'repairMulti':true,'maxSims':max(1,cap),
+    'fixedTurns':[for(final t in (r['turns'] as List).cast<Map>())_fixedTurnOf(t)],
+  };
   Future<Map<String,dynamic>> attempt(List xs,int limit) async {
     for(int n=0;n<=xs.length;n++){
       final k='$n:${prefix(xs,n)}';
@@ -1369,16 +1431,44 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
       return r;
     }
     final depth=battle.snapshots.length;
-    battle.pushSnapshot();
-    try{
-      final r=(await planCheck(battle,{...plan,'_hits':hits,'_gains':gains,'_counts':counts,'invest':xs,'force':false,'bound':null,'maxSims':limit}))['plan'] as Map<String,dynamic>;
-      final n=((r['readUntil'] as int?)??last)+1;
-      final k='$n:${prefix(xs,n)}';
-      if(memo.length<128)memo[r['budget']==true?'$k/$limit':k]=r;
-      return r;
-    }finally{
-      while(battle.snapshots.length>depth)battle.popSnapshot();
+    Future<Map<String,dynamic>> run(Map p) async {
+      battle.pushSnapshot();
+      try{
+        return (await planCheck(battle,p))['plan'] as Map<String,dynamic>;
+      }finally{
+        while(battle.snapshots.length>depth)battle.popSnapshot();
+      }
     }
+    int used=0;
+    late Map<String,dynamic> r;
+    // 每次尝试最多证明 6 个候选：一般第一个就过；判不过的多半在前几手就停，不到 1 秒。
+    for(int round=0;;round++){
+      r=await run({...plan,'_hits':hits,'_gains':gains,'_counts':counts,'invest':xs,'force':false,'bound':null,
+        'maxSims':max(1,limit-used),'_rejected':rejected});
+      used+=(r['sims'] as int?)??0;
+      if(r['ok']!=true||r['candidate']!=true)break;
+      final p=await run(proofPlan(r,budget-sims-used));
+      used+=(p['sims'] as int?)??0;
+      if(p['ok']==true){
+        r={...p,'readUntil':r['readUntil'],'npFails':r['npFails']};
+        break;
+      }
+      final at=(p['failAt'] as int?)??0;
+      // 证明是试算次数用完才停的，不算“已证明判不过”（SPEC 2026-12-11：预算不足记为未证明）
+      if(p['budget']!=true)rejected[_routeKey(r['turns'] as List,at)]='${p['reason']}';
+      final fail={'ok':false,'kind':p['kind']??'damage','failAt':at,'readUntil':r['readUntil'],
+        'reason':'清场候选没通过完整证明：${p['reason']}'};
+      // 证明了 6 个候选还没过，也按预算不足处理：交给延后的补搜，不当作这套安排打不过
+      if(round>=5||used>=limit||p['budget']==true){
+        r={...fail,'budget':true};
+        break;
+      }
+    }
+    r['sims']=used;
+    final n=((r['readUntil'] as int?)??last)+1;
+    final k='$n:${prefix(xs,n)}';
+    if(memo.length<128)memo[r['budget']==true?'$k/$limit':k]=r;
+    return r;
   }
   // 先试原顺序的第一条。失败的试算不挤占旧额度，
   // 老队列走到同一安排时使用缓存。非正式通过由外层继续原顺序。
@@ -1404,20 +1494,11 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
       final ok = (r['bound'] as Map)['ok'] as bool?;
       bounds.add(ok);
       if (ok == null) boundWhy.add('${w + 1}:${(r['bound'] as Map)['why'] ?? '?'}');
-      if (ok == false) {
-        return {
-          'plan': {
-            'ok': false,
-            'kind': 'bound',
-            'failAt': w,
-            'reason': '第 ${w + 1} 面把所有技能都开给这一面也清不掉',
-            'bounds': bounds,
-            'runs': 0,'sharedSims':counts['shared']??0,'reused':reused,'scoutSims':extra-saved,
-            'sims': sims,
-            'ms': sw.elapsedMicroseconds / 1000,
-          },
-        };
+      if (ok == false && plan['proposalOnly']==true) {
+        return {'plan':{'ok':false,'kind':'bound','failAt':w,'bounds':bounds,
+          'reason':'快速估算不足，延后该安排','runs':0,'sims':sims}};
       }
+      if (ok == false) bounds[w]=null;
     }
   }
   // 可以提前开的技能：能减冷却的，或能给别人充能的单体技能。目标：后面还要放宝具的人；减冷却另外可以给自己。
@@ -1435,7 +1516,7 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
       if (!needsAllyTarget(skill, lv)) {
         targets
           ..clear()
-          ..add(svt ?? waves[w].first);
+          ..add(svt ?? waves[w].firstOrNull ?? 0);
       }
       for (final t in targets) {
         moves.add({'wave': w, if (svt != null) 'svt': svt, if (svt == null) 'mc': j, if (svt != null) 'skill': j, 'target': t, 'cut': cut, 'pure': pure});

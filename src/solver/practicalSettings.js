@@ -47,7 +47,7 @@ export function questParticipants({ data, account, s, quest, waves = null }) {
 
 // 己方计算基准 = 培养面板（用户 2026-12-10 同意合并）：勾上的项按上限算，账号更高就用账号的，不降级；不勾就按账号。
 // 培养面板之外新加的：宝具（tdLv，null = 按账号）、礼装攻击力（0–2400）；冠位按账号（账号里的冠位从者算冠位），逐人可改。
-// 逐人调整的值直接用，不和账号比。账号里没有的从者用加入时填的配置。
+// 逐人数值覆盖全局目标，但已持有的各项培养以账号为下限。账号里没有的从者用加入时填的配置。
 import { normalizeLimits, DEFAULT_LIMITS } from './training.js';
 export const DEFAULT_BENCH_EXTRA = Object.freeze({ tdLv: 5, ceAtk: 2000 });
 export function benchExtra(s) {
@@ -81,7 +81,12 @@ export function benchBuild({ s, id, have, isGrand = false }) {
   };
   if (over) {
     const c = normalizeConfig({ ...out, ...over });
-    Object.assign(out, c, over.limitCount == null ? { limitCount: have.limitCount } : {});
+    for (const key of ['lv','tdLv','limitCount','atkFou']) c[key]=hi(c[key],have[key]);
+    for (const key of ['skillLvs','appendLvs','cardStrengthens']) {
+      c[key]=c[key].map((value,i)=>hi(value,have[key]?.[i]));
+    }
+    Object.assign(out,c,over.limitCount==null?{limitCount:have.limitCount}:{});
+    out.atkFou=Math.max(1000,out.atkFou);
   }
   return out;
 }

@@ -15,11 +15,13 @@ import { AccountSettings } from './ui/account.jsx';
 import { ServantPickerModal, Face, svtName } from './ui/common.jsx';
 import { Help } from './ui/help.jsx';
 import { isOwnedSvt, svtAllowed, grandCandidates, activeGrand } from './core/input.js';
+import { cellsCEProblems, ceStatsOf, lockedCESlots } from './solver/ceStats.js';
+import { ceEffect } from './core/bond.js';
 
 const TABS = [
   ['calc', '配队计算'],
   ['account', '账号'],
-  ['svt', '从者 · 绊15'],
+  ['svt', '拥有从者 · 绊15'],
   ['ce', '礼装'],
   ['grand', '冠位从者'],
   ['cand', '候选从者'],
@@ -101,7 +103,7 @@ export function App({ initialData }) {
           <CalcPage key={generation} {...{account,consumeAll,onFavorite}} data={data} s={s} update={update} quest={quest} goTab={setTab} />
         </div>}
         {tab === 'account' && session && !data.unavailable && <AccountSettings {...{data,account,session,all,setAll}} />}
-        {tab === 'svt' && <ServantSettings data={data} s={s} update={update} />}
+        {tab === 'svt' && <ServantSettings {...{data,s,update,session,account,all}} />}
         {tab === 'ce' && <CESettings data={data} s={s} update={update} />}
         {tab === 'grand' && <GrandSettings data={data} s={s} update={update} />}
         {tab === 'cand' && <CandidateSettings data={data} s={s} update={update} quest={quest} account={account} />}
@@ -151,16 +153,35 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
     return () => clearInterval(h);
   }, [busy]);
 
+  // 编队里锁定的礼装要填好突破和等级才能算（SPEC 第 10 节 2026-12-11），和实战计算同一条规则
+  const lockCtx = { grandQuest, grandId: grandUse, supportSlots: grandQuest && s.grandSupport2 ? 2 : 1, npcSupport: !!restr?.npcSupport };
+  const ceProblem = cellsCEProblems(data, s.cells, lockCtx)[0] ?? '';
   const calc = () => {
     setErr('');
+    if (ceProblem) { setErr(ceProblem); return; }
     const grandId=quest?.kind==='grand'?activeGrand(s,quest):null;
     const ownCEs=s.cells.flatMap(c=>c?.kind==='own'?(c.ces??[]).slice(0,c.id===grandId?2:1):c?.kind==='ownAny'?(c.ces??[]).slice(0,1):[]).filter(Number.isInteger);
     if(new Set(ownCEs).size!==ownCEs.length){
-      setErr('仅羁绊计算每种己方礼装最多一张。如要分别使用多个副本，请运行实战搜索。');return;
+      setErr('仅羁绊计算每种己方礼装最多锁定一张。同一种礼装锁定在几格时，请运行实战计算。');return;
     }
     // 只算羁绊没有人作战，六格都按“后排（只拿羁绊）”的范围挑，不用这个关卡的候选从者（用户 2026-12-11）
-    const b = buildInput(data, withRearRange(s, { data, quest, restr, questCategory }), restr);
+    const rs = withRearRange(s, { data, quest, restr, questCategory });
+    // 锁定的己方礼装满不满破按格子里填的突破算（上面已限定每种最多锁一张）
+    const ceMlb = { ...rs.ceMlb };
+    for (const c of s.cells) {
+      if (c?.kind !== 'own' && c?.kind !== 'ownAny') continue;
+      for (const k of lockedCESlots(c, lockCtx)) ceMlb[c.ces[k]] = ceStatsOf(c, k).limitCount >= 4;
+    }
+    const b = buildInput(data, { ...rs, ceMlb }, restr);
     if (b.error) { setErr(b.error); return; }
+    // 助战格锁定、没满破的礼装按没满破算（SPEC 第 10 节 2026-12-11）。这个编号只给锁定的那一位用，从自动挑的名单里拿掉
+    const supCell = s.cells.find((c) => c?.kind === 'support');
+    for (const k of lockedCESlots(supCell, lockCtx)) {
+      const id = supCell.ces[k], ce = data.ces.find((x) => x.id === id);
+      if (!ce || ceStatsOf(supCell, k).limitCount >= 4) continue;
+      b.inp.supEff[id] = ceEffect(ce, false, true);
+      b.inp.supAuto = b.inp.supAuto.filter((x) => x !== id);
+    }
     workerRef.current?.terminate();
     const w = new Worker(new URL('./core/worker.js', import.meta.url), { type: 'module' });
     workerRef.current = w;
@@ -235,8 +256,9 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
           </label>
         </div>
         <div class="row gap">
-          {busy ? <button onClick={stop}>停止（{elapsed.toFixed(1)} 秒）</button> : <button class="primary" onClick={calc}>{FULL ? '只算羁绊' : '计算'}</button>}
+          {busy ? <button onClick={stop}>停止（{elapsed.toFixed(1)} 秒）</button> : <button class="primary" disabled={!!ceProblem} title={ceProblem || undefined} onClick={calc}>{FULL ? '只算羁绊' : '计算'}</button>}
           {busy && <span class="muted">计算中…</span>}
+          {!busy && ceProblem && err !== ceProblem && <span class="warn">{ceProblem}</span>}
           {err && <span class="warn">{err}</span>}
         </div>
       </section>

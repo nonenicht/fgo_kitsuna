@@ -63,8 +63,9 @@ export function ClearRoutes({data,id,ids,runLocal,busy}){
  {!group&&<button onClick={()=>selectGroup(row.group)}>查看本队 {row.count} 条记录和逐条控制</button>}
  <span class="acts">{front.map(s=><SvtIcon sv={s}/>)}</span> <b>#{row.number} · {team.map(x=>(x.support?'助战 ':'')+label(data.servants,x.svtId)).join(' / ')} · {data.mysticCodes?.[mc?.id]?.cn||mc?.id||'无御主礼装'}</b>
  {row.closed&&!verified&&<p>本轮自动处理结束，未确认 S0 / S1。不会自动进入扩展复核。</p>}
- <p>{new Date(row.at).toLocaleString()} · 关卡 {req.quest?.id} · 要求 {req.options.coverage}% · {row.verified?'已通过复核':row.teamVerified?'同配置已有合格策略，示例本身未单独认证':row.cards?'一次清场样例':'待验证候选'} · {row.main?.npState==='needsReview'?'需检查手牌':row.main?.npState==='certifying'?'宝具路径已找到':''} · 自动 {row.main?.manualDepth?"已转手动":!busy&&row.main?.status==="pending"?"已停，可续审":status(row.main?.status)} · 手动 {job===k?'运行中':status(row.manual?.status)}</p>
- {row.main?.manualDepth&&<p>已转手动 · {row.main.reason} · 自动 S1 累计 {((row.main.s1Ms??0)/1000).toFixed(1)} 秒</p>}
+ <p>{new Date(row.at).toLocaleString()} · 关卡 {req.quest?.id} · 要求 {req.options.coverage}% · {row.verified?'已通过复核':row.teamVerified?'同配置已有合格策略，示例本身未单独认证':row.cards?'一次清场样例':'待验证候选'} · {row.main?.npState==='needsReview'?'需检查手牌':row.main?.npState==='certifying'?'宝具路径已找到':''} · 自动 {row.main?.manualDepth?"已转手动（旧版记录）":!busy&&row.main?.status==="pending"?"已停，可续审":status(row.main?.status)} · 手动 {job===k?'运行中':status(row.manual?.status)}</p>
+ {/* “转手动”只在旧搜索的多面分支里有，那部分已删（用户 2026-12-11），新记录一律记 false、不显示；旧版存下的记录照样能看 */}
+ {row.main?.manualDepth&&<p>旧版记录：已转手动 · {row.main.reason} · 自动 S1 累计 {((row.main.s1Ms??0)/1000).toFixed(1)} 秒</p>}
  {!row.verified&&<><select aria-label="这条路线的自动复核设置" value={row.choice} onChange={e=>act('choose',k,e.currentTarget.value)}><option value="default">跟随默认</option><option value="auto">自动复核</option><option value="pause">暂缓自动复核</option></select>
  <button disabled={!!job} onClick={()=>review(row)}>深度复核 S0 / S1 或继续</button></>}
  {!row.verified&&<button disabled={!!job} onClick={()=>review(row,true)}>单独检查 S2 / S3 或继续</button>}

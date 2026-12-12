@@ -4,6 +4,7 @@ import { buildInput, DEFAULT_SETTINGS } from '../src/core/input.js';
 import { optimize } from '../src/core/optimizer.js';
 import { evaluateLayout } from '../src/core/bond.js';
 import { bruteForce } from './brute.js';
+import { inventory } from '../src/solver/inventory.js';
 
 const pool = [11, 12, 13, 14, 15];
 const supports = [11, 21, 31].map(id => ({ id }));
@@ -62,6 +63,38 @@ describe('六格锁与联合约束共用同一编成', () => {
     expect(() => bindCells([{ kind: 'support', id: 11 }], { supportIds: [21] }, ctx)).toThrow();
     expect(() => bindCells([{ id: 11, form: 1 }], {}, { ...ctx, forms: { 11: 0 } })).toThrow();
     expect(() => bindCells([{ kind: 'support', ces: [null, 40] }], {}, { ...ctx, supportSlots: 1 })).toThrow();
+  });
+});
+
+// 锁定礼装（SPEC 第 10 节 2026-12-11）：编队里填了突破和等级的锁定礼装由 inventory.js 换成锁定副本，
+// 搜索把锁定副本当作账号里有一张（search.js），所以账号里没有的礼装也能锁，两格锁同一张也行。
+describe('锁定副本和六格锁', () => {
+  it('锁定副本照常绑定和核对；没换成锁定副本的未持有礼装照旧拒绝', () => {
+    const boost = { kind: 'pct', v: 100, to: 'pt' };
+    const data = {
+      servants: pool.map(id => ({ id, cost: 3, forms: [{ t: [] }] })),
+      ces: [{ id: 40, cost: 7 }, { id: 41, cost: 2, bond: { base: boost, mlb: boost } }],
+      quests: [{ id: 1, bond: 1000 }],
+    };
+    const account = { ces: { 40: { count: 1 } } };
+    const st = (limitCount, lv) => [{ limitCount, lv }, null];
+    const cells = [{ kind: 'own', id: 11, ces: [41, null], ceStats: st(4, 100) }, { kind: 'ownAny', ces: [41, null], ceStats: st(0, 1) },
+      null, { kind: 'own', id: 12, ces: [40, null], ceStats: st(4, 1) }];
+    const inv = inventory(data, account, { cells });
+    const [a, b, , d] = inv.settings.cells.map(c => c?.ces?.[0]);
+    expect(new Set([a, b, d]).size).toBe(3);
+    expect([a, b, d].every(v => inv.lockedIds.has(v))).toBe(true);
+    const held = { ...account, ces: { ...account.ces, ...Object.fromEntries(inv.extra.map(c => [c.id, { count: 1 }])) } };
+    const l = bindCells(inv.settings.cells, {}, { data: inv.data, pool, supports, account: held });
+    expect(l.requested.cells[0].ces).toEqual([a, null]);
+    expect(l.anyCells).toEqual({ 1: b });
+    const root = l.cells([11, 13], true).map(c => (c && c.kind == null ? { ...c, kind: 'own' } : c));
+    expect(ids(root)).toEqual([11, 13, 'S', 12, null, null]);
+    expect(root[1].ces[0]).toBe(b);
+    expect(l.matches(root)).toBe(true);
+    root[1].ces[0] = 41;
+    expect(l.matches(root)).toBe(false);
+    expect(() => bindCells(cells, {}, { data, pool, supports, account })).toThrow(/未持有/);
   });
 });
 

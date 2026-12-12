@@ -74,6 +74,23 @@ describe('助战替代复核', () => {
     await expect(verifySubstitutes(o)).rejects.toThrow('不符合');
   });
 
+  it('编队锁定的礼装（SPEC 第 10 节 2026-12-11）：己方按保存的锁定副本，账号里没有也行；助战按填的突破和等级', () => {
+    const o = fixture();
+    const locked = { id: 9, lv: 40, limitCount: 1, limitBreak: false, locked: true };
+    const entry = { ...o.entry, layout: [{ kind: 'own', id: 1, ces: [9], ceBuilds: [locked] }, o.entry.layout[1], o.entry.layout[2]] };
+    const locks = { supportCeStats: [{ id: 8, limitCount: 2, lv: 30 }] };
+    const req = replayRequest({ ...o, quest: o.result.quest, entry, locks });
+    expect(req.team[0].ce).toEqual(locked);
+    expect(req.team[1].ce).toEqual({ id: 8, lv: 30, limitBreak: false });
+    // 没标锁定的副本照旧要在账号里找得到
+    const plain = { ...entry, layout: [{ ...entry.layout[0], ceBuilds: [{ ...locked, locked: undefined }] }, ...entry.layout.slice(1)] };
+    expect(() => replayRequest({ ...o, quest: o.result.quest, entry: plain, locks })).toThrow(/礼装副本/);
+    // 保存的助战配置要和按锁定值重建的一样
+    const saved = { ...entry, supportBuild: structuredClone(req.team[1]) };
+    expect(replayRequest({ ...o, quest: o.result.quest, entry: saved, locks }).team[1]).toEqual(req.team[1]);
+    expect(() => replayRequest({ ...o, quest: o.result.quest, entry: saved, locks: {} })).toThrow(/助战配置/);
+  });
+
   it('仅检查各榜当前档第一名，后排助战不进入战斗重放', async () => {
     const o = fixture();
     o.account.servants[4] = { lv: 80 };

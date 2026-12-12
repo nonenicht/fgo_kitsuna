@@ -1,3 +1,4 @@
+import {ownedCodeIds} from './refineSelection.js';
 // 新实战计算（普通多面本）的一次运行：试伤 → 实测 → 读本 → 组队算账 → 引擎找打法 → 换实际礼装照搬 → 羁绊榜。
 // APP 的本机计算服务和实验脚本（tools/learning/from-scratch.mjs）共用这一份（SPEC 第 10 节 2026-12-10）。
 // 参数都来自页面上的设置：候选从者（按关卡）、分层、培养 / 计算基准、可借助战（范围、位置、练度）、御主礼装、打法方案、停止条件和速度。
@@ -6,13 +7,14 @@ import { engineServant } from '../account/toplogin.js';
 import { readQuest } from './questRead.js';
 import { settleBranches } from './margins.js';
 import { race } from './practicalRace.js';
-import { bondRace, SUPPORT_BASE, realOf } from './verifiedBond.js';
+import { bondRace, referenceBond, SUPPORT_BASE, realOf, isSupportEntity, verified, isCandidate } from './verifiedBond.js';
+import { referenceCells, referenceFront, referenceProblems } from './referenceFront.js';
 import { ceAtkTable } from './ceFloors.js';
 import { mysticCodeOptions } from './mystic.js';
-import { keyCodes } from './planVerify.js';
 import { supportServant } from './tiers.js';
 import { parseBuild } from '../ui/support-options.js';
-import { svtAllowed } from '../core/input.js';
+import { svtAllowed, activeGrand } from '../core/input.js';
+import { cellsCEProblems, lockedCeBuild } from './ceStats.js';
 import { tierLists, normalizeRules, normalizeConfig } from './servantTiers.js';
 import { benchBuild, benchExtra, codeChoice, questCandidates, questParticipants, supportIds as supportIdsOf, supportRange, stopAndSpeed, memoryShort, memoryRoomy, engineLimits, moreEngines, KEEP_FREE_GB } from './practicalSettings.js';
 
@@ -44,13 +46,20 @@ export function ceForAtk(data, atk, want) {
 // 暴击主力那一档（只为取普通卡样本）：和实验一样
 const critOf = (b) => ({ ...b, lv: 100, tdLv: Math.min(b.tdLv ?? 2, 2), appendLvs: [0, 0, 0, 0, 0], atkFou: 1000, hpFou: 1000, cardStrengthens: [0, 0, 0, 0, 0] });
 
-/** 跑一次。返回 { report, stats, plans, timing }。engines：[{ ask(req) }]，几个就同时用几个 */
-export async function runPractical(o) {
-  const { data, account, s, quest, restr = null, engines, dataDir, options = { probability: 80 }, signal = null,
-    worker = {}, log = () => {}, onProgress = () => {}, onWin = () => {}, onRoute = () => {}, onStage = () => {} } = o;
-  const t0 = performance.now(), elapsed = () => (performance.now() - t0) / 1000;
+/**
+ * 一次运行的准备：参与的从者、可借助战、找打法用的队伍（searchBuild）、御主礼装。
+ * runPractical 和备选榜的手动核验（recheckBackup）共用这一份，找打法的基准队伍才不会两边不一样。
+ * o：data、account、s（页面设置）、quest、restr、dataDir、options（发牌设置）、waves、boardSize、stopAfter。不碰引擎。
+ */
+export function practicalSetup(o) {
+  const { data, account, s, quest, restr = null, dataDir, options = { probability: 80 } } = o;
   const svt = new Map(data.servants.map((x) => [x.id, x]));
   const q = data.quests.find((x) => x.id === quest.id) ?? { id: quest.id };
+  // 编队里锁定的礼装要填好突破次数和等级才能开始（用户 2026-12-11）。页面开算前也查，这里防旧页面
+  const grandQuest = q.kind === 'grand';
+  const ceProblems = cellsCEProblems(data, s.cells ?? [], { grandQuest, grandId: grandQuest ? activeGrand(s, q) : null,
+    supportSlots: grandQuest && s.grandSupport2 ? 2 : 1, npcSupport: !q.kind && !!restr?.npcSupport });
+  if (ceProblems.length) throw Error(ceProblems[0]);
   const legal = (id) => svtAllowed(q, svt.get(id), restr);
   const owned = (id) => !!account.servants?.[id];
   const speed = stopAndSpeed(s), stopAfter = o.stopAfter ?? speed.stopAfter ?? 0;
@@ -117,25 +126,76 @@ export async function runPractical(o) {
   const lacking = () => (scope === 'front' && !Object.keys(supports).length
     ? Error('助战位置是“前排”，但没有能借的助战，请在“助战 · 可借助战”里选几位') : tooFew());
   if (!enough && !unsure) throw lacking();
-  // 找打法时用的从者：自己的按基准，单独编号的助战按助战练度；都带按攻击力挑的那张礼装
+  // 编队里锁定的礼装，找打法时就用它（用户 2026-12-11：“如果锁定了就改用锁定礼装”）：
+  // 前排固定从者的格子（从者编号 → 礼装）、前排的助战格（给单独编号的助战）。锁了“不带”（null）就不带。
+  // 写法和实际编成复核的队伍一样（{ id, lv, limitBreak }），同一场战斗才认得出来、不用再打。
+  // “程序选人”格和没锁的照旧带按攻击力挑的那张；后排格子里的从者上不了前排，不用管。
+  const pickCe = (cell) => {
+    const x = cell?.ces?.[0];
+    if (x === null) return null;
+    const b = Number.isInteger(x) ? lockedCeBuild(cell, 0) : null;
+    return b ? { id: b.id, lv: b.lv, limitBreak: b.limitBreak } : undefined;
+  };
+  const ownCe = new Map();
+  for (const c of (s.cells ?? []).slice(0, 3)) if (c?.kind === 'own' && c.id != null) { const ce = pickCe(c); if (ce !== undefined) ownCe.set(c.id, ce); }
+  const supportCe = fixedAt >= 0 && fixedAt < 3 ? pickCe(s.cells[fixedAt]) : undefined;
+  const withCe = (b, ce) => (ce === undefined ? { ...b, ...(bench.ce && { ce: bench.ce }) } : ce ? { ...b, ce } : { ...b });
+  // 找打法时用的从者：自己的按基准，单独编号的助战按助战练度；没锁礼装的带按攻击力挑的那张礼装
   const searchBuild = (id, crit = false) => {
-    if (id >= SUPPORT_BASE) { const { ce, ceLv, ceMlb, ...b } = supports[id]; return { ...b, ...(bench.ce && { ce: bench.ce }) }; }
+    if (id >= SUPPORT_BASE) { const { ce, ceLv, ceMlb, ...b } = supports[id]; return withCe(b, supportCe); }
     const b = own.get(id);
-    return { ...(crit ? critOf(b) : b), ...(bench.ce && { ce: bench.ce }) };
+    return withCe(crit ? critOf(b) : b, ownCe.get(id));
   };
 
-  // 御主礼装：自动挑关键几件（按能力分层，planVerify.js 的 keyCodes），或只用勾选的；可以只用账号已有的（按账号的等级）
+  // 御主礼装：默认七件或账号自选名单，按持有等级参加搜索和后续比较
   const choice = codeChoice(s);
-  const accountLevels = Object.fromEntries(Object.entries(account.mysticCodes ?? {}).map(([id, lv]) => [id, lv]));
-  let codes;
-  if (choice.mode === 'custom') {
-    const want = Object.fromEntries(choice.ids.filter((id) => !choice.ownedOnly || accountLevels[id]).map((id) => [id, choice.ownedOnly ? accountLevels[id] : 10]));
-    codes = mysticCodeOptions(dataDir, want).all;
-  } else {
-    const all = choice.ownedOnly ? accountLevels : new Proxy({}, { get: () => 10 }); // 全部御主礼装都按 10 级
-    codes = keyCodes(mysticCodeOptions(dataDir, all).kept);
-  }
+  const levels=account.mysticCodes??{};
+  const wanted=Object.fromEntries(ownedCodeIds(levels,choice).map(id=>[id,levels[id]]));
+  const codes=mysticCodeOptions(dataDir,wanted).all;
+  const refineCodes=codes.map(({id,level})=>({id,level}));
+  return { svt, q, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
+    searchBuild, codes, refineCodes };
+}
 
+/**
+ * 参考打法（普通多面本，SPEC 第 10 节 2026-12-11）：用户只给前排三人（可以有一位助战）和可选的礼装。
+ * 前排就是这三人，礼装按给的（选了的等同编队锁定），后排和没选的礼装交给羁绊计算，求最高的排名分数。
+ * 不验证打法，当作已知解：搜索只收严格高于它的，上限不超过它的三人组直接跳过（verifiedBond.js 的 floor）。
+ * o：runPractical 的参数（s.reference 是参考打法，bondSettings 是羁绊计算的设置）；st：practicalSetup 的结果。
+ * 没启用返回 null；填得不对直接报错（页面开算前也查，这里防旧页面和页面查不到的地方，例如参与的从者）。
+ * 返回 { ids（组队里的编号）, borrow, score, bond, layout（和羁绊榜一样的六格）, support, note }。
+ */
+export function referenceFloor(o, st) {
+  const { data, account, s, restr = null } = o;
+  const ref = s?.reference;
+  if (!ref?.enabled) return null;
+  // 编队锁定以羁绊计算用的设置为准（和 bondRace 一样）
+  const cells = o.bondSettings?.cells ?? [];
+  const problem = referenceProblems(data, ref, { quest: st.q, restr, account, cells, scope: st.scope,
+    supports: Object.keys(st.supports).map((k) => realOf(+k)), participants: st.ids });
+  if (problem) throw Error(problem);
+  // 三人在组队里的编号：助战在参与的从者里就用原编号，否则单独编号（和组队一样）
+  const front = referenceFront(ref), inPool = new Set(st.ids);
+  const ids = front.map((m) => (m.kind === 'support' && !inPool.has(m.id) ? SUPPORT_BASE + m.id : m.id));
+  const at = front.findIndex((m) => m.kind === 'support');
+  const borrow = at >= 0 ? ids[at] : null;
+  const { variants } = referenceCells(ref, cells);
+  const best = referenceBond({ data, account, quest: o.quest, settings: o.bondSettings, scope: st.scope, supports: st.supports, variants, ids, borrow });
+  if (!best) throw Error('参考打法：这三人在前排时凑不出合法的编成，请看 cost 上限、关卡编成限制和编队里的锁定');
+  return { ids, borrow, score: best.score, bond: best.bond, layout: best.layout, support: best.support,
+    note: '没有验证打法；后排和没选的礼装由羁绊计算挑。榜上只列羁绊比它高、验证过的结果' };
+}
+
+/** 跑一次。返回 { report, stats, plans, timing }。engines：[{ ask(req) }]，几个就同时用几个 */
+export async function runPractical(o) {
+  const { data, account, s, quest, engines, signal = null, worker = {}, log = () => {}, onProgress = () => {}, onWin = () => {}, onRoute = () => {}, onStage = () => {} } = o;
+  const t0 = performance.now(), elapsed = () => (performance.now() - t0) / 1000;
+  const st = practicalSetup(o);
+  const { svt, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
+    searchBuild, codes, refineCodes } = st;
+  // 参考打法的羁绊（不用引擎）。填得不对在试伤之前就报错
+  const reference = referenceFloor(o, st);
+  if (reference) log(`参考打法：前排就是这三人时羁绊最高 ${reference.bond}，只找比它高的`);
   const stamps = [];
   const mark = (label) => { stamps.push([label, elapsed()]); onStage(label, elapsed()); };
   async function each(jobs, run) {
@@ -156,6 +216,14 @@ export async function runPractical(o) {
       if (step < 0) { changes.closed++; say(n, `空闲内存 ${gb(free)} GB，少于留的 ${keep} GB，关掉 1 个引擎，还剩 ${n} 个`); }
       else { changes.added++; say(n, `空闲内存 ${gb(free)} GB，比留的 ${keep} GB 多出一个引擎，加开 1 个，现在 ${n} 个`); }
     } }) : null;
+  // 点了停止（SPEC 第 10 节 2026-12-11）：组队之前的每一步做完都看一次，停了就安静地返回空榜，不报“试伤没有成功”之类的错
+  const stopped = () => signal?.aborted === true;
+  const stopResult = (plans = []) => ({ report: { board: [], backup: [], boardSize, ...(reference && { reference }) },
+    stats: { tried: 0, found: 0, pruned: 0, stoppedBy: 'user' }, slow: [], plans, timing: stamps, seconds: elapsed(),
+    bench: { ce: bench.ce, atk: bench.atk }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
+    engines: engines.filter((e) => !e.retired).length, enginesAtStart: startCount, engineChanges: changes, engineNote: o.engineNote ?? null });
+  // 停止时兑现的 Promise：和还在算的步骤比谁先到
+
   try {
     return await body();
   } finally { watch?.stop(); }
@@ -172,10 +240,12 @@ export async function runPractical(o) {
     if (!signal?.aborted) {
       const e = engines.find((x) => !x.retired) ?? engines[0];
       const r = await e.ask({ mode: 'rearCatalog', quest });
+      if (stopped()) return stopResult();
       if (r?.ok && r.questMechanics?.waves === 1) return { singleWave: true };
     }
     throw lacking();
   }
+  if (stopped()) return stopResult();
   await each(probeIds, async (e, id) => {
     const a = await e.ask({ mode: 'probe', quest, team: [searchBuild(id)], mysticCode: null, options: opts });
     if (!a.ok) { failed++; return; }
@@ -183,6 +253,7 @@ export async function runPractical(o) {
     waves ??= a.waves;
     probes[id] = { profile: { ...a.profile, faces: b.ok ? b.profile.faces : a.profile.faces } };
   });
+  if (stopped()) return stopResult();
   if (!waves) throw Error('试伤没有成功，请检查关卡和引擎');
   if (waves.length < 2) return { singleWave: true };
   mark(`单人试伤 ${probeIds.length} 位`);
@@ -200,6 +271,7 @@ export async function runPractical(o) {
     const r = await e.ask({ mode: 'probePair', quest, team: [searchBuild(a), searchBuild(h)], mysticCode: null, options: opts });
     if (r.ok && !r.probeErrors) pairs[a + '/' + h] = { damage: r.pair.damage };
   });
+  if (stopped()) return stopResult();
   mark(`实测 ${pairList.length} 对`);
 
   // ③ 读本，打法方案（用户勾掉的不试）
@@ -208,34 +280,74 @@ export async function runPractical(o) {
   const plans = reading.plans.map((p) => ({ key: planKey(p), label: planLabel(p), on: !off.has(planKey(p)) }));
   mark(`读本 ${plans.length} 套方案`);
 
-  // 羁绊上限的后台线程；有可借助战时先算“助战前排”的表
-  // front：参与的从者，“助战前排”的表要能把他们放进前排（verifiedBond.js 的 singleUpper）
-  const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports, front: ids }, log });
+  // 后台按每个候选三人组求羁绊，不需要单人表。
+  const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports }, log });
   try {
-    if (Object.keys(supports).length) {
-      const table = {};
-      await Promise.all(ids.map(async (id) => { table[id] = await pool.single(id); }));
-      pool.table(table);
-      mark(`助战前排的上限表 ${ids.length} 位`);
-    }
-    const bond = bondRace({ data, account, quest, options: opts, settings: o.bondSettings, scope, boardSize, supports, upperAsync: pool.upper,
-      backgroundWidth: pool.n + 2, build: (id) => searchBuild(id), atk, warn: log,
+    let backupsDirty=false, sentBackup=false;
+    const bond = bondRace({ data, account, quest, options: opts, settings: o.bondSettings, scope, boardSize, supports, refineCodes, upperAsync: pool.upper,
+      backgroundWidth: pool.n + 2, build: (id) => searchBuild(id), atk, warn: log, floor: reference?.score ?? null, manualBest:o.manualBest,
+      onBackup:()=>{backupsDirty=true;if(!sentBackup)sendBoard();},
       // onBoard(report)：每出一个结果把当前的羁绊榜和备选榜交出去（页面用原来的结果区显示，SPEC 第 10 节 2026-12-10）
-      onWin: (...a) => { onWin(...a); o.onBoard?.(bond.report()); } });
+      onWin: (...a) => { onWin(...a); sendBoard(); } });
+    // 榜单带上参考打法（页面在榜上方单独一行显示）；有参考打法时开始就交一次，页面马上能显示那一行
+    const report = () => ({ ...bond.report(), ...(reference && { reference }) });
+    function sendBoard(){
+      if(backupsDirty)sentBackup=true;
+      backupsDirty=false;
+      o.onBoard?.(report());
+    }
+    if (reference) sendBoard();
     const out = await race({ reading, roster: rosterP, pairs, codes, rules: {
       tierOf, maxTier: Infinity, planAllowed: (i) => plans[i]?.on !== false,
       // 单独编号的助战每队最多一位；助战限定前排时，三人里要有能借的
       allowTrio: (t) => { const n = t.filter((id) => id >= SUPPORT_BASE).length; if (n > 1) return false;
         return scope !== 'front' || n === 1 || t.some((id) => supports[id]); },
     }, engines, quest, options: opts, build: (id) => searchBuild(id), bond, warn: log, signal,
-      seconds: { valueOf: () => Math.max(0, (o.seconds ?? 3600) - elapsed()) }, retryBounds: false, stopAfter, progressSeconds: o.progressSeconds ?? 60, hooks,
-      onProgress: (x) => onProgress({ ...x, uppers: pool.count(), seconds: elapsed(), engines: engines.filter((e) => !e.retired).length, free: o.memory?.free?.() }), onRoute, onReady: () => mark('组队算账完毕') });
+      seconds: { valueOf: () => Math.max(0, (o.seconds ?? 3600) - elapsed()) }, retryBounds: true, stopAfter, progressSeconds: o.progressSeconds ?? 60, hooks,
+      onProgress: (x) => {if(backupsDirty)sendBoard();onProgress({ ...x, uppers: pool.count(), seconds: elapsed(), engines: engines.filter((e) => !e.retired).length, free: o.memory?.free?.() });}, onRoute, onReady: () => mark('组队算账完毕') });
     // slow：每个试过的三人组用了多少引擎时间（[秒, 三人, 安排数, 找到打法]），排查慢在哪类组上用
-    return { report: bond.report(), stats: { ...out.stats, pruned: bond.stats.skipped, uppers: pool.count() }, slow: out.slow, plans, timing: stamps, seconds: elapsed(),
+    return { report: report(), stats: { ...out.stats, pruned: bond.stats.skipped, uppers: pool.count() }, slow: out.slow, plans, timing: stamps, seconds: elapsed(),
       bench: { ce: bench.ce, atk: bench.atk }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
       engines: engines.filter((e) => !e.retired).length, enginesAtStart: startCount, engineChanges: changes, engineNote: o.engineNote ?? null };
   } finally { pool.close(); }
   }
+}
+
+/**
+ * 备选榜的手动核验（SPEC 第 10 节 2026-12-11）：只给“2000 攻击力的基准队伍找到打法、实际编成没过”的那一条，用户点了才跑。
+ * 先把没核完的实际编成照搬原打法核完；都不过，按羁绊从高到低用每份实际编成的真实礼装重新找打法（verifiedBond.js 的 recheck）。
+ * 不限时，signal 停止（停止时手上那一步不等引擎做完）。
+ * o：和 runPractical 一样的设置（data、account、s、quest、restr、dataDir、options、bondSettings、waves），
+ *   另有 entry（backupRow 给页面的那一条，原样送回）、ask（一个引擎）、onProgress({ stage, checks, layout, of })、log。
+ * 返回 { ok: true, win }（win 和羁绊榜的一样，交给 practicalEntry）或 { ok: false, reason, tried, jobs, left, stopped }。
+ */
+export async function recheckBackup(o) {
+  const { data, account, quest, entry, ask, signal = null, onProgress = () => {}, log = () => {} } = o;
+  if (entry?.kind !== 'layoutsFailed' || !(entry.jobs > 0)) throw Error('这一条不用手动核验：只核验找到打法、实际编成没过的条目');
+  const ids = entry.ids, route = entry.route;
+  if (!Array.isArray(ids) || ids.length !== 3 || new Set(ids).size !== 3 || !ids.every(Number.isSafeInteger)) throw Error('手动核验的三人组不对');
+  if (!verified(route) && !isCandidate(route)) throw Error('这一条没有带上找到的打法，请重新计算');
+  const st = practicalSetup(o);
+  // 设置要和那次计算一样：三人都在参与的从者或可借助战里，助战位置、御主礼装也一样
+  const inPool = new Set(st.ids);
+  if (ids.filter(isSupportEntity).length > 1 || !ids.every((id) => (isSupportEntity(id) ? st.supports[id] : inPool.has(id))))
+    throw Error('这三人和这次计算的参与从者、可借助战对不上，请重新计算');
+  if (entry.scope !== st.scope) throw Error('助战位置和这次计算不同，请重新计算');
+  const m = entry.mysticCode == null ? null : st.codes.find((c) => c.id === entry.mysticCode.id);
+  if (entry.mysticCode != null && (!m || (m.level ?? 10) !== (entry.mysticCode.level ?? 10))) throw Error('御主礼装和这次计算不同，请重新计算');
+  const mc = m ? { id: m.id, level: m.level ?? 10 } : null;
+  // 点了停止：手上这一步不等引擎做完，直接当没结果（结果里写停止，不算核对过）
+  const stop = signal && new Promise((r) => (signal.aborted ? r() : signal.addEventListener('abort', () => r(), { once: true })));
+  const askNow = stop ? (req) => Promise.race([ask(req), stop.then(() => ({ ok: false, error: '已停止' }))]) : ask;
+  // 那次计算有参考打法时，下限照样用：只核对、只收比它高的（和那次计算的实际编成一样多）
+  const reference = referenceFloor(o, st);
+  const bond = bondRace({ data, account, quest, options: st.opts, settings: o.bondSettings, scope: st.scope, boardSize: st.boardSize,
+    supports: st.supports, refineCodes: st.refineCodes, build: (id) => st.searchBuild(id), atk: st.atk, floor: reference?.score ?? null,
+    warn: (msg) => { if (!signal?.aborted) log(msg); } });
+  // 找打法时的队伍（和 race 一样按三人的顺序），实际编成只换礼装
+  const baseline = ids.map((id) => st.searchBuild(id));
+  return bond.recheck(ids, route, mc, askNow, () => signal?.aborted === true, baseline,
+    { done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, onProgress });
 }
 
 /**
@@ -293,21 +405,31 @@ export async function startEngines(pool, { want, bondThreads, keepFreeGB = KEEP_
   return { engines, ready, note, max: lim.max, grow };
 }
 
-/** 后台线程池：三人组上限、单人表值 */
+/** 后台线程池：固定每组三名参战者求羁绊上限 */
 function bondPool({ n, worker, log }) {
   const idle = [], queue = [], waiting = new Map(); let seq = 0, done = 0;
   const pump = () => { while (idle.length && queue.length) { const w = idle.pop(), job = queue.shift(); w.job = job.id; w.postMessage(job); } };
   const workers = Array.from({ length: Math.max(1, n) }, () => {
     const w = new Worker(new URL('./practicalBondWorker.js', import.meta.url), { workerData: worker });
     w.on('message', (m) => { if (!m.ready) { done++; waiting.get(m.id)?.(m.upper); waiting.delete(m.id); } idle.push(w); pump(); });
-    w.on('error', (e) => { log('羁绊线程出错：' + e.message); waiting.get(w.job)?.(Infinity); waiting.delete(w.job); });
+    const lost = () => {
+      if (w.lost) return;
+      w.lost = true;
+      const i = idle.indexOf(w);
+      if (i >= 0) idle.splice(i, 1);
+      waiting.get(w.job)?.(Infinity);
+      waiting.delete(w.job);
+      if (workers.every(x => x.lost)) {
+        for (const job of queue.splice(0)) { waiting.get(job.id)?.(Infinity); waiting.delete(job.id); }
+      }
+    };
+    w.on('error', e => { log('羁绊线程出错：' + e.message); lost(); });
+    w.on('exit', lost);
     return w;
   });
   return {
     n: workers.length,
-    upper: (ids) => new Promise((r) => { const id = ++seq; waiting.set(id, r); queue.push({ id, ids }); pump(); }),
-    single: (one) => new Promise((r) => { const id = ++seq; waiting.set(id, r); queue.push({ id, single: one }); pump(); }),
-    table: (t) => workers.forEach((w) => w.postMessage({ table: t })),
+    upper: (ids, line, progress) => workers.every(w => w.lost) ? Promise.resolve(Infinity) : new Promise((r) => { const id = ++seq; waiting.set(id, r); queue.push({ id, ids, line, progress }); pump(); }),
     count: () => done, close: () => workers.forEach((w) => w.terminate()),
   };
 }

@@ -6,9 +6,9 @@
 import { buildInput, svtAllowed } from '../core/input.js';
 import { evaluateLayout } from '../core/bond.js';
 import { phaseOf } from '../core/quest.js';
-import { prepareSupport } from './supportLayouts.js';
+import { prepareSupport, lockedSupportMlb } from './supportLayouts.js';
 import { searchSettings } from './search.js';
-import { createSupportConfig } from './supportConfig.js';
+import { createSupportConfig, supportCeLocks } from './supportConfig.js';
 import { replayRequest } from './substitutes.js';
 
 function context({ entry, quest, account, settings, data, restr }) {
@@ -17,23 +17,12 @@ function context({ entry, quest, account, settings, data, restr }) {
   const [phase] = phaseOf(q, quest.phase);
   const rq = q.kind ? null : q.r?.[phase] ?? restr ?? null;
   const ctx = searchSettings({ account, settings, data, questId: q.id, phase });
-  // 结果里存的是真实礼装编号和副本练度；搜索内部按副本拆成不同编号。按练度和突破找回同一种副本。
-  const used = new Set();
-  const internal = entry.layout.map((c) => {
-    if (c?.kind !== 'own') return c;
-    return { ...c, ces: (c.ces ?? []).map((id, k) => {
-      if (id == null) return id;
-      const b = c.ceBuilds?.[k];
-      for (const [v, copy] of ctx.inv.builds) {
-        if (copy.id !== id || used.has(v)) continue;
-        if (b && (copy.lv !== b.lv || copy.limitBreak !== b.limitBreak)) continue;
-        used.add(v);
-        return v;
-      }
-      return id;
-    }) };
-  });
-  const prepared = prepareSupport(ctx.data, { ...ctx.s, cells: internal, supportMlb: entry.supportMlb });
+  // 结果里存的是真实礼装编号和副本练度；搜索内部按副本拆成不同编号。
+  // 编队锁定的格子用这次锁定的编号，其余按练度和突破找回同一种副本（inventory.js 的 internal）。
+  const internal = ctx.inv.internal(entry.layout);
+  // 助战礼装满不满破：结果里存的；没存时按编队助战格锁定的礼装填的突破（SPEC 第 10 节 2026-12-11）
+  const supportMlb = entry.supportMlb ?? lockedSupportMlb(ctx.s.cells, q.kind === 'grand' ? 2 : 1);
+  const prepared = prepareSupport(ctx.data, { ...ctx.s, cells: internal, supportMlb });
   const built = buildInput(prepared.data, prepared.settings, rq);
   if (built.error) throw Error(built.error);
   const inp = built.inp;
@@ -93,7 +82,9 @@ export function rearAlternatives({ entry, quest, account, settings, data, locks 
       slot.svt = entry.support;
       const grandQuest = q.kind === 'grand';
       const allowed = data.servants.filter((sv) => svtAllowed(q, sv, rq) && (!locks.supportIds || locks.supportIds.includes(sv.id)));
-      const cfg = createSupportConfig(locks, { grandQuest, supports: allowed, data, supportSlots: grandQuest ? 2 : 1 });
+      // 助战格锁定的礼装按填的突破，谁来借都一样（supportConfig.js 的 supportCeStats）
+      const slots = grandQuest ? 2 : 1;
+      const cfg = createSupportConfig({ ...locks, ...supportCeLocks(ctx.s.cells, slots) }, { grandQuest, supports: allowed, data, supportSlots: slots });
       // 新实战计算的结果后排助战不指定是哪一位（只看礼装，SPEC 第 10 节 2026-12-10）：这时不列“换成别的助战”
       const mlb = entry.support == null ? null : cfg.profile(entry.support).ceMlb;
       slot.svtAlts = mlb == null || (lock?.kind === 'support' && locks.supportIds?.length === 1) ? [] : allowed.map((sv) => sv.id)

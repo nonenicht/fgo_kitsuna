@@ -67,6 +67,13 @@ footer { margin-top: 24px; }
 .cell-body { display: flex; flex-direction: column; gap: 4px; }
 .cell .slot { text-align: left; font-size: 12px; padding: 2px 6px; }
 .cell label.small { display: flex; flex-direction: column; }
+/* 锁定礼装的突破和等级（team.jsx 的 CEStatsField），格子窄，排紧一点 */
+.ce-stats { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.ce-stats .row.gap.wrap { margin: 0; gap: 4px 6px; }
+.ce-stats label { display: inline-flex; align-items: center; gap: 3px; }
+.ce-stats input[type=number] { width: 4.5em; }
+.ce-stats select, .ce-stats button, .ce-stats input { font-size: 12px; padding: 1px 4px; }
+.ce-stats > select { max-width: 100%; align-self: flex-start; }
 .form-note { font-size: 12px; background: #fff; border: 1px solid #f0d48a; border-radius: 4px; padding: 1px 6px; align-self: flex-start; }
 .face { border-radius: 6px; background: #dde2ee; flex: none; object-fit: cover; }
 
@@ -356,6 +363,13 @@ details.plan[open] > .plan-head::before { content: '▾'; }
 .battle-output details.between { margin: 6px 0 6px 28px; padding: 6px 12px; border: none; border-left: 3px solid #c9d3ee; background: #f6f8fd; border-radius: 6px; }
 .battle-output details.between > summary { font-weight: 600; color: var(--muted); font-size: 13px; }
 .battle-output details.between details.plan { background: #fff; }
+/* 备选榜的手动核验（SPEC 第 10 节 2026-12-11）：每行下面一行按钮和进度；核验通过、没进榜的结果卡缩进显示 */
+.backup-list { padding-left: 18px; }
+.backup-row { margin: 4px 0; }
+.backup-row > .row { margin-top: 2px; }
+.backup-row > p { margin: 2px 0 0; }
+.backup-extra { margin: 6px 0 6px 28px; padding: 6px 12px; border-left: 3px solid #9fd3b0; background: #f3faf5; border-radius: 6px; }
+.backup-extra details.plan { background: #fff; }
 
 /* ---- 选关卡：单阶段的整行可点，活动名带日文（SPEC 第 10 节 2026-12-07） ---- */
 .quest-row.pickable { cursor: pointer; }
@@ -386,6 +400,8 @@ details.plan[open] > .plan-head::before { content: '▾'; }
 .prf-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
 .prf-row { display: flex; align-items: center; gap: 8px; }
 .prf-row > span { width: 72px; font-size: 13px; }
+.prf-requirement { display: flex; gap: 12px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.prf-requirement meter { width: 140px; }
 .prf-row input[type=range] { flex: 1; }
 .prf-row input[type=number] { width: 80px; }
 .prf button.on { background: var(--accent-soft, #e8eefc); border-color: var(--accent, #3b5bdb); }

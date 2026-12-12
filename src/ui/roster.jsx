@@ -21,14 +21,14 @@ function NumberBox({value,min=0,max=999,step=1,set,optional=false}){
     onBlur={e=>{if(!e.currentTarget.checkValidity())e.currentTarget.reportValidity();D(null);}}
     onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/>;
 }
-export function Roster({data,session,all,account:a}){
+export function Roster({data,session,all,account:a,servantId=null}){
   const p=session.value,edits=all?p.allEdits:p.edits,training=all?p.allTraining:p.training;
   const [tab,T]=useState('sv'),[query,Q]=useState(''),[id,I]=useState(null),[owned,O]=useState(false);
   const [batch,B]=useState('tdLv'),[value,V]=useState(1);
   const list=tab==='sv'?data.servants:tab==='ce'?data.ces:tab==='code'?catalog.codes:catalog.uniforms;
   const inv=tab==='sv'?a.servants:tab==='ce'?a.ces:tab==='code'?a.commandCodes:a.mysticCodes;
   const filtered=list.filter(x=>(!owned||inv?.[x.id])&&[label(x),x.jp,x.mc,x.clsName,...(x.nick??[])].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-  const selected=filtered.find(x=>x.id===id)??filtered[0],key=selected?.id;
+  const selected=servantId!=null?data.servants.find(x=>x.id===servantId):filtered.find(x=>x.id===id)??filtered[0],key=selected?.id;
   const save=changes=>session.edit(old=>edit(old,all,changes));
   const put=(path,v)=>save({[path]:v});
   const reset=path=>Object.hasOwn(edits,path)?<button onClick={()=>put(path,undefined)}>手动 · 还原</button>:null;
@@ -77,7 +77,7 @@ export function Roster({data,session,all,account:a}){
     <p class="small">改了自动保存。<Help>“锁定”：实战计算的培养不能改这一项。
       “上限”：这一骑这一项最多练到多少；和实战计算里的培养上限一起用，取低的那个。留空就只看实战计算里的上限；那里没勾的项目不培养。
       宝具、再临和礼装突破不会被培养改动。绊 15、形态和冠位在各自的页面改。</Help></p>
-    <div class="row gap wrap">{Object.entries({sv:'从者',ce:'概念礼装',code:'账号纹章总数',mc:'御主礼装'}).map(([k,n])=><button class={tab===k?'primary':''} onClick={()=>{T(k);I(null);Q('');}}>{n}</button>)}</div>
+    {servantId==null&&<><div class="row gap wrap">{Object.entries({sv:'从者',ce:'概念礼装',code:'账号纹章总数',mc:'御主礼装'}).map(([k,n])=><button class={tab===k?'primary':''} onClick={()=>{T(k);I(null);Q('');}}>{n}</button>)}</div>
     <div class="row gap wrap">
       <input type="search" placeholder="名字、编号或职阶" value={query} onInput={e=>Q(e.currentTarget.value)}/>
       <label><input type="checkbox" checked={owned} onChange={e=>O(e.currentTarget.checked)}/> 仅持有</label>
@@ -90,6 +90,7 @@ export function Roster({data,session,all,account:a}){
       <button onClick={bulk}>预览数量并应用</button>
       {all&&<button onClick={maxRoster}>手动设为满配假设</button>}
     </details>}
+    </>}
     {selected&&<div key={tab+key}>
       <h3>{label(selected)}</h3>
       {tab==='sv'?<>

@@ -85,3 +85,5 @@
 - `lib/utils/utils.dart`
 - `lib/generated/intl/messages_all.dart`
 - `lib/generated/l10n.dart`
+
+2026-12-11 · 仅在实战覆盖验证的异步作用域内，普通卡的命中回收、掉星及普通卡参与的蓝链充能、绿链掉星在产生时置零。涉及上述 battle.dart、damage.dart。普通 Laplace 重放和其他模式不读取这一配置。

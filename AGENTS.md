@@ -4,7 +4,7 @@
 
 1. [SPEC.md](SPEC.md)：需求和用户做过的**全部决定**。第 0 节是开发规则，第 4 节是结算规则，第 10 节是用户的回答和补充（按日期），第 11 节是还没实测的规则。
 2. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：程序结构、数据格式、算法、怎么扩展。
-3. [CHANGELOG.md](CHANGELOG.md)：每个版本改了什么。
+3. [README.md 的“更新记录”](README.md#更新记录)：每个正式发布版改了什么。
 
 ## 必须遵守
 
@@ -28,7 +28,7 @@ npx vite build              构建网页版
 node scripts/build-client.mjs   打包桌面版到 release/Kitsuna/（网页数据目录用 KITSUNA_SITE_DATA_DIR，见 ARCHITECTURE 第 20 节）
 ```
 
-发版：见 docs/ARCHITECTURE.md 第 12 节（改 package.json 版本 → 更新 CHANGELOG → 推送 → 打 `v` 标签）。
+发版：见 docs/ARCHITECTURE.md 第 12 节（改 package.json 版本 → 在 README 的“更新记录”最上面写这一版 → 推送 → 打 `v` 标签）。
 
 ## 容易踩的坑
 

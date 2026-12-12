@@ -17,20 +17,56 @@ const jp={region:'jp',name:'JP',secret:'DO NOT KEEP',servants:{
   craftEssences:{2:{status:2,lv:60,limitCount:4}},cmdCodes:{[catalog.codes[0].no]:{status:2,count:3}},mysticCodes:{1:9}};
 const sample=()=>candidates(data,JSON.stringify({users:[jp,{region:'NA'},{name:'unknown'}]}))[0];
 describe('JP profile projections',()=>{
-  it('keeps appearances and explicit CE copy slots scoped to the active profile',()=>{
+  it('keeps appearances scoped to the active profile and turns old copy slots into entered CE stats',()=>{
     const base=sample();
     base.ces[300]={count:2,lv:80,limitCount:4,copies:[{lv:20,limitCount:0},{lv:80,limitCount:4}]};
+    // 旧设置：选过账号里的第几张副本（copyIndex）
     const cells=[{kind:'own',id:100,ces:[300],copyIndex:[1]},{kind:'own',id:200,ces:[300],copyIndex:[0]}];
     const p=settingsPatch({...newProfile(),base},data,false,{cells,costumes:[123],battleForms:{100:123}});
-    const {a,s}=effective(p,data);
+    const {s}=effective(p,data);
     expect(s.costumes).toEqual([123]);
     expect(s.battleForms[100]).toBe(123);
     const fresh=effective(newProfile(),data).s;
     expect(fresh.costumes??[]).toEqual([]);
     expect(fresh.battleForms??{}).toEqual({});
+    // 读的时候换成那张副本的突破和等级，copyIndex 去掉；资料版本不变
+    expect(s.cells.slice(0,2)).toEqual([
+      {kind:'own',id:100,ces:[300],ceStats:[{limitCount:4,lv:80},null]},
+      {kind:'own',id:200,ces:[300],ceStats:[{limitCount:0,lv:20},null]},
+    ]);
+    expect(s.cells.some(c=>c&&'copyIndex' in c)).toBe(false);
+    expect(p.version).toBe(1);
+    // 存着的设置不动：只在读的时候换
+    expect(p.settings.cells[0].copyIndex).toEqual([1]);
+    // 改编队（函数式更新拿到的是换好的格子）后存成新格式
+    const q=settingsPatch(p,data,false,o=>({cells:o.cells.map((c,i)=>i===1?{...c,form:0}:c)}));
+    expect(q.settings.cells[0]).toEqual({kind:'own',id:100,ces:[300],ceStats:[{limitCount:4,lv:80},null]});
+    expect(q.settings.cells[1]).toMatchObject({ceStats:[{limitCount:0,lv:20},null],form:0});
+  });
+  it('leaves old locks without a usable copy empty so the user must fill them',()=>{
+    const base=sample();
+    base.ces[300]={count:1,lv:60,limitCount:4,copies:[{lv:60,limitCount:4}]};
+    const cells=[
+      {kind:'own',id:100,ces:[300],copyIndex:[3]}, // 副本已经不在了
+      {kind:'own',id:200,ces:[300]}, // 从没选过副本
+      {kind:'own',id:100,ces:['auto'],copyIndex:[0]}, // 不是礼装编号
+      {kind:'support',ces:[300,'auto'],ceStats:[{limitCount:2,lv:40},null]}, // 已经是新格式
+    ];
+    const {s}=effective(settingsPatch({...newProfile(),base},data,false,{cells}),data);
+    expect(s.cells[0]).toEqual({kind:'own',id:100,ces:[300]});
+    expect(s.cells[1]).toEqual({kind:'own',id:200,ces:[300]});
+    expect(s.cells[2]).toEqual({kind:'own',id:100,ces:['auto']});
+    expect(s.cells[3]).toEqual(cells[3]);
+  });
+  it('gives two locks of the same CE their own entered values in the inventory',()=>{
+    const base=sample();
+    base.ces[300]={count:2,lv:80,limitCount:4,copies:[{lv:20,limitCount:0},{lv:80,limitCount:4}]};
+    const cells=[{kind:'own',id:100,ces:[300],copyIndex:[1]},{kind:'own',id:200,ces:[300],copyIndex:[1]}];
+    const {a,s}=effective(settingsPatch({...newProfile(),base},data,false,{cells}),data);
+    // 两格选过同一张副本：都换成那张的值，不再报错
+    expect(s.cells.slice(0,2).map(c=>c.ceStats[0])).toEqual([{limitCount:4,lv:80},{limitCount:4,lv:80}]);
     const inv=inventory(data,a,s);
-    expect(inv.settings.cells.map(c=>inv.builds.get(c.ces[0]).lv)).toEqual([80,20]);
-    expect(()=>inventory(data,a,{...s,cells:[cells[0],{...cells[1],copyIndex:[1]}]})).toThrow();
+    expect(inv.settings.cells.slice(0,2).map(c=>inv.builds.get(c.ces[0])).map(b=>[b.lv,b.limitBreak])).toEqual([[80,true],[80,true]]);
   });
   it('takes only explicitly owned current values, maps collection numbers and ignores secrets',async()=>{
     const a=sample();

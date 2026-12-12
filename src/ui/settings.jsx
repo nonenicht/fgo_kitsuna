@@ -1,3 +1,5 @@
+import {Roster} from './roster.jsx';
+import {Modal} from './common.jsx';
 import { useState } from 'preact/hooks';
 import { ServantList, ServantPickerModal, Face, svtName, CEName, ceEffectText, className } from './common.jsx';
 import { isOwnedSvt, isOwnedCE, questCategory, svtAllowed, classTraitOf } from '../core/input.js';
@@ -8,7 +10,8 @@ import { TierEditor } from './tier-editor.jsx';
 
 // ---------------------------------------------------------------- 持有从者、绊15、形态
 
-export function ServantSettings({ data, s, update }) {
+export function ServantSettings({ data, s, update, session, account, all }) {
+  const [editing,setEditing]=useState(null);
   const setMap = (key, id, v) => update((o) => { const m = { ...o[key] }; if (v === undefined) delete m[id]; else m[id] = v; return { [key]: m }; });
   const allIds = data.servants.map((x) => x.id);
   return (
@@ -20,11 +23,15 @@ export function ServantSettings({ data, s, update }) {
         <button onClick={() => update({ ownedSvt: Object.fromEntries(allIds.map((id) => [id, false])) })}>全部设为没有</button>
         <label><input type="checkbox" checked={s.allowB15} onChange={(e) => update({ allowB15: e.currentTarget.checked })} /> 允许程序往队里加绊15从者</label>
       </div>
+      {editing!=null&&session&&<Modal wide title="编辑当前练度" onClose={()=>setEditing(null)}>
+        <Roster data={data} session={session} account={account} all={all} servantId={editing}/>
+      </Modal>}
       <ServantList servants={data.servants}
         isSelected={(id) => isOwnedSvt(s, id)}
         onToggle={(id) => setMap('ownedSvt', id, isOwnedSvt(s, id) ? false : undefined)}
         extra={(sv) => (
           <span class="row gap">
+            {session&&account?.servants?.[sv.id]&&<button type="button" onClick={()=>setEditing(sv.id)}>编辑当前练度</button>}
             <select value={s.bond15[sv.id] ?? 0} onChange={(e) => setMap('bond15', sv.id, +e.currentTarget.value || undefined)} title="绊15">
               <option value="0">未绊15</option>
               <option value="1">绊15·已到上限</option>
@@ -50,7 +57,7 @@ export function CESettings({ data, s, update }) {
   const friend = new Set(s.friendCEs);
   return (
     <div>
-      <p class="small">羁绊礼装由程序从数据里自动识别，登录后按账号的持有算。<Help>不收活动限定的效果。这一页切换的是这种礼装的满破状态；取消满破会清掉这种礼装所有的满破标记。不同副本请到账号页逐张改。</Help></p>
+      <p class="small">羁绊礼装由程序从数据里自动识别，登录后按账号的持有算。<Help>不收活动限定的效果。这一页切换的是这种礼装的满破状态；取消满破会清掉这种礼装所有的满破标记。不同副本请到账号页逐张改。编队里锁定的礼装按格子里填的突破算，不看这一页。</Help></p>
       <div class="row gap wrap">
         <label>助战礼装来源
           <select value={s.supportMode} onChange={(e) => update({ supportMode: e.currentTarget.value })}>

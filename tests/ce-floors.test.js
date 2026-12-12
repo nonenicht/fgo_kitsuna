@@ -51,20 +51,21 @@ const account = {
 };
 const atk = (id) => ATK[id] ?? null;
 const quest = { id: 91, phase: 1, proveHands: true, battleOptions: { coverage: 100 } };
-const own = (id, ce) => ({ kind: 'own', id, form: 0, ces: [ce, null], ceBuilds: [ce == null ? null : { id: ce, lv: 100, limitBreak: true }, null] });
-const build = (c) => applyBattleBoards(engineServant(account, c.id, baseData, { ce: c.ces[0] == null ? undefined : { id: c.ces[0], lv: 100, limitBreak: true } }), false, quest.battleOptions);
+// b：这一格保存的礼装副本（编队锁定的礼装是锁定副本），不给就是账号里满破 100 级的那张
+const own = (id, ce, b) => ({ kind: 'own', id, form: 0, ces: [ce, null], ceBuilds: [ce == null ? null : b ?? { id: ce, lv: 100, limitBreak: true }, null] });
+const build = (c) => applyBattleBoards(engineServant(account, c.id, baseData, { ce: c.ces[0] == null ? undefined : { ...c.ceBuilds[0] } }), false, quest.battleOptions);
 const strategy = { model: 'simple-1', program: {} };
 const pass = { ok: true, status: 'pass', kind: 'byHand', proofModel: 'hands-v1', replayVerified: true, strategy, coveragePercent: 100, coverageFraction: ['1', '1'] };
 
 // need：假引擎要求第几位前排礼装攻击力 ≥ 1000；init：原结果五位己方的礼装；capped：账号里羁绊已满（绊 15 到上限）的从者；
 // atkOf：礼装攻击力；data：换一组礼装效果
-async function run(cells, { need = 0, init = [42, 43, 47, 45, null], capped = [], atkOf = atk, data = baseData } = {}) {
+async function run(cells, { need = 0, init = [42, 43, 47, 45, null], capped = [], atkOf = atk, data = baseData, builds = {} } = {}) {
   const atk = atkOf;
   // 搜索的绊 15 来自账号的羁绊数据（searchSettings），求值器用同样的设置
   const acc = { ...account, bond: Object.fromEntries(capped.map((id) => [id, { rank: 15, max: 15 }])) };
   const bond15 = Object.fromEntries(capped.map((id) => [id, 1]));
   const settings = { ...DEFAULT_SETTINGS, questId: 91, mode: 'team', supportMode: 'list', friendCEs: [], cells, bond15 };
-  const layout = [...init.map((ce, i) => own(i + 1, ce)), { kind: 'support', ces: [null] }];
+  const layout = [...init.map((ce, i) => own(i + 1, ce, builds[i])), { kind: 'support', ces: [null] }];
   const currentTeam = [...layout.slice(0, 3).map(build), null, null, null];
   const inp = buildInput(data, { ...settings, account: acc, cells: [null, null, null, null, null, null] }, null).inp;
   const value = (l) => evaluateLayout(inp, { cells: l });
@@ -144,5 +145,83 @@ describe('前排礼装攻击力下限和按下限分配礼装', () => {
     expect(value(r.best.layout.map((c) => c && (c.kind === 'own' ? own(c.id, c.ces[0]) : c))).value).toBe(r.best.bond);
     const wearer = r.best.layout.find((c) => c?.kind === 'own' && c.ces[0] === 48);
     expect([1, 4, 5, 6]).toContain(wearer?.id);
+  });
+});
+
+// 锁定礼装（SPEC 第 10 节 2026-12-11）：锁定的礼装按格子里填的突破和等级，和账号无关；账号里有同名的就占用一张
+describe('前排礼装攻击力：锁定礼装按填的值', () => {
+  it('账号里没有的礼装也能锁：锁定的那位不动，分配结果和暴力穷举一样', async () => {
+    const data = { ...baseData, ces: [...baseData.ces, { id: 49, cost: 1, bond: { base: pt(120), mlb: pt(120) } }] };
+    const lockedBuild = { id: 49, lv: 100, limitCount: 4, limitBreak: true, locked: true };
+    const cells = [null, { kind: 'own', id: 2, ces: [49, null], ceStats: [{ limitCount: 4, lv: 100 }, null] }, null, null, null, null];
+    const { r, seen, brute, value } = await run(cells, { data, init: [42, 49, 47, 45, null], builds: { 1: lockedBuild } });
+    expect(r.floors.find((f) => f.index === 1).kind).toBe('locked');
+    expect(seen.every((t) => t[1] === 49)).toBe(true);
+    expect(r.best.layout[1].ces[0]).toBe(49);
+    expect(r.best.layout[1].ceBuilds[0]).toEqual(lockedBuild);
+    expect(r.best.bond).toBe(brute);
+    expect(value(r.best.layout.map((c) => c && (c.kind === 'own' ? own(c.id, c.ces[0]) : c))).value).toBe(r.best.bond);
+    expect(r.best.ceTraining).toEqual([]);
+  });
+  it('锁定占用了账号里唯一的那张：别人不能再戴，下限和分配都只用剩下的', async () => {
+    const lockedBuild = { id: 42, lv: 100, limitCount: 4, limitBreak: true, locked: true };
+    const cells = [null, { kind: 'own', id: 2, ces: [42, null], ceStats: [{ limitCount: 4, lv: 100 }, null] }, null, null, null, null];
+    const { r, seen, brute } = await run(cells, { init: [43, 42, 47, 45, null], builds: { 1: lockedBuild } });
+    // 第 1 位要 1000 以上，42 被锁定占用了，只剩 43
+    expect(r.floors.find((f) => f.index === 0).floor).toBe(1000);
+    expect(seen.every((t) => t[1] === 42 && t[0] !== 42)).toBe(true);
+    expect(r.best.layout.filter((c) => c?.kind === 'own' && c.ces[0] === 42).map((c) => c.id)).toEqual([2]);
+    expect(r.best.layout[0].ces[0]).toBe(43);
+    expect(r.best.bond).toBe(brute);
+  });
+});
+
+// 新实战计算（SPEC 第 10 节 2026-12-11）：培养面板勾了“礼装等级 · 允许升级”，没锁定的礼装按账号那张的突破能升到的最高等级上场，
+// 前排礼装攻击力的候选、试的队伍、最后的队伍都按这个等级；要升的列进 ceTraining。旧算法、不勾都按账号的等级。
+describe('前排礼装攻击力：新实战计算按上场等级', () => {
+  // 礼装攻击力和等级成正比（满级是表里的值）
+  const atkLv = (id, lv) => (ATK[id] == null ? null : Math.floor((ATK[id] * (lv ?? 1)) / 100));
+  const data = { ...baseData, ces: baseData.ces.map((c) => ({ ...c, r: 5 })) };
+  const acc = { ...account, ces: Object.fromEntries(Object.keys(CES).map((id) => [id, { count: 1, lv: 60, limitCount: 4, copies: [{ lv: 60, limitCount: 4 }] }])) };
+  const route = { proof: 'cards-v2', ok: true, level: 'np', fixedWeakHand: true,
+    turns: [{ skills: [], attack: { target: 0, cards: [{ svt: 0, np: true }] } }], waves: [{ level: 'np' }] };
+  async function practical(raise) {
+    const settings = { ...DEFAULT_SETTINGS, questId: 91, mode: 'team', supportMode: 'list', friendCEs: [], cells: [null, null, null, null, null, null],
+      training: raise ? { limits: { ce: true } } : {} };
+    const copy = (ce) => ({ id: ce, lv: 60, limitCount: 4, limitBreak: true });
+    const layout = [...[42, 43, 47, 45, null].map((ce, i) => own(i + 1, ce, ce == null ? null : copy(ce))), { kind: 'support', ces: [null] }];
+    const battleTeam = [...layout.slice(0, 3).map((c) => applyBattleBoards(engineServant(acc, c.id, data,
+      { ce: { id: c.ces[0], lv: raise ? 100 : 60, limitBreak: true } }), false, quest.battleOptions)), null, null, null];
+    const currentTeam = battleTeam.map((t) => t && { ...t, ce: { ...t.ce, lv: 60 } });
+    const inp = buildInput(data, { ...settings, cells: [null, null, null, null, null, null] }, null).inp;
+    const entry = { layout, currentTeam, battleTeam, support: null, supFront: false, lowestTier: raise ? 'custom' : 'current',
+      scoreDetails: { value: evaluateLayout(inp, { cells: layout }).value },
+      verification: { kind: 'practical', fixedPlan: { critAll: 42, waves: [], fixedTurns: [] },
+        request: { quest: { id: 91, phase: 1 }, team: battleTeam, mysticCode: null, options: {} } } };
+    const seen = [];
+    const engine = { async request(q) {
+      expect(q.mode).toBe('planCheck');
+      seen.push(q.team.map((x) => x?.ce ?? null));
+      return { ok: true, plan: (atkLv(q.team[0]?.ce?.id, q.team[0]?.ce?.lv) ?? 0) >= 1000 ? route : { fixedWeakHand: true, ok: false, reason: '不够' } };
+    } };
+    const r = await frontCeFloors({ entry, quest: { id: 91, phase: 1 }, settings, account: acc, data, engine, atk: atkLv });
+    return { r, seen };
+  }
+  it('勾了允许升级：按满级 100 试，最后的队伍也是 100 级，列出要从 60 升到 100 的礼装', async () => {
+    const { r, seen } = await practical(true);
+    expect(r.floors.find((f) => f.index === 0).floor).toBe(1000);
+    expect(seen.flat().filter(Boolean).every((ce) => ce.lv === 100)).toBe(true);
+    expect(r.best).toBeTruthy();
+    expect(r.best.team.slice(0, 3).filter((t) => t.ce).every((t) => t.ce.lv === 100)).toBe(true);
+    const worn = [0, 1, 2].filter((i) => r.best.layout[i].ces[0] != null);
+    expect(r.best.ceTraining).toEqual(worn.map((i) => ({ index: i, ceId: r.best.layout[i].ces[0], from: 60, to: 100 })));
+    expect(r.best.hint).toBeTruthy();
+  });
+  it('不勾：按账号的 60 级试，没有要升的礼装', async () => {
+    const { r, seen } = await practical(false);
+    // 60 级时 42 是 1200、43 是 600：第 1 位的下限就是现在的 1200
+    expect(r.floors.find((f) => f.index === 0).floor).toBe(1200);
+    expect(seen.flat().filter(Boolean).every((ce) => ce.lv === 60)).toBe(true);
+    expect(r.best.ceTraining).toEqual([]);
   });
 });

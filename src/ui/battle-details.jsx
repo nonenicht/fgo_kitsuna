@@ -13,31 +13,18 @@ export function Equipment({data,account,s,update,disabled,eventId=null}){
   const rows=data.ces.filter(c=>account?.ces?.[c.id]?.count>0).sort((a,b)=>Number(eventBonus(b,eventId))-Number(eventBonus(a,eventId)));
   const text=c=>[c.cn,c.jp,c.id,c.no].join(' ').toLowerCase();
   return <details class="fold">
-    <summary>参战礼装与副本<span class="fold-note">{selected.length ? '另选 ' + selected.length + ' 种' : '只用羁绊礼装'}</span></summary>
+    <summary>参战礼装<span class="fold-note">{selected.length ? '另选 ' + selected.length + ' 种' : '只用羁绊礼装'}</span></summary>
     <p class="small">勾选的战斗礼装也可以给前排用。<Help>默认只用羁绊礼装。这里可以加入任何持有的战斗礼装给前排选；后排自动补的仍按原来的礼装池。
-      在编队里锁定了礼装后，可以在下面指定用哪一张副本。只有记录了等级和突破的副本才能分开用。</Help></p>
+      这里的礼装按账号里记录的每一张分别用，等级按培养面板的“礼装等级”算。编队里锁定的礼装按格子里填的突破和等级算，不看这里；账号里有同名礼装时，锁定会占用其中一张。</Help></p>
     <input placeholder="搜索礼装名称或编号" value={q} onInput={e=>setQ(e.currentTarget.value.toLowerCase())}/>
     <div style={{maxHeight:'18rem',overflow:'auto'}}>
       {rows.filter(c=>text(c).includes(q)).map(c=><div key={c.id}><label>
         <input type="checkbox" disabled={disabled} checked={selected.includes(c.id)}
           onChange={e=>update({battleCEs:e.currentTarget.checked?[...selected,c.id]:selected.filter(id=>id!==c.id)})}/>
-        {c.cn||c.jp}{eventBonus(c,eventId)&&<span class="chip ok ev-tag">本活动加成</span>} · 可区分副本 {account.ces[c.id].copies?.length||1}
+        {c.cn||c.jp}{eventBonus(c,eventId)&&<span class="chip ok ev-tag">本活动加成</span>} · 持有 {account.ces[c.id].copies?.length||1} 张
       </label></div>)}
     </div>
     <button disabled={disabled} onClick={()=>update({battleCEs:[]})}>清空额外候选</button>
-    {s.cells.map((c,i)=>c?.kind==='own'&&c.ces?.map((id,k)=>{
-      const copies=account?.ces?.[id]?.copies;
-      if(!copies?.length)return null;
-      return <div><label>{i+1} 号位 · 第 {k+1} 张礼装
-        <select disabled={disabled} value={c.copyIndex?.[k]??''} onChange={e=>{
-          const idx=e.currentTarget.value,copyIndex=[...(c.copyIndex??[])];
-          copyIndex[k]=idx===''?null:+idx;
-          update({cells:s.cells.map((v,j)=>i===j?{...v,copyIndex}:v)});
-        }}>
-          <option value="">按库存顺序</option>
-          {copies.map((v,n)=><option value={n}>第 {n+1} 张 · Lv.{v.lv} · 突破 {v.limitCount}</option>)}
-        </select></label></div>;
-    }))}
   </details>;
 }
 function State({s}){

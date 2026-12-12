@@ -16,10 +16,10 @@ describe('己方计算基准（培养面板）', () => {
     const b = benchBuild({ s: { training: { limits: { lv: 90 }, bench: { tdLv: null } } }, id: 1, have });
     expect(b).toMatchObject({ lv: 100, tdLv: 2, skillLvs: [10, 9, 10], atkFou: 3000, cardStrengthens: [0, 0, 0, 0, 500] });
   });
-  it('冠位按账号；逐人调整直接用，不和账号比，也能改冠位', () => {
+  it('逐人培养不能降低现有练度，冠位仍可单独指定', () => {
     expect(benchBuild({ s: {}, id: 1, have, isGrand: true }).grand).toBe(true);
     const b = benchBuild({ s: { benchOverrides: { 1: { lv: 90, tdLv: 1, grand: false } } }, id: 1, have, isGrand: true });
-    expect(b).toMatchObject({ lv: 90, tdLv: 1, limitCount: 4, grand: false });
+    expect(b).toMatchObject({ lv: 100, tdLv: 2, limitCount: 4, grand: false });
   });
   it('账号里没有的用加入时填的配置', () => {
     const b = benchBuild({ s: { tierConfigs: { 9: { lv: 100, tdLv: 3, grand: true } } }, id: 9, have: null });

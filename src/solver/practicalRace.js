@@ -2,7 +2,7 @@
 // 已验证榜与满配试伤名单分开。失败、超时和未尝试均不等于不可行。
 import {setImmediate as yieldLoop} from 'node:timers/promises';
 import {teamStream,planScript} from './questTeams.js';
-import {verified} from './verifiedBond.js';
+import {verified, isCandidate} from './verifiedBond.js';
 import {chargeHint} from './chargeHint.js';
 
 // stopAfter：确认打得过的结果（实际编成照搬通过）凑够这么多个就立刻停（用户 2026-12-10，验证别的关卡时用）。
@@ -16,7 +16,8 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
   // teams 只放找到打法的那几条。以前把每一条安排都留着，群马本列到一万多组时主进程超过 4 GB 崩溃。
   const teams=[],slow=[],fresh=[],again=[],rescue=[],waiting=new Set();
   let rowCount=0;
-  let busy=0,end=Infinity,complete=false,turn=0,groupCount=0,aborted=false;
+  // 时限从开算就计时（seconds 是剩下的秒数），列名单也算在内，到了列名单同样停下（SPEC 第 10 节 2026-12-11）
+  let busy=0,end=performance.now()+seconds*1000,complete=false,groupCount=0,aborted=false;
   const expired=()=>aborted||signal?.aborted===true||performance.now()>=end;
   function wake(){for(const f of waiting)f();waiting.clear()}
   signal?.addEventListener?.('abort',()=>wake(),{once:true});
@@ -37,7 +38,8 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       fresh.sort((a,b)=>compare(b.entries[0],a.entries[0]));feed();wake();
     }
     for(const rows of groups){
-      if(aborted)return;
+      // 点了停止、时间到了或凑够了：列名单立刻停（用户 2026-12-11：“列名单也要停止”）。没列完不算列完，不调 onReady
+      if(expired()){wake();return}
       rowCount+=rows.length;
       // planAllowed：用户在“打法方案”里勾掉的方案不试（SPEC 第 10 节 2026-12-10）
       const entries=rows.filter(x=>x.ok&&!planScript(x).unsupported&&(rules.planAllowed?.(x.plan)??true));
@@ -48,7 +50,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       if(batch.length>=24)publish();
       if(performance.now()-tick>12){await yieldLoop();tick=performance.now()}
     }
-    publish();complete=true;end=performance.now()+seconds*1000;
+    publish();complete=true;
     onReady(rowCount,groupCount);wake();
   }
   function finish(g,why){
@@ -60,31 +62,27 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     if(!g.hit&&why==='exhausted')stats.none++;
     if(g.hit&&why!=='verified')stats.unconfirmed++;
   }
-  // 羁绊上限在后台线程里算。后台有空就一直算：从一开始就按“接下来要试的先后”往下算，
-  // 不等榜上有解。等有了解，已经算出来的组立刻就能剪掉（用户 2026-12-10）。
-  // 同时在算的不超过 FEED 组（比线程数略多，线程不会闲着，也不会把排在很后面的先算了）。
+  // 有榜线后先给将派发的三人组算羁绊，同时预取排在前面的组。首解前不占用算力。
   const feeding=new Set(),FEED=bond.background??0;
-  function feed(){
-    if(!FEED||expired())return;
+  function feed(current){
+    if(!FEED||expired()||!bond.hasLine())return;
     const take=g=>{
       const ids=g.entries[0].ids,key=ids.join('/');
       if(g.done||feeding.has(key)||bond.known(ids))return;
       feeding.add(key);
       bond.ensure(ids).finally(()=>{feeding.delete(key);feed()});
     };
-    for(let i=0;i<again.length&&feeding.size<FEED;i++)take(again[i]);
+    if(current && feeding.size<FEED)take(current);
     for(let i=fresh.length-1;i>=0&&feeding.size<FEED;i--)take(fresh[i]);
+    if(complete&&!fresh.length)for(let i=0;i<again.length&&feeding.size<FEED;i++)take(again[i]);
   }
   async function step(e,g){
     const ids=g.entries[0].ids;
     if(expired())return finish(g,'time');
     if(bond.won(ids))return finish(g,'verified');
-    feed();
-    if(bond.hasLine()&&!bond.known(ids)){
-      // 榜上已经有解，这一组的上限还没算出来：等它（后台在算），不白占引擎
-      stats.boundWaits=(stats.boundWaits??0)+1;await bond.ensure(ids);
-      if(expired())return finish(g,'time');
-    }
+    feed(g);
+    // 后台计算固定三人的真实上界。未完成时继续试打，已知追不上时才剪。
+    if(bond.hasLine()&&!bond.known(ids)&&!FEED)await bond.ensure(ids);
     if(bond.beaten(ids))return finish(g,'bound');
     let job;
     if(g.retry){job=g.retry;g.retry=null}
@@ -95,27 +93,34 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       return finish(g,'exhausted');
     }
     if(!g.started){stats.tried++;g.started=true}
-    const {x,p,m}=job,mc=m?{id:m.id,level:10}:null,team=ids.map(build);
+    const {x,p,m}=job,mc=m?{id:m.id,level:m.level??10}:null,team=ids.map(build);
     const keys=p.waves.map((_,i)=>JSON.stringify([mc,p.waves.slice(0,i+1)]));
     const sig=JSON.stringify([mc,p.waves]); // hints 关闭，spend 与 mcSpend 不参与战斗
     if(!job.original&&!g.deep&&g.seen.has(sig)){stats.same++;return}
     g.seen.add(sig);
     const base={quest,options,team,mysticCode:mc};
-    const common={critAll:options.critAll??42,waves:p.waves,spend:p.spend,mcSpend:p.mcSpend};
+    const common={critFocus:options.critFocus??25,critAll:options.critAll??42,waves:p.waves,spend:p.spend,mcSpend:p.mcSpend};
     async function found(r){
-      if(!verified(r))return false;
-      if(!g.hit){
-        g.hit=true;stats.found++;
-        teams.push(x);
-        x.run={ok:true,level:r.level,mc:m?{id:m.id,name:m.name}:null,invest:r.invest,at:g.entries.indexOf(x)+1,of:g.entries.length,sec:(g.ms+performance.now()-g.since)/1000,turns:r.turns};
-      }
-      onRoute({ids,mc,turns:r.turns,waves:r.waves,level:r.level,coverageModel:'weak-hand-v1'});
-      // 三人组只找一套通过最弱牌的打法，找到就到此为止（用户 2026-12-10）。
-      // 上不上榜由 bond.accept 定：实际编成照搬通过且超得过榜线才上榜，其余另存一份。
+      if(!verified(r) && !isCandidate(r))return false;
       let ranked=false;
-      try{ranked=await bond.accept(ids,r,mc,e.ask,expired,team)}
-      catch(err){warn(err.message)}
-      if(stopAfter&&bond.count()>=stopAfter&&!aborted){stats.stoppedBy='count';aborted=true;wake()}
+      try { ranked=await bond.accept(ids,r,mc,e.ask,expired,team); }
+      catch(err){ warn(err.message); }
+      const route=bond.completedRoute?.(ids) ?? (ranked && verified(r) ? r : null);
+      if(!route){
+        if(bond.manualPending?.(ids)){
+          stats.manual=(stats.manual??0)+1;
+          finish(g,'manual');
+          return true;
+        }
+        return false;
+      }
+      g.hit=true;
+      stats.found++;
+      teams.push(x);
+      x.run={ok:true,level:route.level,mc,invest:r.invest,at:g.entries.indexOf(x)+1,
+        of:g.entries.length,sec:(g.ms+performance.now()-g.since)/1000,turns:route.turns};
+      onRoute({ids,mc,turns:route.turns,waves:route.waves,level:route.level,coverageModel:'cards-v2'});
+      if(stopAfter&&bond.count()>=stopAfter&&!aborted){stats.stoppedBy='count';aborted=true;wake();}
       finish(g,ranked?'verified':'found');
       return true;
     }
@@ -132,28 +137,26 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       else stats.deferredBounds=(stats.deferredBounds??0)+1;
     }
     if(!g.deep&&keys.some(k=>g.known.get(k)===false)){stats.capped++;deferBound();return}
-    const q=await e.ask({...base,mode:'planSearch',plan:{...common,scout,chargeHint:hint,bounds:!g.deep,
+    const q=await e.ask({...base,mode:'planSearch',plan:{...common,scout,chargeHint:hint,proposalOnly:true,bounds:!g.deep,
       ...(g.deep&&{extended:true,maxSims:2400,runSims:600,maxRuns:128,maxInvest:3}),boundKnown:keys.map(k=>g.known.get(k)===true?true:null)}});
     stats.calls++;
-    if(!q.ok){warn(q.error);if(scout||hint)g.retry={...job,original:true};return}
+    // cancelled：停止后宽限期到了被取消（engine.js 的 cancel），按“没试完”算，不算打不过，也不写警告
+    if(!q.ok){if(!q.cancelled)warn(q.error);if(scout||hint)g.retry={...job,original:true};return}
     const r=q.plan;
     stats.reused+=r.reused??0;stats.savedSims+=(r.savedSims??0)+(r.sharedSims??0);
     stats.runs+=r.runs??0;stats.sims+=(r.sims??0)+(r.scoutSims??0)-(r.savedSims??0)-(r.sharedSims??0);
     r.bounds?.forEach((b,i)=>{if(typeof b==='boolean')g.known.set(keys[i],b)});
     if(r.kind==='bound'){stats.bounded++;if(!g.deep)deferBound();return}
     if(await found(r))return;
-    if(r.scouted){g.retry={...job,original:true};return}
+    // 探路那次已经证明过的打法，重跑原顺序只会找回同一条（同样的开法、同样的证明），不再重跑
+    if(r.scouted&&!(scout&&verified(r))){g.retry={...job,original:true};return}
     if(!g.deep&&(r.budget||r.kind==='np'))g.rescues.push(job);
   }
   async function consume(e){
     // e.retired：空闲内存不够时 practicalRun 关掉这个引擎；手上这一步做完就不再接（SPEC 第 10 节 2026-12-10）
     while(!expired()&&!e.retired){
-      turn++;
-      if(bond.pending.length&&(turn%6===0||(!fresh.length&&!again.length&&!rescue.length))){
-        busy++;try{await bond.resume(e.ask)}finally{busy--;wake()}
-        continue;
-      }
-      const g=(turn%9===0&&rescue.shift())||(turn%2===0&&again.shift())||fresh.pop()||again.shift()||rescue.shift();
+      // 每组先获得一次派发；名单生成期间也不插入旧组的重试或深搜。
+      const g=fresh.pop()||(complete&&(again.shift()||rescue.shift()));
       if(!g){
         if(complete&&!busy)return;
         await new Promise(resolve=>waiting.add(resolve));continue;
@@ -178,5 +181,6 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
   try{await finished}
   finally{over=true;aborted=true;wake();if(timer)clearInterval(timer)}
   for(const g of [...fresh,...again,...rescue])finish(g,'time');
+  if(signal?.aborted&&!stats.stoppedBy)stats.stoppedBy='user';
   return {teams,stats,slow,groupCount};
 }

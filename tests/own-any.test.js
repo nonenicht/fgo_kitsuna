@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, buildInput, activeGrand } from '../src/core/input.js'
 import { optimize } from '../src/core/optimizer.js';
 import { applyAccount } from '../src/account/toplogin.js';
 import { jointSearch } from '../src/solver/search.js';
+import { ceLevelCap } from '../src/solver/ceStats.js';
 
 const DATA = new URL('../public/data/data.json', import.meta.url);
 const hasData = existsSync(DATA);
@@ -142,6 +143,27 @@ describe.skipIf(!hasData)('程序选从者、礼装指定的格子：联合搜�
       }, 300000);
     }
   }
+});
+
+// 锁定礼装填了突破和等级（SPEC 第 10 节 2026-12-11）：这一格用锁定副本，占用账号里唯一的那张，羁绊按填的满不满破。
+// 填的和账号那张一样时，排名和原来的暴力穷举一致。
+describe.skipIf(!hasData)('程序选从者的格子：锁定礼装填了突破和等级', () => {
+  it('前排第 2 格：和暴力穷举一致，这一格是锁定副本，别的格子不再戴这张', async () => {
+    const c = makeCase(1), anyIndex = 1;
+    const have = c.account.ces[c.X];
+    const st = { limitCount: have.limitCount, lv: Math.min(have.lv, ceLevelCap(data, c.X, have.limitCount)) };
+    const cells = [null, null, null, null, null, null];
+    cells[anyIndex] = { kind: 'ownAny', ces: [c.X, null], ceStats: [st, null] };
+    const res = await jointSearch({ data, account: c.account, questId: QUEST, engine: engine(c, anyIndex, false), mysticCodes: MCS,
+      topN: 3, tiers: ['current'], budgetMs: 5 * 60 * 1000, settings: { cells }, round1: { supports: 2, mcs: 1 }, proveHands: true, targetScope: 'global' });
+    const bf = brute(c, cells, anyIndex, false, 3);
+    expect(res.tiers.current.results.map((e) => e.bond)).toEqual(bf.map((e) => e.bond));
+    for (const e of res.tiers.current.results) {
+      expect(e.layout[anyIndex].ces[0]).toBe(c.X);
+      expect(e.layout[anyIndex].ceBuilds[0]).toEqual({ id: c.X, ...st, limitBreak: st.limitCount >= 4, locked: true });
+      expect(e.layout.filter((x) => x?.kind === 'own' && x.ces.includes(c.X)).length).toBe(1);
+    }
+  }, 300000);
 });
 
 describe.skipIf(!hasData)('固定前排投影与完整六格枚举对照',()=>{

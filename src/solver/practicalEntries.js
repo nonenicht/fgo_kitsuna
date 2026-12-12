@@ -1,9 +1,4 @@
-// 新实战计算的结果交给原来的结果区（用户 2026-12-10：“你这次算法的替换只是替换了上一次的算法而已，其他是不替换的”）。
-// 羁绊榜上的每一条转成原来结果区（joint.jsx 的 Plan）认得的格式：队伍（六格、实际礼装）、魔术礼装、打法、培养、羁绊明细。
-// 打法按最弱牌规则直接写成简明打法（simple-1 的显示格式，用户 2026-12-10：“新结果的打法……就是我们说的最弱两张牌能够打过，
-// 那就是随便任意任意卡牌能打过呀。虽然不完全是任意卡牌能打过”）：每面固定技能、选敌、宝具；
-// 宝具清场 / 任意指令卡都能补的面普通卡写“任意卡”，要挑卡的面写出要哪位从者哪种颜色的卡。不再让引擎按完整手牌另算。
-// 覆盖率记 100%（用户 2026-12-10：“既然最弱卡牌都能过，那不是本身也就代表是……百分之一百吗？……比他其他情况都比他好，那肯定也是行的”）。
+// 榜单和降配共用引擎输出的选敌、宝具位置和挑牌条件。
 import { engineServant } from '../account/toplogin.js';
 import { trainingChanges } from './training.js';
 
@@ -20,9 +15,9 @@ export function weakHandProgram(plan) {
     const chain = w.chain ?? w.nps.map((np) => ({ np }));
     // 暴击照核对时标出（用户 2026-12-10：打法里认定暴击，就是满足了设定的暴击门槛，本来就必然暴击）
     const crit = (c) => (c.critical ? { critical: true } : {});
-    const cards = chain.map((c) => (c.np != null ? { np: c.np } : w.level === 'pick' ? { svt: c.svt, ...(c.type && { color: c.type }), ...crit(c) } : crit(c)));
+    const cards = chain.map((c) => (c.np != null ? { np: c.np } : w.level === 'pick' && !w.choices ? { svt: c.svt, ...(c.type && { color: c.type }), ...crit(c) } : (w.critAll === false ? {} : crit(c))));
     while (cards.length < 3) cards.push({});
-    program[k] = { cards: cards.slice(0, 3), enemy: w.enemyTarget ?? 0 };
+    program[k] = { cards: cards.slice(0, 3), enemy: w.enemyTarget ?? 0, ...(w.skillTarget!=null&&{skillTarget:w.skillTarget}), ...(w.choices&&{choices:w.choices}) };
   }
   return { model: 'simple-1', program };
 }
@@ -36,33 +31,43 @@ export function practicalEntry({ win, data, account, quest }) {
   const layout = win.layout;
   const front = win.team;
   const supAt = layout.slice(0, 3).findIndex((c) => c?.kind === 'support');
+  // 前排三格的礼装是不是编队里锁定的（verifiedBond.js 的 ceLock）。旧结果没有这一项，都当锁定（不动礼装，和以前一样）
+  const ceLocked = Array.isArray(win.ceLocked) ? win.ceLocked.slice(0, 3) : [true, true, true];
   // 账号现有练度：出击配置里只把培养项（等级、技能、追加技能、芙芙、单卡强化、纹章）换回账号的，
-  // 宝具等级、冠位、礼装、外观照出击时（按计算基准，用户 2026-12-10）。用来列出“需要培养”的改动，
+  // 宝具等级、冠位、外观照出击时（按计算基准，用户 2026-12-10）。用来列出“需要培养”的改动，
   // 也是精细降配往下降的底（降配只降培养项）。
+  // 没锁定的己方礼装：出击时可能按能升到的最高等级算（ceStats.js 的 ceUseLevel），这里换回账号里那张的等级，
+  // 没升到的就进培养清单（用户 2026-12-11）。账号里没有这位从者时，从者照出击时，礼装照样比。锁定的礼装不动。
   const currentTeam = pad6(front.map((t, i) => {
     const c = layout[i];
     if (c?.kind !== 'own') return t;
     const have = engineServant(account, c.id, data, { activeGrandIds: [] });
-    if (!have) return t;
     const out = structuredClone(t);
-    for (const k of TRAINED) if (have[k] !== undefined) out[k] = structuredClone(have[k]); else delete out[k];
+    if (have) for (const k of TRAINED) if (have[k] !== undefined) out[k] = structuredClone(have[k]); else delete out[k];
+    const copy = c.ceBuilds?.[0];
+    if (ceLocked[i] === false && copy && !copy.locked && out.ce?.id === copy.id && Number.isInteger(copy.lv)) out.ce = { ...out.ce, lv: copy.lv };
     return out;
   }));
   const battleTeam = pad6(front.map((t) => structuredClone(t)));
-  const training = trainingChanges(currentTeam, battleTeam);
+  const ceName = (id) => { const x = data.ces?.find((e) => e.id === id); return x ? x.cn || x.jp : '#' + id; };
+  const training = trainingChanges(currentTeam, battleTeam, { ceName });
   const m = win.mysticCode;
   const mysticCode = m ? { id: m.id, name: data.mysticCodes?.[m.id]?.name ?? String(m.id), level: m.level ?? 10 } : null;
   const plan = win.hintPlan ?? [];
   return {
     key: [win.ids.join('/'), m?.id ?? 0, layout.slice(0, 3).map((c) => c?.ces?.[0] ?? '-').join(',')].join('|'),
-    bond: win.bond, layout, support: win.support ?? null,
+    // score：排名用的分数（特定从者模式下不一定等于 bond）。手动核验通过后，页面按它和榜上的比（用户 2026-12-11）
+    bond: win.bond, ...(Number.isFinite(win.score) && { score: win.score }), layout, support: win.support ?? null,
     supFront: supAt >= 0, supportRole: supAt >= 0 ? 'verifiedFront' : 'rearEquipmentOnly',
     supportBuild: supAt >= 0 ? structuredClone(front[supAt]) : null,
-    mysticCode, currentTeam, battleTeam, scoreDetails: win.scoreDetails ?? null,
+    // 助战礼装满不满破（编队锁了没满破的助战礼装时为 false），后排可换成、前排礼装攻击力按它重算羁绊
+    ...(win.supportMlb && { supportMlb: win.supportMlb.slice() }),
+    ceLocked,
+    mysticCode, refineCodes:win.refineCodes, currentTeam, battleTeam, scoreDetails: win.scoreDetails ?? null,
     lowestTier: training.length ? 'custom' : 'current', training,
     verification: {
-      kind: 'practical', coverageModel: 'weak-hand-v1', level: win.level, plan,
-      strategy: weakHandProgram(plan), coveragePercent: 100,
+      kind: 'practical', coverageModel: win.coverageModel ?? 'weak-hand-v1', level: win.level, plan,
+      strategy: weakHandProgram(plan), coveragePercent: win.coverageModel === 'cards-v2' ? 100 : null,
       // 照搬核对用的固定打法（技能、目标、宝具、指令卡、每面级别）。精细降配照搬它，过不了就算过不了，不重新找打法
       fixedPlan: win.fixedPlan ?? null,
       request: { quest, team: battleTeam, mysticCode: m ? { id: m.id, level: m.level ?? 10 } : null, options: win.options },
@@ -70,5 +75,20 @@ export function practicalEntry({ win, data, account, quest }) {
   };
 }
 
-/** 备选榜只留显示要用的几项（找到打法的那套路线不往页面送） */
-export const backupRow = (x) => ({ ids: x.ids, bond: x.bond ?? null, rank: x.rank ?? null, reason: x.reason, support: x.support ?? null });
+/**
+ * 备选榜给页面的一条。kind（verifiedBond.js 的 rankBoard）：below 打得过、排不进榜；layoutsFailed 基准队伍找到打法、
+ * 实际编成没过；unsupported 这类编成不核对实际编成。jobs / left / tried：实际编成有几种、几种没有确定结论、这次核对了几种。
+ * 只有 layoutsFailed 带路线（route）和已有确定结论的实际编成指纹（done），手动核验时原样送回（用户 2026-12-11）；
+ * 别的不带路线，免得每次刷新榜单都送一大包。
+ */
+/**
+ * 参考打法给页面的一行（practicalRun.js 的 referenceFloor，SPEC 第 10 节 2026-12-11）：三人在组队里的编号、羁绊、
+ * 排名分数、六格编成（和羁绊榜的 layout 一样）、助战是谁、说明。没验证过，不带打法。
+ */
+export const referenceRow = (x) => (x ? { ids: x.ids, bond: x.bond, ...(Number.isFinite(x.score) && { score: x.score }),
+  layout: x.layout, support: x.support ?? null, note: x.note ?? '' } : null);
+
+export const backupRow = (x) => ({ ids: x.ids, bond: x.bond ?? null, rank: x.rank ?? null, reason: x.reason, support: x.support ?? null,
+  kind: x.kind ?? null, ...(x.position && {position:x.position}), ...(Number.isFinite(x.score) && { score: x.score }), mysticCode: x.mysticCode ?? null, scope: x.scope ?? null,
+  ...(x.preview?.length && { preview:x.preview }), ...(x.jobs != null && { jobs: x.jobs }), ...(x.left != null && { left: x.left }), ...(x.tried != null && { tried: x.tried }),
+  ...(x.kind === 'layoutsFailed' && { route: x.route, done: x.done ?? [] }) });

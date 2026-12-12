@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createSupportConfig } from '../src/solver/supportConfig.js';
+import { createSupportConfig, supportCeLocks } from '../src/solver/supportConfig.js';
+import { supportLayouts, prepareSupport, lockedSupportMlb } from '../src/solver/supportLayouts.js';
 import { supportServant } from '../src/solver/tiers.js';
 
 const supports = [{ id: 11, r: 5 }, { id: 12, r: 4 }];
@@ -86,5 +87,66 @@ describe('助战配置', () => {
       expect(() => config({ supportDefaults: profile }, false)).toThrow();
     }
     expect(() => config({ supportCEs: [null, [91]] }, true, 1)).toThrow();
+  });
+});
+
+// 编队助战格锁定的礼装（SPEC 第 10 节 2026-12-11）：按格子里填的突破和等级，谁来借都一样，盖过助战预设
+describe('助战格锁定的礼装', () => {
+  const cell = { kind: 'support', ces: [91, 92], ceStats: [{ limitCount: 2, lv: 60 }, null] };
+  it('从编队取出填的值；没锁礼装、没填、礼装交给程序时没有', () => {
+    expect(supportCeLocks([null, cell], 2)).toEqual({ supportCeStats: [{ id: 91, limitCount: 2, lv: 60 }, null] });
+    expect(supportCeLocks([cell], 1)).toEqual({ supportCeStats: [{ id: 91, limitCount: 2, lv: 60 }] });
+    expect(supportCeLocks([{ ...cell, ces: ['auto', 92] }], 2)).toEqual({});
+    expect(supportCeLocks([{ ...cell, ceStats: undefined }], 2)).toEqual({});
+    expect(supportCeLocks([{ kind: 'own', id: 1, ces: [91], ceStats: [{ limitCount: 4, lv: 100 }] }], 1)).toEqual({});
+    expect(supportCeLocks(undefined)).toEqual({});
+  });
+
+  it('盖过单骑覆盖和默认的礼装等级、满破，第二格照旧；结果里记下，重建一样', () => {
+    const locks = {
+      supportDefaults: { ceLevels: [20, 40], ceMlb: [true, false] },
+      supportOverrides: { 11: { ceLevels: [100], ceMlb: [true] } },
+      ...supportCeLocks([cell], 2),
+    };
+    const c = config(locks);
+    expect(c.active).toBe(true);
+    expect(c.requested.supportCeStats).toEqual([{ id: 91, limitCount: 2, lv: 60 }, null]);
+    for (const id of [11, 12]) {
+      expect(c.profile(id).ceMlb).toEqual([false, false]);
+      expect(c.profile(id).ceLevels).toEqual([60, 40]);
+      expect(c.build(id, { ces: [91, 92] })).toMatchObject({ ce: { id: 91, lv: 60, limitBreak: false }, equip3: { id: 92, lv: 40, limitBreak: false } });
+    }
+    expect(config(JSON.parse(JSON.stringify(c.requested))).build(11, { ces: [91, 92] })).toEqual(c.build(11, { ces: [91, 92] }));
+    // 锁定的格子换了别的礼装是错的
+    expect(() => c.build(11, { ces: [93, 92] })).toThrow(/锁定/);
+    // 满破的锁定
+    const full = config({ supportDefaults: { ceMlb: [false] }, supportCeStats: [{ id: 93, limitCount: 4, lv: 80 }] }, false);
+    expect(full.build(12, { ces: [93] }).ce).toEqual({ id: 93, lv: 80, limitBreak: true });
+  });
+
+  it('羁绊按填的突破：分组和未满破的临时编号都跟着改', () => {
+    const c = config({ supportOverrides: { 11: { ceMlb: [true, true] }, 12: { ceMlb: [true, false] } }, ...supportCeLocks([cell], 2) });
+    const layouts = supportLayouts(c, [11, 12], { cells: [cell] }, { supportSlots: 2, supAuto: [] }, null);
+    expect(layouts.map((l) => [l.ids, l.mlb, l.ces])).toEqual([[[11], [false, true], [91, 92]], [[12], [false, false], [91, 92]]]);
+    expect(lockedSupportMlb([null, cell], 2)).toEqual([false, true]);
+    expect(lockedSupportMlb([null, cell])).toEqual([false]);
+    expect(lockedSupportMlb([{ kind: 'support', ces: [91] }], 1)).toEqual([true]);
+    const bondData = { ces: [{ id: 91, bond: { base: 'b', mlb: 'm' } }, { id: 92 }] };
+    const p = prepareSupport(bondData, { cells: [cell], supportMlb: lockedSupportMlb([cell], 2) });
+    const encoded = p.settings.cells[0].ces;
+    expect(encoded[0]).toBeLessThan(0);
+    expect(encoded[1]).toBe(92);
+    expect(p.data.ces.find((x) => x.id === encoded[0]).bond).toEqual({ base: 'b', mlb: 'b' });
+    expect(p.restore(p.settings.cells)[0].ces).toEqual([91, 92]);
+  });
+
+  it('拒绝无效的锁定值', () => {
+    for (const supportCeStats of [
+      [{ id: 999, limitCount: 4, lv: 1 }], [{ id: 91, limitCount: 5, lv: 1 }], [{ id: 91, limitCount: 4 }],
+      [{ id: 91, limitCount: 4, lv: 101 }], [{ id: 91, limitCount: 4, lv: 1, extra: 1 }], [91], { 0: null },
+      [null, { id: 91, limitCount: 4, lv: 1 }],
+    ]) expect(() => config({ supportCeStats }, false)).toThrow();
+    expect(() => config({ supportCEs: [[92]], supportCeStats: [{ id: 91, limitCount: 4, lv: 1 }] }, false)).toThrow(/候选/);
+    expect(config({ supportCeStats: [null] }, false).requested).toEqual({});
   });
 });

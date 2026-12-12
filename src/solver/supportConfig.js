@@ -1,5 +1,6 @@
 import {codeNames} from './trainingCatalog.js';
 import { supportServant } from './tiers.js';
+import { ceStatsError, lockedCeBuild } from './ceStats.js';
 
 function object(value, path) {
   if (!value || typeof value !== 'object' ||
@@ -42,10 +43,25 @@ function stats(value, path) {
   return structuredClone(value);
 }
 
+/**
+ * 编队助战格锁定的礼装填的突破和等级（SPEC 第 10 节 2026-12-11），给 createSupportConfig 的 supportCeStats 用。
+ * 每格 { id, limitCount, lv } 或 null；没有锁定礼装时返回 {}。
+ */
+export function supportCeLocks(cells, supportSlots = 1) {
+  const cell = cells?.find((c) => c?.kind === 'support');
+  const stats = Array.from({ length: supportSlots }, (_, k) => {
+    const b = lockedCeBuild(cell, k);
+    return b ? { id: b.id, limitCount: b.limitCount, lv: b.lv } : null;
+  });
+  return stats.some(Boolean) ? { supportCeStats: stats } : {};
+}
+
 // 只解释助战练度和礼装候选。位置与身份锁由 bindCells 处理。
+// supportCeStats：助战格锁定的礼装填的突破和等级（supportCeLocks）。填多少按多少算，所有候选助战都一样，
+// 盖过 supportDefaults / supportOverrides 里这一格的礼装等级和满破设置。
 export function createSupportConfig(locks = {}, { grandQuest, supports, data, supportSlots = grandQuest ? 2 : 1 }) {
   integer(supportSlots, '助战礼装格数', 1, grandQuest ? 2 : 1);
-  const known = new Set(['supportRow', 'supportSlot', 'supportIds', 'supportDefaults', 'supportOverrides', 'supportCEs']);
+  const known = new Set(['supportRow', 'supportSlot', 'supportIds', 'supportDefaults', 'supportOverrides', 'supportCEs', 'supportCeStats']);
   for (const key of Object.keys(locks)) {
     if (key.startsWith('support') && !known.has(key)) throw Error(`未知助战设置 ${key}`);
   }
@@ -62,6 +78,24 @@ export function createSupportConfig(locks = {}, { grandQuest, supports, data, su
       ids === null ? null : [...new Set(array(ids, path, 1, Number.MAX_SAFE_INTEGER, checkedCE))]);
     Object.assign(ceOptions, options);
     if (ceOptions.some(Boolean)) requested.supportCEs = structuredClone(ceOptions);
+  }
+  const ceStats = slots(null);
+  if (locks.supportCeStats !== undefined) {
+    const list = array(locks.supportCeStats, 'supportCeStats', 0, supportSlots, (st, path) => {
+      if (st === null) return null;
+      for (const key of Object.keys(object(st, path))) {
+        if (!['id', 'limitCount', 'lv'].includes(key)) throw Error(`${path} 未知字段 ${key}`);
+      }
+      const id = checkedCE(st.id, path + '.id');
+      const why = ceStatsError(data, id, st);
+      if (why) throw Error(`${path} 助战锁定的礼装：${why}`);
+      return { id, limitCount: st.limitCount, lv: st.lv };
+    });
+    Object.assign(ceStats, list);
+    ceStats.forEach((st, k) => {
+      if (st && ceOptions[k] && !ceOptions[k].includes(st.id)) throw Error(`助战第 ${k + 1} 格锁定的礼装 ${st.id} 不在候选内`);
+    });
+    if (ceStats.some(Boolean)) requested.supportCeStats = structuredClone(ceStats);
   }
 
   function parse(input, path) {
@@ -130,12 +164,12 @@ export function createSupportConfig(locks = {}, { grandQuest, supports, data, su
     const preset = supportServant(sv, { grand: grandQuest });
     delete preset.bondCe;
     const patch = overrides[sv.id] ?? {};
-    profiles.set(sv.id, {
-      ...preset, bondMode: 'auto', ...defaults, ...patch,
-      // 只指定第一格时保留第二格的设置。未指定等级时沿用引擎原本的礼装等级。
-      ceLevels: Object.assign(slots(null), defaults.ceLevels, patch.ceLevels),
-      ceMlb: Object.assign(slots(true), defaults.ceMlb, patch.ceMlb),
-    });
+    // 只指定第一格时保留第二格的设置。未指定等级时沿用引擎原本的礼装等级。
+    const ceLevels = Object.assign(slots(null), defaults.ceLevels, patch.ceLevels);
+    const ceMlb = Object.assign(slots(true), defaults.ceMlb, patch.ceMlb);
+    // 编队锁定的助战礼装按填的值，谁来借都一样
+    ceStats.forEach((st, k) => { if (st) { ceLevels[k] = st.lv; ceMlb[k] = st.limitCount >= 4; } });
+    profiles.set(sv.id, { ...preset, bondMode: 'auto', ...defaults, ...patch, ceLevels, ceMlb });
   }
   function profile(id) {
     if (!profiles.has(id)) throw Error(`助战不在候选内 ${id}`);
@@ -149,6 +183,7 @@ export function createSupportConfig(locks = {}, { grandQuest, supports, data, su
       if (i >= supportSlots) throw Error('助战没有此礼装格');
       checkedCE(ce, `助战礼装第 ${i + 1} 格`);
       if (ceOptions[i] && !ceOptions[i].includes(ce)) throw Error(`礼装 ${ce} 不在助战第 ${i + 1} 格候选内`);
+      if (ceStats[i] && ceStats[i].id !== ce) throw Error(`助战第 ${i + 1} 格锁定的是礼装 ${ceStats[i].id}，不是 ${ce}`);
       // 未满破且未知等级时用一级，避免把满级攻击力算进可行解。
       const lv = ceLevels[i] ?? (ceMlb[i] ? null : 1);
       sv[i ? 'equip3' : 'ce'] = { id: ce, limitBreak: ceMlb[i], ...(lv != null && { lv }) };

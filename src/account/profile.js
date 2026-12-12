@@ -1,6 +1,7 @@
 import catalog from './catalog.js';
 import { DEFAULT_SETTINGS } from '../core/input.js';
 import { applyAccount, grandBoardOf } from './toplogin.js';
+import { migrateCopyIndex } from '../solver/ceStats.js';
 
 export const emptyAccount=()=>({kind:'kitsuna-account',v:1,region:'JP',servants:{},ces:{},grands:[],bond:{},mysticCodes:{},classBoards:{},warnings:[]});
 export const newProfile=()=>({version:1,base:emptyAccount(),settings:structuredClone(DEFAULT_SETTINGS),edits:{},allEdits:{},training:{},allTraining:{},favorites:[],presets:[]});
@@ -68,6 +69,9 @@ export function effective(p,data,all=false){
   for(const [id,level] of Object.entries(a.mysticCodes))if(!level)delete a.mysticCodes[id];
   const s=applyAccount({...DEFAULT_SETTINGS,...p.settings},a,data).settings;
   for(const c of data.ces)if(!a.ces[c.id])s.ceMlb[c.id]=w.ce[c.id].copies.some(x=>x.limitCount>=4);
+  // 旧设置里选过的“实战副本”（copyIndex）换成那张的突破和等级（SPEC 第 10 节 2026-12-11）。
+  // 读的时候换，不改资料版本；下次改编队时存成新格式。副本已不在、或没选过副本的旧锁定留空，要用户自己填
+  s.cells=migrateCopyIndex(s.cells,a);
   return {a,s};
 }
 // Convert legacy calculator controls into sparse overrides. No second copy of

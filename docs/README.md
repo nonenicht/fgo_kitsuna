@@ -1,6 +1,6 @@
 # Kitsuna 文档
 
-**当前版本 v0.3.3**（2026-12-11）。各版本的更新见[项目首页](../README.md)和 [CHANGELOG](../CHANGELOG.md)；新实战计算见 [ARCHITECTURE 第 22 节](ARCHITECTURE.md)。多面实战按下面的顺序读：
+**当前版本 v1.0.0**（2026-12-12）。各版本的更新见[项目首页的更新记录](../README.md#更新记录)；新实战计算见 [ARCHITECTURE 第 22 节](ARCHITECTURE.md)。多面实战按下面的顺序读：
 
 1. [三人分批、简化证明与手动复核](math-batch.md)、[简明打法的复核与最优性](math-simple.md)
 2. [review.7 之后的多面搜索](math-review7-update.md)、[review.8 后的多面实战调度](math-review8-update.md)、[跨回合规划](math-temporal.md)
@@ -8,6 +8,8 @@
 4. [单怪普通卡清面、主力提名和覆盖证明](math-card-waves.md)、[次数效果表](card-count-table.md)
 5. [榜首剪枝、复核奖励、续算与普通卡预筛](math-search-feedback.md)（最新，和前面冲突时以这篇为准）
 6. 其他：[桌面版资源估计与最优性边界](math-search-resources.md)、[精确搜索的未决分支](math-proof-recovery.md)、[review.6 数学说明](math-review6.md)
+
+第 2、3 篇讲的旧搜索多面调度在 2026-12-11 删掉了（旧搜索现在只管冠位战和单面本），只供追溯。
 
 [design-card-waves.md](design-card-waves.md) 是只出卡面的早期草案，已由第 4、5 篇取代，只供追溯。
 
@@ -25,7 +27,7 @@
 - [联合搜索、名次、差距和最优性](mathematics.md)
 - [羁绊计分、上界和剪枝反例](math-bond.md)
 - [手牌概率、动态策略和伤害上界](math-hands.md)
-- [程序结构](ARCHITECTURE.md)和[更新记录](../CHANGELOG.md)
+- [程序结构](ARCHITECTURE.md)和[更新记录](../README.md#更新记录)
 
 ## 旧版本
 

@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, buildInput } from '../src/core/input.js';
 import { optimize } from '../src/core/optimizer.js';
+import { evaluateLayout } from '../src/core/bond.js';
 import { applyAccount } from '../src/account/toplogin.js';
 import { jointSearch } from '../src/solver/search.js';
 import { rearAlternatives, rearReplayRequest } from '../src/solver/rearSwaps.js';
@@ -39,6 +40,45 @@ const engine = { rearTeam: true, async request(req) {
     ? { ok: true, status: 'pass', kind: 'npOnly', waves: 1, replayVerified: true, plan: [{ wave: 1, skills: [], nps: [0] }] }
     : { ok: true, status: 'notFound', kind: 'screenOnly' };
 } };
+
+// 编队锁定的礼装（SPEC 第 10 节 2026-12-11）：锁定的格子按这次锁定的副本（填的突破）算回羁绊，不按练度去找账号里的那张。
+// 合成数据，不需要 data.json。
+describe('后排可换成：锁定礼装按填的突破', () => {
+  const pt = (v) => ({ kind: 'pct', v, to: 'pt' });
+  const ids = [1, 2, 3, 4, 5, 6];
+  const sdata = {
+    servants: ids.map((id) => ({ id, cost: 2, r: 5, forms: [{ t: [7], appearances: [{ lc: 0 }] }] })),
+    ces: [{ id: 41, cost: 1, bond: { base: pt(300), mlb: pt(300) } }, { id: 42, cost: 1, bond: { base: pt(100), mlb: pt(200) } },
+      { id: 43, cost: 1, bond: { base: pt(20), mlb: pt(20) } }],
+    quests: [{ id: 91, bond: 1000 }],
+  };
+  const account = {
+    kind: 'kitsuna-account', region: 'JP', bond: {}, classBoards: {}, grands: [], mysticCodes: {},
+    servants: Object.fromEntries(ids.map((svtId) => [svtId, { svtId, limitCount: 4, lv: 90, tdLv: 1, skillLvs: [10, 10, 10],
+      appendLvs: [0, 0, 0, 0, 0], atkFou: 1000, hpFou: 1000, cardStrengthens: [0, 0, 0, 0, 0] }])),
+    ces: Object.fromEntries([41, 42, 43].map((id) => [id, { count: 1, lv: 100, limitCount: 4, copies: [{ lv: 100, limitCount: 4 }] }])),
+  };
+  const quest = { id: 91, phase: 1 };
+  const own = (id, ce, b) => ({ kind: 'own', id, form: 0, ces: [ce, null], ceBuilds: [ce == null ? null : b ?? { id: ce, lv: 100, limitCount: 4, limitBreak: true }, null] });
+  it('锁了突破 2 的礼装：按未满破的效果算回这条结果的羁绊，锁定的格子不列可换成', () => {
+    const locked = { id: 42, lv: 60, limitCount: 2, limitBreak: false, locked: true };
+    const settings = { ...DEFAULT_SETTINGS, questId: 91, mode: 'team', supportMode: 'list', friendCEs: [],
+      cells: [null, null, null, { kind: 'own', id: 4, ces: [42, null], ceStats: [{ limitCount: 2, lv: 60 }, null] }, null, null] };
+    const layout = [own(1, 41), own(2, 43), own(3, null), own(4, 42, locked), own(5, null), { kind: 'support', ces: [null] }];
+    // 对照：原礼装编号，42 按未满破
+    const s0 = { ...applyAccount(structuredClone(DEFAULT_SETTINGS), account, sdata).settings, questId: 91, mode: 'team', supportMode: 'list', friendCEs: [] };
+    const value = (mlb) => evaluateLayout(buildInput(sdata, { ...s0, ceMlb: { ...s0.ceMlb, 42: mlb }, cells: [null, null, null, null, null, null] }).inp, { cells: layout }).value;
+    expect(value(false)).toBeLessThan(value(true));
+    const entry = { layout, support: null, supFront: false, scoreDetails: { value: value(false) } };
+    const rear = rearAlternatives({ entry, quest, account, settings, data: sdata, locks: {} });
+    expect(rear.bond).toBe(value(false));
+    const slot = rear.slots.find((x) => x.index === 3);
+    expect(slot.svtAlts).toEqual([]);
+    expect(slot.ces[0]).toMatchObject({ id: 42, alts: [] });
+    // 按满破的羁绊对不上，要报错
+    expect(() => rearAlternatives({ entry: { ...entry, scoreDetails: { value: value(true) } }, quest, account, settings, data: sdata, locks: {} })).toThrow(/算不回/);
+  });
+});
 
 describe.skipIf(!hasData)('后排可换成', () => {
   it('列出的换法羁绊和原结果完全一样；单一形态、没列出的同池从者换上去羁绊不同或不合法', async () => {

@@ -2034,3 +2034,33 @@ Future<_J> handleHands(TeamVerifier initial, _J req) async {
       e is UnsupportedError ? '未实现的战斗机制' : e is FormatException ? '输入、游标或策略格式异常' : '模拟或重放异常'});
   }
 }
+
+// 实战规划与手牌证明共用同一套卡牌分组、强制手牌与集星判定。
+class PlanDeck {
+  final BattleData b;
+  late final v=TeamVerifier(b,freshBattle:() async=>throw StateError('只读手牌'));
+  late final g=_HandGame(v,_HandRules(options),null);
+  final Map options;
+  PlanDeck(this.b,this.options);
+  List<int>? get forced=>g.forced(v);
+  List<List<int>> get groups=>g.partition(forced??g.full);
+  Set<int> critical(List<int> hand)=>g.crit(v,hand);
+  bool get faces=>g.allowsFaces(v);
+  // 自然发牌时只采用在所有含该卡的五张手牌里都有效的集星。
+  Set<int> guaranteed(){
+    final stars=b.criticalStars.floor();
+    if(stars<g.rules.focus)return {};
+    final scores=g.gather(v,g.full);
+    return {for(final e in scores.entries)
+      if(e.value>0&&scores.values.where((n)=>n>=e.value).length<=stars~/10)e.key};
+  }
+  Set<int> possible()=>g.gather(v,g.full).entries.where((e)=>e.value>0).map((e)=>e.key).toSet();
+  String? npKey(int target,List<int> chain,List<int> crit)=>g.suffixKey(v,{
+    'enemyTarget':target,'cards':[for(final i in chain)if(i<0){'np':-1-i}else{'svt':i~/5,'card':i%5,'critical':crit.contains(i)}]});
+  String continuation(){
+    final d=_ReplayHands._digest(b) as List;
+    d[3]=0;
+    for(final u in (d[8] as List).whereType<List>())u[6]=0;
+    return jsonEncode(d);
+  }
+}

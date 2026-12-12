@@ -18,6 +18,7 @@ export class EnginePool {
   }
 
   async start(count=this.o.workers) {
+    if (this.cancelled) throw Object.assign(new Error('已停止'), { cancelled: true });
     const ready = [];
     for (let k = 0; k < count; k++) {
       // prefix：放在 --serve 前面的参数（测试用 node 跑假引擎时给脚本路径）
@@ -27,6 +28,7 @@ export class EnginePool {
       let resolveReady;
       ready.push(new Promise((r, reject) => {
         resolveReady = r;
+        w.endReady = reject; // cancel() 用：还没就绪就停了，就绪这一步按“已停止”结束
         const fail = (error) => {
           if (this.stopping || w.retiring) return; // 主动关掉的引擎退出不算出错
           this.failure ??= error;
@@ -74,6 +76,7 @@ export class EnginePool {
 
   /** 发一个请求（verify / probe），返回结果 */
   request(req) {
+    if (this.cancelled) return Promise.resolve(cancelledReply());
     if (this.failure) return Promise.reject(this.failure);
     return new Promise((resolve, reject) => {
       this.queue.push({ req: { ...req, id: this.nextId++ }, resolve, reject });
@@ -103,6 +106,7 @@ export class EnginePool {
   }
 
   #pump() {
+    if (this.cancelled) return;
     for (const w of this.workers) {
       if (!w.ready || w.busy || w.retiring || !this.queue.length) continue;
       const job = this.queue.shift();
@@ -123,4 +127,57 @@ export class EnginePool {
       w.proc.kill();
     }
   }
+
+  /**
+   * 取消（用户点停止后宽限期到了，SPEC 第 10 节 2026-12-11）：不等引擎做完。
+   * 在算的、排队的请求一律兑现成 { ok: false, cancelled: true }，绝不拒绝（拒绝会让整次计算变成出错）。
+   * 以后再发请求直接返回已取消；还没就绪的引擎，就绪这一步按“已停止”结束；然后杀掉引擎进程。
+   * 返回被取消的请求个数。stop() 不兑现悬着的请求，停止时直接调它会让等结果的一方永远等下去，所以另写这一个。
+   */
+  cancel() {
+    if (this.cancelled) return 0;
+    this.cancelled = this.stopping = true;
+    let n = 0;
+    for (const w of this.workers) {
+      for (const p of w.pending.values()) {
+        const msg = cancelledReply();
+        p.finish?.(msg);
+        p.resolve(msg);
+        n++;
+      }
+      w.pending.clear();
+      w.busy = null;
+      if (!w.ready) w.endReady?.(Object.assign(new Error('已停止'), { cancelled: true }));
+    }
+    for (const job of this.queue.splice(0)) {
+      job.resolve(cancelledReply());
+      n++;
+    }
+    for (const w of this.workers) {
+      w.proc.stdin.end();
+      w.proc.kill();
+    }
+    this.workers = [];
+    return n;
+  }
+}
+
+const cancelledReply = () => ({ ok: false, cancelled: true, error: '已停止' });
+
+/**
+ * 点停止后给引擎的宽限（用户 2026-12-11：“可以等五秒再放弃”）：signal 中止后等 ms 毫秒，
+ * 还没结束就 pool.cancel()。onWait()：开始等时调一次；onCancel(n)：真的取消了 n 个请求时调。
+ * 返回撤销函数：计算结束时调，免得结束后再去取消。
+ */
+export function cancelAfterStop(pool, signal, { ms = 5000, onWait = () => {}, onCancel = () => {} } = {}) {
+  if (!signal) return () => {};
+  let timer = null, done = false;
+  const go = () => {
+    if (done) return;
+    onWait();
+    timer = setTimeout(() => { timer = null; if (done) return; const n = pool.cancel(); if (n) onCancel(n); }, ms);
+  };
+  if (signal.aborted) go();
+  else signal.addEventListener('abort', go, { once: true });
+  return () => { done = true; if (timer) clearTimeout(timer); signal.removeEventListener?.('abort', go); };
 }

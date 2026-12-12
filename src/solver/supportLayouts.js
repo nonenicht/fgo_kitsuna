@@ -1,4 +1,7 @@
+import { lockedCeBuild } from './ceStats.js';
+
 // 助战身份只在相同的礼装突破条件下共用羁绊上界，战斗仍使用实际身份。
+// 助战格锁定的礼装：config.profile 的 ceMlb 已按格子里填的突破改过（supportConfig.js 的 supportCeStats）。
 export function supportLayouts(config, supports, s, baseInp, locks) {
   const count = baseInp.supportSlots ?? 1;
   const options = config.ceOptions ?? [];
@@ -41,6 +44,13 @@ export function supportLayouts(config, supports, s, baseInp, locks) {
     for (const ces of layouts) result.push({ id: result.length, ids, ces, mlb });
   }
   return result;
+}
+
+// 编队助战格锁定的礼装按格子里填的突破算满不满破（SPEC 第 10 节 2026-12-11），没锁的位按满破。
+// 给 prepareSupport 的 supportMlb；结果里没存 supportMlb 时（后排可换成、前排礼装攻击力）用它补。
+export function lockedSupportMlb(cells, count = 1) {
+  const cell = cells?.find(c => c?.kind === 'support');
+  return Array.from({ length: count }, (_, k) => lockedCeBuild(cell, k)?.limitBreak ?? true);
 }
 
 // 同一张礼装可以同时是己方装备、满破助战装备和未满破助战装备。

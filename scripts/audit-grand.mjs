@@ -64,7 +64,20 @@ try {
     const grandUse = { [key]:quest.activeGrandIds?.[0] };
     Object.assign(settings,{forms:board.source?.forms??{},costLimit:board.source?.costLimit??settings.costLimit});
     const objective = board.objective ?? {mode:'team'};
-    const inv=inventory(data,account,{...settings,cells:Array(6).fill(null)});
+    // 编队锁定的礼装（2026-12-11 起按格子里填的突破和等级建锁定副本）：榜单的 locks.cells 存的是那次计算的锁定副本编号，
+    // 真实编号和填的值在结果的 ceBuilds（locked）里。按原格子顺序重建，锁定副本编号才和 locks.cells 对得上
+    const lockBuild=(i,k)=>{
+      for(const group of [board,...Object.values(board.preferred??{})])for(const tier of TIERS)
+        for(const r of group.tiers?.[tier]?.results??[]){const b=r.layout?.[i]?.ceBuilds?.[k];if(b?.locked)return b;}
+      return null;
+    };
+    const lockCells=(board.locks?.cells??Array(6).fill(null)).map((c,i)=>{
+      if(!c||c.kind==='support')return null;
+      const builds=(c.ces??[]).map((v,k)=>Number.isInteger(v)?lockBuild(i,k):null);
+      if(!builds.some(Boolean))return null;
+      return {...c,ces:(c.ces??[]).map((v,k)=>builds[k]?.id??v),ceStats:builds.map(b=>b&&{limitCount:b.limitCount??(b.limitBreak?4:0),lv:b.lv})};
+    });
+    const inv=inventory(data,account,{...settings,cells:lockCells});
     const base = buildInput(inv.data, { ...inv.settings, ...objective, grandUse, questId: id, questPhase: quest.phase,
       topN: 1, cells: board.locks?.cells ?? Array(6).fill(null) });
     if (base.error || base.phase !== quest.phase) throw Error('关卡输入不匹配');

@@ -1,8 +1,13 @@
+import {ownedCodeIds} from '../solver/refineSelection.js';
 // 新实战计算（普通多面本）在“实战计算”里的设置块（SPEC 第 10 节 2026-12-10）。
 // 候选从者（只对这个关卡）、后排范围、培养面板里多出来的几行、御主礼装、停止条件和速度。助战范围在 joint.jsx 原来的“可借助战”里。
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
+import { SimplePlan } from './simple-plan.jsx';
+import { weakHandProgram } from '../solver/practicalEntries.js';
 import { Field } from './help.jsx';
-import { Modal, ServantList, ServantPickerModal, svtName } from './common.jsx';
+import { recheckOf, recheckRunning, refineRunning, runningRecheck, startRecheck, stopRecheck, useRechecks } from './refine-store.js';
+import { ceLabel, Modal, ServantList, ServantPickerModal, svtName } from './common.jsx';
+import { ceStatsText } from '../solver/ceStats.js';
 import { UnownedConfigModal } from './tier-editor.jsx';
 import { TIER_NAMES, tierLists, normalizeRules } from '../solver/servantTiers.js';
 import { benchExtra, codeChoice, defaultCandidates, questCandidates, rearPool, stopAndSpeed } from '../solver/practicalSettings.js';
@@ -133,7 +138,7 @@ export function BenchExtraRows({ data, s, update, account }) {
     <Field label="冠位" help="按账号：账号里的冠位从者算冠位（引擎加基础加成，+1000 ATK），其余不算。要改某一位，在下面逐人调整里勾或取消“冠位”。">
       <span class="muted small">按账号{grands.size ? '：' + [...grands].map((id) => nameOf(data, id)).join('、') : '（账号里没有冠位从者）'}</span>
     </Field>
-    <Field label="逐人调整" help="直接用这些值，不和账号比。账号里没有的从者在分层或候选从者里加入时填配置。">
+    <Field label="逐人调整" help="逐人培养值以账号现有练度为下限。账号里没有的从者在分层或候选从者里加入时填配置。">
       <span>{Object.keys(over).map((id) => <span class="tier-chip">
         <button class="link" onClick={() => setEdit(+id)}>{nameOf(data, +id)}</button>
         <button class="link" title="去掉逐人调整" onClick={() => { const o = { ...over }; delete o[id]; update({ benchOverrides: o }); }}>×</button></span>)}
@@ -142,7 +147,7 @@ export function BenchExtraRows({ data, s, update, account }) {
     {pick && <ServantPickerModal title="逐人调整（全部从者）" servants={data.servants} onClose={() => setPick(false)} onPick={(id) => setEdit(id)} />}
     {edit != null && <UnownedConfigModal data={data} id={edit}
       initial={over[edit] ?? (account?.servants?.[edit] ? { ...account.servants[edit], grand: grands.has(edit) } : s.tierConfigs?.[edit])}
-      title={'逐人调整：' + nameOf(data, edit) + '（直接用这些值，不和账号比）'} onClose={() => setEdit(null)}
+      title={'逐人调整：' + nameOf(data, edit) + '（逐人培养值以账号现有练度为下限）'} onClose={() => setEdit(null)}
       onSave={(c) => { update({ benchOverrides: { ...over, [edit]: c } }); setEdit(null); }} />}
   </div>;
 }
@@ -150,18 +155,15 @@ export function BenchExtraRows({ data, s, update, account }) {
 export function CodesEditor({ data, s, update, account }) {
   const c = codeChoice(s);
   const save = (patch) => update({ practicalCodes: { ...c, ...patch } });
-  const all = Object.entries(data.mysticCodes ?? {}).map(([id, m]) => ({ id: +id, name: m.cn ?? m.name }));
-  const ownedCode = (id) => account?.mysticCodes?.[id] != null;
-  return <Field label="御主礼装" help="自动：按能力分层挑出关键几件（每种颜色伤害最高、充能最多的，减冷却、全队充能等），开算时确定。自己选：只用勾选的。">
-    <div>
-      <div class="row gap wrap">
-        <label><input type="radio" checked={c.mode === 'auto'} onChange={() => save({ mode: 'auto' })} /> 自动挑关键几件</label>
-        <label><input type="radio" checked={c.mode === 'custom'} onChange={() => save({ mode: 'custom', ids: c.ids.length ? c.ids : [] })} /> 自己选</label>
-        <label><input type="checkbox" checked={c.ownedOnly} onChange={(e) => save({ ownedOnly: e.currentTarget.checked })} /> 只用账号已有的</label>
-      </div>
-      {c.mode === 'custom' && <div class="tier-chips">{all.map((m) => <label class="tier-chip"><input type="checkbox" checked={c.ids.includes(m.id)}
-        onChange={(e) => save({ ids: e.currentTarget.checked ? [...c.ids, m.id] : c.ids.filter((x) => x !== m.id) })} /> {m.name}{account && !ownedCode(m.id) ? '（没有）' : ''}</label>)}</div>}
-    </div>
+  const owned=account?.mysticCodes??{};
+  const all=Object.keys(owned).map(Number).filter(id=>owned[id]>0).sort((a,b)=>a-b);
+  const ids=ownedCodeIds(owned,c);
+  return <Field label="御主礼装" help="默认使用账号已持有的七件重点御主礼装。可以增减勾选，等级沿用账号记录。">
+    <div><div class="row gap wrap"><b>已选 {ids.length} 件 / 持有 {all.length} 件</b>
+      <button type="button" onClick={()=>save({mode:'auto',ids:[],ownedOnly:true})}>恢复默认七件</button></div>
+      <details><summary>选择参与计算的御主礼装</summary><div class="tier-chips">{all.map(id=><label class="tier-chip" key={id}>
+        <input type="checkbox" checked={ids.includes(id)} onChange={e=>save({mode:'custom',ownedOnly:true,ids:e.currentTarget.checked?[...ids,id]:ids.filter(x=>x!==id)})}/>
+        {data.mysticCodes?.[id]?.cn??data.mysticCodes?.[id]?.name??id} Lv.{owned[id]}</label>)}</div></details></div>
   </Field>;
 }
 
@@ -184,13 +186,12 @@ export function StopSpeed({ s, update }) {
   </>;
 }
 
-// 新实战计算的结果（SPEC 第 10 节 2026-12-10）：进度、备选榜、打法方案（勾掉的下次不试）。
-// 羁绊榜每一条用原来的结果区显示（joint.jsx 的 PracticalBoard），这里不再列表。
+// 新实战计算的结果（SPEC 第 10 节 2026-12-10）：进度、打法方案（勾掉的下次不试）。
+// 羁绊榜每一条用原来的结果区显示（joint.jsx 的 PracticalBoard），备选榜在它下面（PracticalBackup）。
 const SUP = 1e9;
+const teamText = (data, ids) => ids.map((id) => (id >= SUP ? '借 ' + nameOf(data, id - SUP) : nameOf(data, id))).join(' + ');
 export function PracticalResults({ data, s, update, quest, run }) {
   if (!run) return null;
-  const name = (id) => (id >= SUP ? '借 ' + nameOf(data, id - SUP) : nameOf(data, id));
-  const team = (x) => x.ids.map(name).join(' + ');
   const p = run.progress;
   const off = new Set(s.practicalPlansOff?.[quest?.id] ?? []);
   const toggle = (key, on) => update({ practicalPlansOff: { ...s.practicalPlansOff, [quest.id]: on ? [...off].filter((k) => k !== key) : [...off, key] } });
@@ -200,11 +201,178 @@ export function PracticalResults({ data, s, update, quest, run }) {
     {run.seconds != null && <p class="small">一共 {run.seconds.toFixed(0)} 秒{run.stats?.stoppedBy === 'count' ? '，凑够设定的解数停下' : ''}。
       引擎试过 {run.stats?.tried} 组，找到打法 {run.stats?.found} 组，按羁绊剪掉 {run.stats?.pruned} 组。{run.engineNote ? run.engineNote + '。' : ''}
       {run.engineChanges?.closed || run.engineChanges?.added ? `按空闲内存中途关掉 ${run.engineChanges.closed} 次、加开 ${run.engineChanges.added} 次，最后 ${run.engines} 个引擎。` : ''}</p>}
-    {run.backup && <details class="fold"><summary>备选榜（{run.backup.length} 条）<span class="fold-note">被挤出榜的、排不进的、找到打法但实际编成没过的</span></summary>
-      {run.backup.length ? <ul>{run.backup.map((x) => <li>{team(x)} · {x.bond ?? '—'} · {x.reason}</li>)}</ul> : <p class="muted">没有</p>}
-    </details>}
     {run.plans?.length > 0 && <details class="fold"><summary>打法方案（{run.plans.length} 套，勾掉的下次开算不试）</summary>
       {run.plans.map((x) => <label class="tier-chip"><input type="checkbox" checked={!off.has(x.key)} onChange={(e) => toggle(x.key, e.currentTarget.checked)} /> {x.label}</label>)}
     </details>}
   </div>;
+}
+
+// ---- 参考打法（SPEC 第 10 节 2026-12-11） ----
+// 普通多面本的参考打法只填前排三人和礼装，不验证；本机服务按它算出最高羁绊，搜索只找比它高的。
+// 榜上方单独一行显示（joint.jsx 放），榜上只列比它高、验证过的结果。
+
+/** 参考打法的编成写成一行：“前排 甲（礼装 满破 · Lv.100）、乙、借 丙 ｜ 后排 …”。r：本机服务给的 reference */
+export function referenceLayoutText(data, r) {
+  const layout = r?.layout ?? [];
+  const cell = (c) => {
+    if (!c) return '空';
+    const sup = c.kind === 'support';
+    const id = sup ? r.support : c.id;
+    const who = (sup ? '借 ' : '') + (id != null ? nameOf(data, id) : sup ? '助战' : '—');
+    const ce = c.ces?.[0], b = c.ceBuilds?.[0];
+    if (ce == null) return who;
+    return who + '（' + ceLabel(data, ce) + (b?.locked ? ' ' + ceStatsText(b) : '') + '）';
+  };
+  const row = (from) => Array.from({ length: 3 }, (_, i) => cell(layout[from + i])).join('、');
+  return '前排 ' + row(0) + ' ｜ 后排 ' + row(3);
+}
+
+/** 榜上方的一行：参考打法（你给的前排，未验证）· 羁绊 · 编成。没有参考打法不显示 */
+export function ReferenceLine({ data, reference }) {
+  if (!reference) return null;
+  const bond = reference.bond == null ? '—' : reference.bond.toLocaleString('zh-CN');
+  return <p class="small reference-line" title={reference.note || undefined}>
+    参考打法（你给的前排，未验证）· 羁绊 {bond} · 编成 {referenceLayoutText(data, reference)}</p>;
+}
+
+// ---- 备选榜的手动核验（SPEC 第 10 节 2026-12-11） ----
+// 用户：2000 ATK 基准队打过、实际编成没过的，给“手动核验”；点了才做，不自动开始。已经核过、只是羁绊低的不给。
+// 做法（在本机服务里）：先把没核完的实际编成核完；都不过时，按羁绊从高到低用实际礼装重新找打法。可随时停。
+
+/** 这一行给不给“手动核验”按钮 */
+export const canRecheck = (x) => x?.kind === 'layoutsFailed' && x.jobs > 0;
+/** 核验状态的 key：本次计算 # 三人组 | 御主礼装 */
+export const recheckKey = (run, x) => run + '#' + x.ids.join('/') + '|' + (x.mysticCode?.id ?? x.mysticCode ?? 0) + (x.position ? '|'+x.position : '');
+/** 和 verifiedBond.js 的 rankBoard 一样的说法 */
+export const belowReason = (rank, size) => `羁绊排第 ${rank} 名，榜只列前 ${size} 名`;
+// 榜上的条目（practicalEntry）没有 ids，三人组在 key 的第一段
+const trioOf = (e) => e.ids ?? e.key.split('|')[0].split('/').map(Number);
+// 按羁绊从高到低。两边都有 score（特定从者模式下和羁绊不同）就比 score，否则比羁绊
+const byScore = (a, b) => (a.score != null && b.score != null ? b.score - a.score : (b.bond ?? -Infinity) - (a.bond ?? -Infinity));
+
+/**
+ * 手动核验通过的结果并进榜（用户 2026-12-11 选“羁绊够高就进榜”）。排法和 rankBoard 一样：
+ * 打得过的都按羁绊排，前 boardSize 名是羁绊榜，其余按名次进备选榜；同分时原来的在前，新的要严格更高才挤得进。
+ * 同一三人组只留羁绊高的一份。
+ * p：{ board, backup, boardSize }；passed：[{ key, entry, score }]（entry 是本机服务按 practicalEntry 给的条目）。
+ * 返回 { board, backup, extra, placed }：extra 是没进榜的通过结果（显示成完整结果卡，{ key, entry, rank }），
+ * placed：核验 key → { rank, onBoard, size }（rank 为 null：同一三人组已有更高的结果）。
+ */
+export function mergeRechecks(p, passed = []) {
+  const backup = p.backup ?? [];
+  if (!passed.length) return { board: p.board, backup, extra: [], placed: new Map() };
+  const size = p.boardSize ?? p.board.length;
+  const items = [
+    ...p.board.map((e) => ({ kind: 'board', e, score: e.score ?? null, bond: e.bond, trio: trioOf(e).join('/') })),
+    ...backup.filter((x) => x.rank != null).sort((a, b) => a.rank - b.rank)
+      .map((x) => ({ kind: 'row', x, score: x.score ?? null, bond: x.bond, trio: x.ids.join('/') })),
+  ];
+  const extra = [], placed = new Map();
+  for (const r of passed) {
+    const y = { kind: 'check', key: r.key, e: r.entry, score: r.score ?? r.entry.score ?? null, bond: r.entry.bond, trio: trioOf(r.entry).join('/') };
+    const same = items.findIndex((z) => z.trio === y.trio);
+    if (same >= 0 && byScore(y, items[same]) >= 0) { extra.push({ key: r.key, entry: r.entry, rank: null }); placed.set(r.key, { rank: null, onBoard: false, size }); continue; }
+    if (same >= 0) items.splice(same, 1);
+    items.push(y);
+  }
+  items.sort(byScore); // 稳定排序：同分时原来的在前
+  const board = [], below = [];
+  items.forEach((y, i) => {
+    const rank = i + 1, onBoard = i < size && y.kind !== 'row';
+    if (y.kind === 'check') placed.set(y.key, { rank, onBoard, size });
+    if (onBoard) return board.push(y.e);
+    if (y.kind === 'check') return extra.push({ key: y.key, entry: y.e, rank });
+    // 被挤出榜的进备选榜，原来排不进的名次往后挪
+    const x = y.kind === 'row' ? y.x : { ids: trioOf(y.e), bond: y.e.bond ?? null, ...(y.e.score != null && { score: y.e.score }), support: y.e.support ?? null, kind: 'below', entry: y.e, pushedOut: true };
+    below.push({ ...x, rank, reason: belowReason(rank, size) });
+  });
+  return { board, backup: [...below, ...backup.filter((x) => x.rank == null)], extra, placed };
+}
+
+const STAGES = { finish: '照搬原打法核完没下结论的实际编成', search: '用实际礼装重新找打法' };
+/** 核验中的进度一行。r：本机服务的进度 { stage（finish / search）, checks, layout（第几份实际编成）, of（共几份） } */
+export function recheckProgress(r, seconds = null) {
+  const at = r?.layout ?? null, of = r?.of ?? null;
+  return ['正在手动核验', r?.stage && (STAGES[r.stage] ?? r.stage), at != null && of != null && `第 ${at} / ${of} 份实际编成`,
+    r?.checks != null && `引擎判断 ${r.checks} 次`, seconds != null && `已用 ${seconds} 秒`].filter(Boolean).join(' · ');
+}
+/**
+ * 没通过（或停了）时的一行。r：本机服务的 { reason, tried（引擎判断次数）, jobs（实际编成几种）, left（还没重新找打法的）, stopped }。
+ * reason 已经写了实际编成几种、停在哪里，这时只补引擎判断次数；没有 reason（页面这边断开的）时写数目。
+ */
+export function recheckFailText(r) {
+  const head = r.reason ?? (r.stopped ? '已停止，还没找到能通过的' : '手动核验没有通过');
+  const counts = [!r.reason && r.jobs != null && `实际编成 ${r.jobs} 种`, !r.reason && r.left > 0 && `还有 ${r.left} 种没有重新找打法`,
+    r.tried != null && `引擎共判断 ${r.tried} 次`].filter(Boolean);
+  return head + (counts.length ? '。' + counts.join('，') + '。' : '');
+}
+/** 通过时的一行 */
+export const recheckPassText = (at) => !at?.rank ? '手动核验通过，这组已有更高的结果，见下面的结果卡'
+  : at.onBoard ? `手动核验通过，已进羁绊榜第 ${at.rank} 名` : `手动核验通过，${belowReason(at.rank, at.size)}，见下面的结果卡`;
+
+// 备选榜。rows、extra、placed 是 mergeRechecks 合并过的；runLocal、renderPlan 由 joint.jsx 给（结果卡用原来的 Plan）。
+// 定义在模块顶层，每行的核验状态放在 refine-store.js（AGENTS.md：Plan 里定义的小组件状态会丢）。
+export function PracticalBackup({ data, p, rows, extra = [], placed = new Map(), runLocal, renderPlan }) {
+  useRechecks();
+  // 正在核验的那一组：主计算之后可能把那一行换成别的御主礼装，或自己证明过了把它移走。
+  // 照样单独显示它（进度和“停止”），否则别的核验和精细降配会一直被挡住却停不了
+  const run = p.ctx?.runToken ?? '', live = runningRecheck();
+  const orphan = live && live[0].startsWith(run + '#') && live[1]?.row && !rows.some((x) => recheckKey(run, x) === live[0]) ? live[1].row : null;
+  // 这一组已经被主计算证明并上了羁绊榜：核验没必要再做，自动停掉
+  const onBoard = orphan && (p.board ?? []).some((e) => String(e.key ?? '').split('|')[0] === orphan.ids.join('/') && (!orphan.position || e.score>=orphan.score));
+  useEffect(() => { if (onBoard && !live[1].stopping) stopRecheck(live[0]); }, [onBoard]);
+  return <div class="battle-output practical-backup">
+    <details class="fold" open={extra.length > 0 || undefined}><summary>备选榜（{rows.length} 条）<span class="fold-note">被挤出榜的、排不进的、找到打法但实际编成没过的</span></summary>
+      {rows.some(canRecheck) && <p class="small muted">展开可看基准配置的逐面打法。“手动核验”用于实际编成尚未通过的组：先照搬原打法，把没核完的实际编成核完；
+        都不过，再按羁绊从高到低用实际礼装重新找打法。点了才做，不限时，可随时停，一次只核一组。通过后羁绊够高就进羁绊榜。</p>}
+      {orphan && <ul class="backup-list"><BackupRow data={data} x={orphan} p={p} runLocal={runLocal} note={onBoard ? '主计算已证明这一组并上榜，正在停止这次核验' : '这一行已被主计算更新或移走，核验照常进行'} /></ul>}
+      {rows.length ? <ul class="backup-list">{rows.map((x) => <BackupRow renderPlan={renderPlan} key={recheckKey(run,x) + (x.rank != null ? '#' + x.rank : '')} data={data} x={x} p={p} runLocal={runLocal}
+        at={placed.get(recheckKey(p.ctx?.runToken ?? '', x))} />)}</ul> : <p class="muted">没有</p>}
+      {extra.length > 0 && <div class="backup-extra">
+        <p class="small">手动核验通过、羁绊没高过榜上最后一名的，留在备选榜：</p>
+        {extra.map((x) => renderPlan(x.entry, x.rank))}
+      </div>}
+    </details>
+  </div>;
+}
+
+function BackupRow({ data, x, p, runLocal, renderPlan, at, note = '' }) {
+  const key = recheckKey(p.ctx?.runToken ?? '', x);
+  const st = recheckOf(key);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!st?.busy) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [st?.busy]);
+  const line = <>{teamText(data, x.ids)} · {x.position && (x.position==='front'?'助战前排 · 候选羁绊 ':'助战后排 · 候选羁绊 ')}{x.bond ?? '—'} · {x.reason}{note && <span class="muted">（{note}）</span>}</>;
+  const [expanded,setExpanded]=useState(false);
+  if (x.entry && renderPlan) return <li>{renderPlan(x.entry,x.rank,false)}</li>;
+  const plan = expanded && x.preview?.length ? <SimplePlan data={data} preview
+    entry={{layout:x.ids.map(id=>({kind:id>=1e9?'support':'own',id:id%1e9})),mysticCode:x.mysticCode}}
+    verification={{strategy:weakHandProgram(x.preview)}}/> : null;
+  if (!canRecheck(x)) return <li><details class="fold" onToggle={e=>setExpanded(e.currentTarget.open)}>
+    <summary>{line}</summary>{plan || <p>{x.reason}</p>}</details></li>;
+  const r = st?.result;
+  // 停用的原因（AGENTS.md：调用本机服务的按钮，降配或另一项核验在跑时先停用）
+  const why = !p.ctx?.account || !p.ctx?.request ? '缺开算时的设置，请重新计算'
+    : st?.busy ? '' : recheckRunning() ? '另一条正在手动核验，请等它结束' : refineRunning() ? '精细降配进行中，请等它结束' : '';
+  const start = () => startRecheck(key, (job, receive) => runLocal({ runToken: job.runToken, version: data.generatedAt, account: p.ctx.account,
+    practicalRecheck: { sourceRunToken: p.ctx.runToken, entry: x, request: p.ctx.request, quest: p.quest } }, job.controller.signal, receive), x);
+  const seconds = st?.busy && st.startedAt ? Math.max(0, Math.floor((now - st.startedAt) / 1000)) : null;
+  return <li class="backup-row">
+    <details class="fold" onToggle={e=>setExpanded(e.currentTarget.open)}><summary>{line}</summary><p class="small muted">以下是基准配置找到的路线。实际从者和礼装尚未通过核验。</p>{plan}
+    <div class="row gap wrap small">
+      {st?.busy ? <>
+        <span>{st.stopping ? '正在停止…' : recheckProgress(st.progress, seconds)}</span>
+        <button type="button" class="ghost" disabled={st.stopping} onClick={() => stopRecheck(key)}>停止</button>
+      </> : r?.ok ? <span class="chip ok">{recheckPassText(at)}</span> : <>
+        <button type="button" disabled={!!why} onClick={start}>{r || st?.error ? '再核验一次' : '手动核验'}</button>
+        {why && <span class="muted">{why}</span>}
+      </>}
+    </div>
+    {!st?.busy && r && !r.ok && <p class="small warn">{recheckFailText(r)}</p>}
+    {!st?.busy && st?.error && <p class="small warn">{st.error}</p>}
+    </details>
+  </li>;
 }

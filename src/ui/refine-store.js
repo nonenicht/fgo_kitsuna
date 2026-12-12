@@ -5,6 +5,7 @@ import { useEffect, useState } from 'preact/hooks';
 
 const store = new WeakMap();
 const running = new Set(),pins=new WeakMap();
+let checking = null; // 正在手动核验的那一条（备选榜，见文件末尾）
 export const pinned=account=>[...(pins.get(account)??[])];
 export function pin(account,e){
   if(!account||!e)return;
@@ -36,7 +37,8 @@ export function useRefine(key) {
   return refineOf(key);
 }
 // 降配和打法各自排队，后排核对、路径重放共用普通附加任务队列。
-export const refineRunning=()=>running.size>0;
+// 备选榜的手动核验和精细降配共用本机服务的 refine 位子，所以也算在里面。
+export const refineRunning=()=>running.size>0||checking!=null;
 let chain = Promise.resolve();
 export function localJob(fn) {
   const run = async () => {
@@ -57,7 +59,7 @@ export const canRefine = (entry) => !!entry?.currentTeam && !!entry?.battleTeam 
 /** 开始精细降配，结束（算完、停止、到时间或出错）后才返回 */
 export async function startRefine(key, opts) {
   if (refineOf(key)?.busy) return;
-  if(running.size)return;
+  if(running.size||checking!=null)return;
   pin(opts.account,key);running.add(key);notify();
   try{return await refineNow(key,opts)}finally{running.delete(key);notify()}
 }
@@ -75,12 +77,16 @@ async function refineNow(key, { account, data, entry, quest, training, locks, ce
     const r = await post('solve', body, job.controller.signal);
     if (!r.ok) throw Error(await r.text());
     const reader = r.body.getReader(), decoder = new TextDecoder();
-    let text = '';
+    // 没收完的那一行分块存着，只在新到的这一块里找换行（大结果一行很长，每块都重新扫一遍会越来越慢）
+    let pending = [];
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) throw Error('连接中断，保留最后一次结果');
-      const lines = (text + decoder.decode(chunk.value, { stream: true })).split('\n');
-      text = lines.pop();
+      const part = decoder.decode(chunk.value, { stream: true });
+      if (!part.includes('\n')) { pending.push(part); continue; }
+      const lines = part.split('\n');
+      lines[0] = pending.join('') + lines[0];
+      pending = [lines.pop()];
       for (const line of lines) {
         const msg = JSON.parse(line);
         if (msg.type === 'error') throw Error(msg.message);
@@ -103,4 +109,78 @@ export async function stopRefine(key) {
     const r = await post('stop', { runToken: job.runToken });
     if (!r.ok) throw Error(await r.text());
   } catch (e) { set(key, { error: e.message }); }
+}
+
+// 备选榜的手动核验（SPEC 第 10 节 2026-12-11）：只在点了按钮时做，一次只做一条。
+// 状态按“本次计算 # 三人组 | 御主礼装”存在这里，卡片收起、榜单重画都不丢（不能放在 Plan 里，见 AGENTS.md）。
+// 不进 localJob 的队列：核验不限时，排在队列里会把后排核对、前排礼装攻击力卡住。
+const checks = new Map();
+export const recheckOf = (key) => checks.get(key) ?? null;
+export const recheckRunning = () => checking != null;
+/** 正在核验的那一条：[key, 状态]（没有返回 null） */
+export const runningRecheck = () => (checking != null ? [checking, checks.get(checking)] : null);
+/** 这一次计算的全部核验状态（key 以 run + '#' 开头） */
+export const rechecksOf = (run) => [...checks].filter(([k]) => k.startsWith(run + '#'));
+function setCheck(key, patch) { checks.set(key, { ...checks.get(key), ...patch }); notify(); }
+/** 读核验状态；任何一条变了都会重画 */
+export function useRechecks() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const f = () => tick((x) => x + 1);
+    listeners.add(f);
+    return () => listeners.delete(f);
+  }, []);
+}
+
+/**
+ * 开始手动核验，结束（通过、没通过、停止或出错）后才返回。
+ * call(job, receive)：发请求，进度和结果交给 receive（runLocal 的消息）；job.runToken 是停止凭据。
+ */
+// row：点核验时的那一行备选。主计算之后可能把这一行换掉或移走，页面靠它继续显示进度和“停止”
+export async function startRecheck(key, call, row = null) {
+  if (checking != null || running.size) return;
+  const job = { runToken: crypto.randomUUID(), controller: new AbortController() };
+  checking = key;
+  setCheck(key, { busy: true, stopping: false, job, error: '', progress: null, result: null, startedAt: Date.now(), row });
+  // 开始新的计算时这条状态会被清掉（clearRechecks），之后收到的消息都不要再写回去
+  const mine = () => checks.get(key)?.job === job;
+  const put = (patch) => { if (mine()) setCheck(key, patch); };
+  try {
+    let got = null;
+    await call(job, (msg) => {
+      const r = msg.result?.practicalRecheck;
+      if (!r) return;
+      if (r.partial) put({ progress: r }); else got = r;
+    });
+    if (!got && !job.controller.signal.aborted) throw Error('本机服务没有返回结果');
+    // 通过的结果标上“手动核验通过”，只建一次，榜单和结果卡用同一个对象
+    put({ result: !got ? { ok: false, stopped: true } : got.ok && got.entry ? { ...got, entry: { ...got.entry, manualCheck: true } } : got });
+  } catch (e) {
+    if (job.controller.signal.aborted) put({ result: { ok: false, stopped: true } });
+    else put({ error: /同类任务/.test(e.message) ? '本机服务正在做精细降配或另一项核验，请等它结束再点。' : e.message });
+  } finally {
+    if (checking === key) checking = null;
+    put({ busy: false, stopping: false, job: null });
+    notify();
+  }
+}
+
+/** 停止手动核验：先请后台停（会带回已核到哪里），请求送不到就直接断开 */
+export async function stopRecheck(key) {
+  const job = recheckOf(key)?.job;
+  if (!job) return;
+  setCheck(key, { stopping: true });
+  try {
+    const r = await post('stop', { runToken: job.runToken });
+    if (!r.ok) throw Error(await r.text());
+  } catch { job.controller.abort(); }
+}
+
+/** 开始新的计算或关掉页面时：断开正在做的核验，清掉旧的核验状态 */
+export function clearRechecks() {
+  const job = checking != null ? checks.get(checking)?.job : null;
+  checks.clear();
+  checking = null;
+  job?.controller.abort();
+  notify();
 }

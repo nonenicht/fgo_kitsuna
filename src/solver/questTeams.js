@@ -403,12 +403,31 @@ export function teamStream({reading,roster,pairs=null,codes=[],rules={}}){
   const compare=byPriority(better);
   // allowTrio：调用方决定哪些三人组能组（例：可借助战单独编号的从者每队最多一位，SPEC 第 10 节 2026-12-10）
   const allow=rules.allowTrio??(()=>true);
+  // 任何匹配方案的三人组都必须包含其最小必需名单中的一人。
+  // 取各方案名单的并集作为起点，按原来的 k/i/j 顺序产出，同一组三人只评一次。
+  const anchors=new Set();
+  reading.plans.forEach((plan,index)=>{
+    if(rules.planAllowed?.(index)===false)return;
+    const roles=[...plan.slots,...plan.extra.filter(role=>!role.optional)];
+    const smallest=roles.reduce((best,role)=>!best||role.all.length<best.length?role.all:best,null);
+    for(const id of smallest??ids)anchors.add(id);
+  });
   function* groups(){
-    for(let k=2;k<ids.length;k++)for(let i=0;i<k;i++)for(let j=i+1;j<k;j++){
-      const triple=[ids[i],ids[j],ids[k]].sort((a,b)=>a-b);
-      if(!allow(triple))continue;
-      const tier=tierOf(ids[k]);
-      yield assessAll(triple).map(t=>({...t,tier})).sort(compare);
+    const previous=[];
+    for(let k=0;k<ids.length;k++){
+      if(k>0&&anchors.has(ids[k-1]))previous.push(k-1);
+      for(let i=0;i+1<k;i++){
+        const unrestricted=anchors.has(ids[k])||anchors.has(ids[i]);
+        const finish=unrestricted?k:previous.length;
+        for(let n=unrestricted?i+1:0;n<finish;n++){
+          const j=unrestricted?n:previous[n];
+          if(j<=i)continue;
+          const triple=[ids[i],ids[j],ids[k]].sort((a,b)=>a-b);
+          if(!allow(triple))continue;
+          const tier=tierOf(ids[k]);
+          yield assessAll(triple).map(t=>({...t,tier})).sort(compare);
+        }
+      }
     }
   }
   return {groups:groups(),compare};
@@ -431,7 +450,7 @@ export const byPriority = (better) => (a, b) => (a.tier ?? 0) - (b.tier ?? 0) ||
 /**
  * 把一队的安排变成引擎“照方案打一遍”的输入（engine/lib/kitsuna/plan_check.dart）。
  * order：这三个人在引擎里的站位顺序（默认按 t.ids）。
- *   waves[每一面]{ np: [站位…] }：谁放宝具。只出卡的面是空的，简化验证还不支持，这时 unsupported 为 true。
+ *   waves[每一面]{ np: [站位…] }：谁放宝具。只出卡的面是空的，主搜索不试（用户 2026-12-11：会成倍拖慢），这时 unsupported 为 true。
  *   spend[每个人]：他的爆发技能开在哪一面。帮得上别人的人用评估时排的那一面；只管自己出手的人，
  *     开在他要打的几面里他单独打得最少的一面（最吃力的一面）；既不出手也帮不上的人没有（null）。
  *   mcSpend：御主礼装的爆发技能开在哪一面：放宝具的面里，出手者单独打得最少的一面。

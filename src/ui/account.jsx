@@ -169,6 +169,8 @@ export function AccountSettings({session,data,all,setAll,account}){
       <h2>{all?'全图鉴假设':'当前持有'} · {summary(account)}</h2>
       <p class="small muted">来源 {p.base.source??'手动建档'} · 快照 {p.base.capturedAt??'日期未知'} · 导入 {p.base.importedAt??'无'} · 手动覆盖 {count(all?p.allEdits:p.edits)} 项 · 上次保存的数据版本 {p.dataVersion??'未知'}
         <Help>礼装副本：只算羁绊时每种礼装最多用一张，按突破最高、同突破时等级最高的那张看；实战会分别用已记录的每一张。
+          实战里没锁定的礼装：培养面板勾了“礼装等级 · 允许升级”时，按这张的突破次数能升到的最高等级算，没升到的列进培养清单；不勾就按这里记的等级。
+          编队里锁定的礼装按格子里填的突破和等级算，可以是账号里没有的；账号里有同名礼装时，锁定会占用其中一张。
           旧快照只有汇总时，第一张沿用汇总，其余按 1 级未破算。Chaldea 没给张数时只算一张，请在下面逐张核对。</Help></p>
       <label><input type="checkbox" checked={all} onChange={e=>setAll(e.currentTarget.checked)}/> 本次使用全图鉴假设</label>
       <Help>全图鉴的己方练度单独设置。初始为常规满级、技能 10、Append 不开、芙芙 1000/1000；三星以下和活动赠送的从者宝具 5，其他宝具 1。

@@ -75,37 +75,33 @@ describe('后排有账号没有的从者', () => {
     expect(first[3]).toBe(4);
   });
 });
-describe('助战前排的上限表', () => {
+describe('固定参战三人的羁绊上限', () => {
   it('前排的人不在后排范围里时，表值仍不低于真正的最好编成（上限必须是真的上限）', () => {
     const s0 = { ...with_({ base: 'custom', ids: [3, 4, 5] }), questId: 91, mode: 'team', cells: [null, null, null, null, null, null] };
     const quest = { id: 91, phase: 1 }, sup = SUPPORT_BASE + 6, supports = { [sup]: {} };
-    const wide = bondUpper({ data, account, quest, settings: s0, supports, front: [1, 2] }).single(1);
+    const upper = bondUpper({ data, account, quest, settings: s0, supports }).upper([1, 2, sup]);
     // 真正的编成之一：1、2 在前排，助战在前排，后排从 3、4、5 里挑
     const { s } = searchSettings({ account, settings: s0, data, questId: 91, phase: 1 });
     const cells = [{ kind: 'own', id: 1, ces: ['auto', null] }, { kind: 'own', id: 2, ces: ['auto', null] }, { kind: 'support', ces: ['auto', null] }, null, null, null];
     const b = buildInput(data, { ...s, cells }, null);
     expect(b.error).toBeUndefined();
     const real = optimize(b.inp).results[0].score;
-    expect(wide).toBeGreaterThanOrEqual(real);
-    // 不给前排的人（以前的做法）表值会低于真正的编成，说明这个测试测得到
-    const narrow = bondUpper({ data, account, quest, settings: s0, supports }).single(1);
-    expect(narrow).toBeLessThan(real);
+    expect(upper).toBe(real);
   });
 });
-describe('助战前排的上限表和绊 15', () => {
+describe('固定参战三人与绊 15', () => {
   it('不允许程序加入绊15从者、前排候选里又有绊 15 的从者时，上限仍不低于真正的最好编成', () => {
     for (const max of [15, 20]) {
       const acc = { ...account, bond: { 2: { rank: 15, max } } };
       const base15 = applyAccount(structuredClone(DEFAULT_SETTINGS), acc, data).settings;
       const s0 = { ...withRearRange({ ...base15, allowB15: false }, { s: {}, data, quest, restr: null, questCategory }), questId: 91, mode: 'team', cells: [null, null, null, null, null, null] };
       const q = { id: 91, phase: 1 }, sup = SUPPORT_BASE + 6, supports = { [sup]: {} };
-      const bu = bondUpper({ data, account: acc, quest: q, settings: s0, supports, front: [1, 2] });
-      bu.setTable({ 1: bu.single(1), 2: bu.single(2) });
+      const bu = bondUpper({ data, account: acc, quest: q, settings: s0, supports });
       const upper = bu.upper([1, 2, sup]);
       const { s } = searchSettings({ account: acc, settings: s0, data, questId: 91, phase: 1 });
       const cells = [{ kind: 'own', id: 1, ces: ['auto', null] }, { kind: 'own', id: 2, ces: ['auto', null] }, { kind: 'support', ces: ['auto', null] }, null, null, null];
       const real = optimize(buildInput(data, { ...s, cells }, null).inp).results[0].score;
-      expect(upper).toBeGreaterThanOrEqual(real);
+      expect(upper).toBe(real);
     }
   });
 });

@@ -1,0 +1,285 @@
+{
+  "request": {
+    "quest": {
+      "id": 94159309,
+      "phase": 1
+    },
+    "team": [
+      {
+        "svtId": 103700,
+        "lv": 120,
+        "tdLv": 5,
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "appendLvs": [
+          10,
+          10,
+          10,
+          10,
+          10
+        ],
+        "atkFou": 2000,
+        "classBoard": "full",
+        "support": false,
+        "ce": {
+          "id": 9408800,
+          "lv": 100,
+          "limitBreak": true
+        }
+      },
+      {
+        "svtId": 106500,
+        "lv": 120,
+        "tdLv": 5,
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "appendLvs": [
+          10,
+          10,
+          10,
+          10,
+          10
+        ],
+        "atkFou": 2000,
+        "classBoard": "full",
+        "support": false,
+        "ce": {
+          "id": 9409320,
+          "lv": 100,
+          "limitBreak": true
+        }
+      },
+      {
+        "svtId": 205500,
+        "lv": 120,
+        "tdLv": 5,
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "appendLvs": [
+          10,
+          10,
+          10,
+          10,
+          10
+        ],
+        "atkFou": 2000,
+        "classBoard": "full",
+        "support": true,
+        "ce": {
+          "id": 9407850,
+          "lv": 100,
+          "limitBreak": true
+        }
+      }
+    ],
+    "mysticCode": {
+      "id": 40,
+      "level": 10
+    },
+    "options": {
+      "random": 900,
+      "probability": 80
+    }
+  },
+  "turns": [
+    {
+      "proofSkills": [
+        {
+          "svt": 0,
+          "skill": 0
+        },
+        {
+          "svt": 2,
+          "skill": 1,
+          "target": 0
+        },
+        {
+          "svt": 1,
+          "skill": 0
+        },
+        {
+          "svt": 2,
+          "skill": 0
+        },
+        {
+          "svt": 2,
+          "skill": 2
+        },
+        {
+          "svt": 0,
+          "skill": 1
+        },
+        {
+          "svt": 0,
+          "skill": 2
+        }
+      ],
+      "skills": [
+        {
+          "svt": 0,
+          "skill": 0,
+          "target": 0
+        },
+        {
+          "svt": 2,
+          "skill": 1,
+          "target": 0
+        },
+        {
+          "svt": 1,
+          "skill": 0,
+          "target": 0
+        },
+        {
+          "svt": 2,
+          "skill": 0,
+          "target": 0
+        },
+        {
+          "svt": 2,
+          "skill": 2,
+          "target": 0
+        },
+        {
+          "svt": 0,
+          "skill": 1,
+          "target": 0
+        },
+        {
+          "svt": 0,
+          "skill": 2,
+          "target": 0
+        }
+      ],
+      "attack": {
+        "target": 1,
+        "cards": [
+          {
+            "svt": 0,
+            "np": true
+          },
+          {
+            "svt": 0,
+            "card": 0,
+            "critical": false
+          },
+          {
+            "svt": 0,
+            "card": 1,
+            "critical": false
+          }
+        ]
+      }
+    },
+    {
+      "proofSkills": [],
+      "skills": [],
+      "attack": {
+        "target": 2,
+        "cards": [
+          {
+            "svt": 1,
+            "np": true
+          },
+          {
+            "svt": 2,
+            "card": 0,
+            "critical": false
+          },
+          {
+            "svt": 2,
+            "card": 1,
+            "critical": false
+          }
+        ]
+      }
+    },
+    {
+      "proofSkills": [
+        {
+          "svt": 1,
+          "skill": 2
+        },
+        {
+          "mc": 2,
+          "target": 0
+        },
+        {
+          "svt": 0,
+          "skill": 0
+        },
+        {
+          "svt": 0,
+          "skill": 2
+        },
+        {
+          "svt": 0,
+          "skill": 1
+        },
+        {
+          "svt": 1,
+          "skill": 1
+        }
+      ],
+      "skills": [
+        {
+          "svt": 1,
+          "skill": 2,
+          "target": 0
+        },
+        {
+          "mc": 2,
+          "target": 0
+        },
+        {
+          "svt": 0,
+          "skill": 0,
+          "target": 0
+        },
+        {
+          "svt": 0,
+          "skill": 2,
+          "target": 0
+        },
+        {
+          "svt": 0,
+          "skill": 1,
+          "target": 0
+        },
+        {
+          "svt": 1,
+          "skill": 1,
+          "target": 0
+        }
+      ],
+      "attack": {
+        "target": 1,
+        "cards": [
+          {
+            "svt": 0,
+            "np": true
+          },
+          {
+            "svt": 1,
+            "card": 4,
+            "critical": true
+          },
+          {
+            "svt": 1,
+            "card": 3,
+            "critical": true
+          }
+        ]
+      }
+    }
+  ]
+}

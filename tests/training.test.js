@@ -1,5 +1,5 @@
 import { describe,it,expect } from 'vitest';
-import { createTraining,trainingCost,dominates,snapFou,normalizeLimits,LIMIT_PRESETS,limitsAllowTraining,onlyCodes } from '../src/solver/training.js';
+import { createTraining,trainingCost,dominates,snapFou,normalizeLimits,LIMIT_PRESETS,limitsAllowTraining,onlyCodes,trainingChanges } from '../src/solver/training.js';
 import { minimizeTraining } from '../src/solver/refineTraining.js';
 import { auditInventoryLayout } from '../src/solver/auditInventory.js';
 import { inventory } from '../src/solver/inventory.js';
@@ -156,6 +156,25 @@ describe('按真实战斗判定协议进行精细降配',()=>{
   });
 });
 
+// 锁定礼装和礼装等级（SPEC 第 10 节 2026-12-11）
+describe('锁定的礼装不升级；培养清单写礼装名字',()=>{
+  it('勾了“礼装等级 · 允许升级”：没锁定的升到这个突破能到的最高，编队锁定的（locked）照填的不动',()=>{
+    const t=create({},{limits:{ce:true}});
+    const free=sv({ce:{id:9400340,lv:60,limitCount:4,limitBreak:true}});
+    const pinned=sv({ce:{id:9400340,lv:60,limitCount:4,limitBreak:true,locked:true}});
+    expect(t.preset(free,'custom').sv.ce.lv).toBe(100);
+    expect(t.preset(pinned,'custom').sv.ce.lv).toBe(60);
+    expect([...t.variants([pinned],'custom')].every(x=>x.team[0].ce.lv===60)).toBe(true);
+  });
+  it('trainingChanges 给了 ceName 写“礼装 名字 Lv60→100”；不给照旧',()=>{
+    const a=[sv({ce:{id:9400340,lv:60,limitBreak:true}})],b=[sv({ce:{id:9400340,lv:100,limitBreak:true}})];
+    const named=(id)=>(id===9400340?'万华镜':'?');
+    expect(trainingChanges(a,b)).toEqual([{svtId:1,changes:['礼装等级 60→100']}]);
+    expect(trainingChanges(a,b,{ceName:named})).toEqual([{svtId:1,changes:['礼装 万华镜 Lv60→100']}]);
+    // 别的培养项写法不变
+    expect(trainingChanges([sv({lv:90})],[sv({lv:100})],{ceName:named})).toEqual([{svtId:1,changes:['等级 90→100']}]);
+  });
+});
 it('按实际副本复原，禁止重复、错破和占用已锁定的副本',()=>{
   const copies=[{lv:20,limitCount:0},{lv:100,limitCount:4},{lv:20,limitCount:0}];
   const inv=inventory({ces:[{id:7}]},{ces:{7:{count:3,copies}}},{});

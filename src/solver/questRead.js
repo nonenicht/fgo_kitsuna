@@ -210,6 +210,7 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
     // 难：要把爆发加成压在这一面（后面的面就用不上了），或只有少数人能清。
     // 极难：加成全压上，一发宝具也清不掉，要第二发宝具或普通卡补刀。
     const pressure = clear >= R.easy ? 'easy' : clearKeep >= R.easy ? 'medium' : clearFull >= 1 ? 'hard' : 'beyond';
+    const band = pressure === 'easy' || pressure === 'medium' ? 'regular' : 'high';
     const qualified = attackers.filter((a) => a.cls < 5);
     // 合格出手者里，自己的技能就能把宝具充满的有几位
     const ready = qualified.filter((a) => a.own >= 100).length;
@@ -242,14 +243,17 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
     const options = [];
     const need = { easy: '', medium: '带上持续的群体加成就能打死，不和后面抢', hard: final ? '要把爆发加成留到这一面' : '要把爆发加成压在这一面，后面的面就用不上了', beyond: '一发宝具打不死，要第二发宝具或普通卡补刀' }[pressure];
     if (shape === 'single') {
-      if (pressure === 'easy') options.push({ kind: 'anyNp', cost: 'low', text: '随便一发宝具，不用克制和特攻' });
-      else options.push({ kind: 'strongNp', cost: pressure === 'medium' ? 'medium' : 'high', text: `高伤宝具：按主手规则选克制或特攻的人（${need}）` });
-      if ((pressure === 'hard' || pressure === 'beyond') && best >= R.finish) options.push({ kind: 'npPlusCards', cost: 'medium', text: '宝具打大半，剩下靠普通卡暴击补刀（要给星的人）' });
+      if (attackers.some(a => a.clear[0])) options.push({ kind: 'anyNp', cost: 'low', text: '随便一发宝具，不用克制和特攻' });
+      options.push({ kind: 'strongNp', cost: band === 'regular' ? 'medium' : 'high', text: `高伤宝具：按主手规则选克制或特攻的人（${need}）` });
+      if (stars && best >= R.finish && qualified.some(a => !a.clear[0])) options.push({ kind: 'npPlusCards', cost: 'medium', text: '宝具打大半，剩下靠普通卡暴击补刀（要给星的人）' });
       // 单怪面也可以两个人各放一发宝具合打（用户 2026-12-10）
-      if (pressure !== 'easy') options.push({ kind: 'doubleNp', cost: 'high', text: '两发宝具合打' });
+      options.push({ kind: 'doubleNp', cost: 'high', text: '两发宝具合打' });
       if (!final && H1 <= R.cardCap && stars) options.push({ kind: 'cardsNatural', cost: 'medium', text: '不放宝具，任意三张全暴击（要一次给够全体暴击星的人）' });
       if (lock && lock.team >= R.lockMin) options.push({ kind: 'cardsLocked', cost: 'medium', lock,
         text: (final ? '也可以不放宝具，锁卡五张暴击' : '锁卡五张暴击，省一发宝具') });
+      // 两档只调整先后。队外从者跨线不应使另一组失去原有的宝具或补刀安排。
+      const later = band === 'regular' ? 'npPlusCards' : 'anyNp';
+      options.sort((a,b)=>Number(a.kind===later)-Number(b.kind===later));
     } else if (shape === 'small') {
       options.push({ kind: 'anyAoe', cost: 'low', text: '随便一个光炮，不用克制和特攻' });
     } else if (shape === 'bigSmall') {
@@ -301,11 +305,11 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
         // 一定要放的宝具发数（每发是一个人的 100%）；“也可以用普通卡”的那发不算
         nps: roles.filter((r) => r.np && !r.optional).length,
         // 加成：不用；持续的就够；要爆发；只出卡的面是攻击和暴击威力有帮助
-        buff: cards.has(o.kind) ? 'cards' : o.kind === 'anyNp' || o.kind === 'anyAoe' ? 'none' : pressure === 'medium' ? 'lasting' : pressure === 'easy' ? 'none' : 'burst',
+        buff: cards.has(o.kind) ? 'cards' : o.kind === 'anyNp' || o.kind === 'anyAoe' ? 'none' : band === 'regular' ? 'lasting' : 'burst',
         stars: cards.has(o.kind) || o.kind === 'npPlusCards' ? R.critAll : 0, lock: o.kind === 'cardsLocked' };
       o.needs.finish = finishOf(o.kind, o.needs.nps);
     }
-    return { index: w, n: hps.length, hp: hps, top, H1, H2, shape, clear, clearKeep, clearOne, clearFull, testedAttackers, pressure, best, cheapAoe, lock, ready,
+    return { index: w, n: hps.length, hp: hps, top, H1, H2, shape, clear, clearKeep, clearOne, clearFull, testedAttackers, pressure, band, best, cheapAoe, lock, ready,
       attackers, qualified: qualified.length, options };
   });
 
@@ -421,7 +425,7 @@ const pct = (x) => Math.round(100 * x) + '%';
 export function describeReading(r, name = (id) => String(id)) {
   const lines = [];
   for (const w of r.waves) {
-    lines.push(`第 ${w.index + 1} 面：${SHAPE[w.shape]}（${w.hp.map(wan).join(' / ')}），${PRESSURE[w.pressure]}。` +
+    lines.push(`第 ${w.index + 1} 面：${SHAPE[w.shape]}（${w.hp.map(wan).join(' / ')}），${w.band === 'regular' ? '常规档' : '高压档'}（试伤：${PRESSURE[w.pressure]}）。` +
       `能一发宝具清掉的五星高宝：单独 ${w.clear} 位，带两位队友的持续加成 ${w.clearKeep} 位，只带一位队友（加成全压上）${w.clearOne} 位，两位队友加成全压上 ${w.clearFull} 位；` +
       `合格出手者 ${w.qualified} 位（其中 ${w.ready} 位靠自己的技能就能充满宝具），加成全压上最多打掉最大敌人的 ${pct(w.best)}` +
       (w.shape === 'bigSmall' ? `；能清小怪的光炮 ${w.cheapAoe} 位` : ''));

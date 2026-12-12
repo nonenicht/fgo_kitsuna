@@ -201,10 +201,11 @@ Future<void> serve(List<String> args) async {
         out = {'id': id, 'ok': true, ...await probePair(battle)};
       } else if (req['mode'] == 'planCheck') {
         // 照方案打一遍（简化验证，见 lib/kitsuna/plan_check.dart）
-        out = {'id': id, 'ok': true, ...await planCheck(battle, req['plan'] as Map)};
+        out = {'id': id, 'ok': true, ...await planCheck(battle, {...req['plan'] as Map,'_actualInput':jsonEncode({...req}..remove('plan')..remove('id'))})};
       } else if (req['mode'] == 'planSearch') {
         // 在方案范围内找打法：逐个试“提前开”的技能（见 lib/kitsuna/plan_check.dart）
-        out = {'id': id, 'ok': true, ...await planSearch(battle, req['plan'] as Map)};
+        // _actualInput：找到候选后在这套队伍上完整证明，同一前缀的证明可复用（见 planSearch 的 attempt）
+        out = {'id': id, 'ok': true, ...await planSearch(battle, {...req['plan'] as Map,'_actualInput':jsonEncode({...req}..remove('plan')..remove('id'))})};
       } else if (req['mode'] == 'script') {
         // 按给定的操作一回合一回合打（和命令行的 turns 一样），用来独立重放
         final played = <Map<String, dynamic>>[];

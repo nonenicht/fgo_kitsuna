@@ -12,6 +12,8 @@ import { replayRequest } from '../src/solver/substitutes.js';
 import { jointSearch, diverseCodes } from '../src/solver/search.js';
 import { TIERS } from '../src/solver/tiers.js';
 import { createTraining } from '../src/solver/training.js';
+import { prepareSupport } from '../src/solver/supportLayouts.js';
+import { ceLevelCap } from '../src/solver/ceStats.js';
 
 it('短试分散礼装效果并保留其余候选',()=>{
   const codes=['','', 'gainNp|self','upAtk','gainStar','upCriticaldamage'].map((key,id)=>({id,effects:[{key,value:10}]}));
@@ -218,6 +220,36 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
     const s = applyAccount(structuredClone(DEFAULT_SETTINGS), o.account, o.data).settings;
     const input = buildInput(o.data,{...s,questId:QUEST,cells,topN:1});
     expect(t.results[0].bond).toBe(optimize(input.inp).results[0].score);
+  });
+
+  it('锁定礼装按填的突破和等级（SPEC 第 10 节 2026-12-11）：己方、报酬位、助战都按填的上场，羁绊按填的满不满破', async () => {
+    const o = fixture();
+    const [a,b] = Object.keys(o.account.servants).map(Number).filter(id => id !== GRAND);
+    const [ce, reward] = Object.keys(o.account.ces).map(Number);
+    const own0 = {limitCount:0,lv:ceLevelCap(o.data,ce,0)}, own1 = {limitCount:4,lv:ceLevelCap(o.data,reward,4)};
+    const sup1 = {limitCount:2,lv:ceLevelCap(o.data,ce,2)};
+    const cells = [{kind:'support',ces:[null,ce],ceStats:[null,sup1]}, {kind:'own',id:GRAND,ces:[ce,reward],ceStats:[own0,own1]},
+      null, null, {kind:'own',id:b,ces:[null,null]}, null];
+    const seen = [];
+    const engine = engineFor(req => { seen.push(req.team); return verified; });
+    const r = await jointSearch({ ...o, settings:{cells}, locks:{supportIds:[a]}, engine,
+      preferOwnGrand:true, tiers:['current'], topN:1, targetRank:1 });
+    expect(seen.length).toBeGreaterThan(0);
+    const ownBuild = {id:ce,lv:own0.lv,limitCount:0,limitBreak:false,locked:true};
+    const rewardBuild = {id:reward,lv:own1.lv,limitCount:4,limitBreak:true,locked:true};
+    for (const team of seen) {
+      expect(team[0]).toMatchObject({support:true,svtId:a,equip3:{id:ce,lv:sup1.lv,limitBreak:false}});
+      expect(team[1]).toMatchObject({svtId:GRAND,ce:ownBuild,equip3:rewardBuild});
+    }
+    const t = r.tiers.current;
+    expect(t.results[0].layout[1]).toMatchObject({id:GRAND,ces:[ce,reward],ceBuilds:[ownBuild,rewardBuild]});
+    expect(t.results[0].layout[0].ces).toEqual([null,ce]);
+    // 结果里记下助战锁定的值，替代助战复核按它重建
+    expect(r.locks.supportCeStats).toEqual([null,{id:ce,...sup1}]);
+    // 对照：原羁绊优化器、原礼装编号，己方按填的满不满破，助战第二格未满破
+    const s = applyAccount(structuredClone(DEFAULT_SETTINGS), o.account, o.data).settings;
+    const ref = prepareSupport(o.data,{...s,questId:QUEST,cells,topN:1,ceMlb:{...s.ceMlb,[ce]:false,[reward]:true},supportMlb:[true,false]});
+    expect(t.results[0].bond).toBe(optimize(buildInput(ref.data,ref.settings).inp).results[0].score);
   });
 
   it('六格全锁仍走同一搜索，助战后排保留身份但不插入前排', async () => {
@@ -589,29 +621,12 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
   });
 
 
-  // 单一合法前排，三个不同的逐面主攻。提示与完整证明走独立队列。
-  // 让完整证明返回 unknown，避免测试因另一路偶然找到解而通过。
-  it('积压期间仍实际派发不同三人组，未核实路线不能入榜',async()=>{
-    const ctl=new AbortController(),teams=new Set();
-    const {input}=waveFixture(q=>({ok:true,status:'pending',proofModel:'hands-v1',cursor:{frame:{npMiss:true},n:(q.cursor?.n??0)+1},ms:1000}));
-    input.locks.ownSlots={3:input.locks.ownSlots[3]};
-    const send=input.engine.request;
-    input.engine.request=async q=>{
-      if(q.mode==='suggestWaves'){
-        teams.add(JSON.stringify(q.team.slice(0,3).map(x=>x.svtId).sort()));
-        if(teams.size>=4)ctl.abort();
-      }
-      return send(q);
-    };
-    const r=await jointSearch({...input,signal:ctl.signal,budgetMs:4000,practical:true,simpleRules:true,battleOptions:{coverage:100}});
-    expect(teams.size).toBeGreaterThanOrEqual(4);
-    expect(r.tiers.current.results).toHaveLength(0);
-  },15000);
-  function waveFixture(certify) {
+  // 手牌夹具。默认单面（冠位战、单面本还用旧搜索）。旧搜索的多面分支已删除（SPEC 第 10 节 2026-12-11），
+  // 传多面只用来测“试伤读出多面就报错”。让完整证明返回 unknown，避免测试因另一路偶然找到解而通过。
+  function waveFixture(certify,waves=[[30]]) {
     const o=handFixture(),seen=[];
-    const waves=[[10,10],[20,20],[30]];
     const actors=[1,2,3].map(i=>o.locks.ownSlots[i]);
-    const plan=actors.map((_,i)=>({wave:i+1,skills:[],nps:[i]}));
+    const plan=waves.map((_,i)=>({wave:i+1,skills:[],nps:[i]}));
     const engine={workers:[{}],suggestWaves:true,async request(q){
       seen.push(q);
       if(q.mode==='probe'){
@@ -619,7 +634,7 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
         const damage=waves.map((row,i)=>row.map(h=>slot===i?h*2:0));
         return {ok:true,damage:damage[0][0],waves,profile:{initial:100,aoe:slot!==2,damage}};
       }
-      if(q.mode==='suggestWaves')return {ok:true,status:'hint',plan,clearedWaves:3,simulations:4};
+      if(q.mode==='suggestWaves')return {ok:true,status:'hint',plan,clearedWaves:waves.length,simulations:4};
       if(q.mode==='certifyHands')return certify(q);
       if(q.mode==='proveHands')return {ok:true,status:'unknown',proofModel:'hands-v1',reason:'未支持的效果'};
       return {ok:true,status:'notFound'};
@@ -627,104 +642,18 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
     return {input:{...o,engine,proofAfterMs:60000},seen,plan};
   }
 
-  it('普通卡分面从派发到独立复核再入榜，同组三人通过一次即停止',async()=>{
-    const ctl=new AbortController();
-    const cards=[0,1,2].map(lockedSlot=>({svt:0,color:2,lockedSlot}));
-    const {input,seen}=waveFixture(q=>{
-      if(!q.hintPlan?.some(w=>w.fixedCards))return {ok:true,status:'unknown'};
-      return {...handPass,coverageFraction:['1','1'],strategy:{model:'simple-1',program:{'3:0':{cards,enemy:0,lane:0}}}};
-    });
-    const send=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await send(q);
-      if(q.mode==='probe')r.profile.effects=[{type:'forceSelf',target:'self',skill:1}];
-      if(q.mode==='suggestWaves'){
-        if(!q.cardWaves?.includes(3))return {ok:true,status:'notFound'};
-        r.plan=[...r.plan.slice(0,2),{wave:3,skills:[],actor:0,nps:[],fixedCards:cards}];
-      }
-      return r;
-    };
-    const r=await jointSearch({...input,signal:ctl.signal,budgetMs:4000,practical:true,simpleRules:true,
-      battleOptions:{coverage:100},onProgress:x=>{if(x.tiers.current.results.length)ctl.abort()}});
-    expect(seen.some(q=>q.mode==='certifyHands'&&q.hintPlan?.[2]?.fixedCards)).toBe(true);
-    expect(r.stats.waveSearch.solvedFamilies).toBe(1);
-    expect(r.tiers.current.results[0].verification.strategy.program['3:0'].cards).toEqual(cards);
-    const scores=r.stats.waveSearch.laneScores;
-    expect(scores.暴击.总分).toBeCloseTo(scores.暴击.次数+.2);
-    expect(scores.宝具.总分).toBe(0);
-  },12000);
+  it('旧搜索只管单面：试伤读出多面就停下报错，不再派发战斗（SPEC 第 10 节 2026-12-11）',async()=>{
+    for(const practical of [false,true]){
+      const {input,seen}=waveFixture(()=>{throw Error('多面不应复核')},[[10,10],[20,20],[30]]);
+      await expect(jointSearch({...input,practical,simpleRules:practical,battleOptions:{coverage:100}}))
+        .rejects.toThrow('旧搜索只支持单面关卡');
+      // 一个引擎：读出多面的第一次试伤之后不再试伤
+      expect(seen.filter(q=>q.mode==='probe')).toHaveLength(1);
+      expect(seen.some(q=>q.mode!=='probe')).toBe(false);
+    }
+  });
 
-  it('28 件可选时让推进中的同一路线累计到模拟 58 秒，避免每件只试几秒',async()=>{
-    const used=new Set(),ctl=new AbortController();
-    const {input}=waveFixture(q=>{
-      const i=(q.cursor?.frame.wide['1'].i??0)+1;
-      if(i===58)return {...handPass,coverageFraction:['1','1'],strategy:{model:'simple-1',program:{}}};
-      return {ok:true,status:'pending',proofModel:'hands-v1',npState:'needsReview',ms:1000,
-        cursor:{frame:{npMiss:true,wide:{'1':{id:'same',i,count:58}}}}};
-    });
-    input.mysticCodes=Array.from({length:28},(_,i)=>({id:2000+i,level:10,effects:[]}));
-    const send=input.engine.request;
-    input.engine.request=async q=>{if(q.mode==='suggestWaves')used.add(q.mysticCode.id);return send(q)};
-    const r=await jointSearch({...input,signal:ctl.signal,budgetMs:4500,practical:true,simpleRules:true,
-      battleOptions:{coverage:100},onProgress:x=>{if(x.tiers.current.results.length)ctl.abort()}});
-    expect(r.stats.waveSearch.solvedFamilies).toBe(1);
-    expect(used.size).toBeLessThanOrEqual(5);
-    expect(r.stats.waveSearch.bondChanges.current['新三人组'].count).toBe(1);
-    expect(r.stats.waveSearch.service.weights).toEqual([.30,.45,.15,.10]);
-  },15000);
-
-  it('同组三人前几件礼装一直 pending，积压时仍切换到未试礼装，通过即停止找打法',async()=>{
-    const used=new Set(),trials=[],ctl=new AbortController();
-    let success=false,late=0;
-    const {input,plan}=waveFixture(q=>{
-      if(used.size>=5&&q.mysticCode.id===trials[4]){
-        success=true;
-        return {...handPass,coverageFraction:['1','1'],strategy:{model:'simple-1',program:{}}};
-      }
-      return {ok:true,status:'pending',proofModel:'hands-v1',npState:'needsReview',ms:500,
-        cursor:{frame:{npMiss:true},n:(q.cursor?.n??0)+1}};
-    });
-    input.mysticCodes=Array.from({length:7},(_,i)=>({id:700+i,level:10,effects:[]}));
-    const send=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await send(q);
-      if(q.mode!=='suggestWaves')return r;
-      if(success)late++;
-      if(!used.has(q.mysticCode.id)){used.add(q.mysticCode.id);trials.push(q.mysticCode.id)}
-      return {...r,alternatives:Array.from({length:9},(_,i)=>plan.map(w=>({...w,skills:[{svt:0,skill:i}]})))};
-    };
-    const r=await jointSearch({...input,signal:ctl.signal,budgetMs:3500,practical:true,simpleRules:true,
-      battleOptions:{coverage:100},onProgress:x=>{if(x.tiers.current.results.length)ctl.abort()}});
-    expect(used.size).toBeGreaterThanOrEqual(5);
-    expect(r.stats.waveSearch.gearTrials).toBeGreaterThan(0);
-    expect(r.tiers.current.results[0].verification.coverageFraction).toEqual(['1','1']);
-    expect(r.stats.waveSearch.solvedFamilies).toBe(1);expect(late).toBe(0);
-  },15000);
-
-  it('百分之百模式拒绝四舍五入到一百的不足覆盖，继续同组直到独立验证通过',async()=>{
-    const pass={...handPass,strategy:{model:'simple-1',program:{}}};
-    let calls=0;
-    const {input,plan}=waveFixture(()=>++calls===1?{...pass,coverageFraction:['9999','10000']}:
-      calls===2?{...pass,replayVerified:false}:{...pass,coverageFraction:['1','1']});
-    const send=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await send(q);
-      if(q.mode==='suggestWaves')return {...r,alternatives:[0,1].map(mc=>plan.map(w=>({...w,skills:[{mc}]})))};
-      return r;
-    };
-    const result=await jointSearch({...input,budgetMs:2000,practical:true,simpleRules:true,battleOptions:{coverage:100}});
-    expect(calls).toBe(3);
-    expect(result.tiers.current.results[0].verification.coverageFraction).toEqual(['1','1']);
-    expect(result.stats.waveSearch.solvedFamilies).toBe(1);
-  },15000);
-  it('多面实战只追第一名，单面本照旧证明前 N 名（practicalTargetRank，用户 2026-12-09）',async()=>{
-    const pass={...handPass,coverageFraction:['1','1'],strategy:{model:'simple-1',program:{}}};
-    const {input}=waveFixture(()=>pass);
-    const multi=await jointSearch({...input,budgetMs:1500,practical:true,simpleRules:true,battleOptions:{coverage:100},
-      topN:3,targetRank:3,practicalTargetRank:1,targetScope:'all',practicalScope:'global'});
-    expect(multi.stats.targetRank).toBe(1);
-    // 多面本选“全部适用榜单”时只追全局榜（用户 2026-12-09）
-    expect(multi.stats.targetScope).toBe('global');
+  it('单面本照旧证明前 N 名，传了旧的多面参数也不收窄（用户 2026-12-09）',async()=>{
     const single=await jointSearch({...ordinary(),budgetMs:Infinity,topN:2,targetRank:2,practicalTargetRank:1,practicalScope:'global',targetScope:'supportBack',
       engine:engineFor(req=>req.team.some(s=>s?.support)?{ok:true,status:'notFound'}:verified)});
     expect(single.stats.targetRank).toBe(2);
@@ -734,136 +663,30 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
     const all=await jointSearch({...ordinary(),budgetMs:Infinity,topN:1,targetRank:1,practicalTargetRank:1,practicalScope:'global',targetScope:'all',engine:engineFor(()=>verified)});
     expect(all.stats.targetScope).toBe('all');
   },15000);
-  it('首解入榜后继续运行，不再向同组三人派发新打法，迟到任务不重开队列',async()=>{
-    const pass={...handPass,coverageFraction:['1','1'],strategy:{model:'simple-1',program:{}}};
-    const {input,seen,plan}=waveFixture(()=>pass);
-    const send=input.engine.request;
-    input.engine.workers=[{},{}];
-    input.engine.request=async q=>{
-      const r=await send(q);
-      if(q.mode==='suggestWaves')return {...r,alternatives:[plan.map(w=>({...w,skills:[{mc:1}]}))]};
-      return r;
-    };
-    let at=-1;
-    const result=await jointSearch({...input,budgetMs:1800,practical:true,simpleRules:true,battleOptions:{coverage:100},
-      onProgress:r=>{if(at<0&&r.tiers.current.results.length)at=seen.length}});
-    expect(at).toBeGreaterThan(0);
-    expect(seen.slice(at).filter(q=>['verify','suggestWaves','certifyHands','proveHands'].includes(q.mode))).toEqual([]);
-    expect(result.stats.waveSearch.solvedFamilies).toBe(1);
-    expect(result.tiers.current.results).toHaveLength(1);
-  },15000);
-  it('多面续算先恢复榜单，识别面数后恢复封组，即便恢复结果已达到第一名',async()=>{
-    const saved=[];let feedback,before;
-    const pass={...handPass,coverageFraction:['1','1'],strategy:{model:'simple-1',program:{'3:0':{cards:[{np:0},{},{}]}}}};
-    const checkpoint=()=>({feedback,saveFeedback:x=>{feedback=structuredClone(x)},wrap(){},wins:()=>saved.slice(),win:w=>saved.push(structuredClone(w))});
-    for(const resume of [false,true]){
-      const {input,seen}=waveFixture(()=>pass);
-      const result=await jointSearch({...input,checkpoint,budgetMs:3000,practical:true,simpleRules:true,battleOptions:{coverage:100}});
-      expect(result.tiers.current.results).toHaveLength(1);
-      expect(result.stats.waveSearch.solvedFamilies).toBe(1);
-      expect(result.stats.proof.practical).toBe(true);
-      expect(saved).toHaveLength(1);
-      expect(feedback.rewarded).toHaveLength(1);
-      expect(feedback.lanes.np.sum).toBeCloseTo(feedback.lanes.np.n+.2);
-      if(resume){
-        expect(result.stats.waveSearch.laneScores).toEqual(before);
-      }else before=result.stats.waveSearch.laneScores;
-      if(resume)expect(seen.filter(q=>['suggestWaves','certifyHands','proveHands'].includes(q.mode))).toEqual([]);
-    }
-  },15000);
-  it('默认卡位和显式卡位共用复核，反例提示不能充当通过证明',async()=>{
-    const fail=[{hand:[0,1,2,3,4],shortfall:{wave:1,actor:0,reason:'attack',remainingHp:[2,0],stars:40}}];
-    const {input,seen,plan}=waveFixture(()=>({ok:true,status:'unknown',candidateFailed:true,failedExample:fail}));
-    const send=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await send(q);
-      if(q.mode==='suggestWaves')return {...r,alternatives:[plan.map(w=>({...w,enemyTarget:0,cardPattern:[...w.nps,-1,-1]}))]};
-      return r;
-    };
-    const result=await jointSearch({...input,budgetMs:1200,practical:true,simpleRules:true,battleOptions:{coverage:100}});
-    expect(result.tiers.current.results).toHaveLength(0);
-    expect(result.stats.waveSearch.mergedReviews).toBeGreaterThan(0);
-    expect(result.stats.waveSearch.repairs).toBeGreaterThan(0);
-    expect(seen.some(q=>q.examplesToChallenge?.length)).toBe(true);
-  },15000);
-  it('实用搜索按组三人重排并立即入榜，不启动全局证明',async()=>{
-    const ctrl=new AbortController();
-    const pass={...handPass,coverageFraction:['1','1'],strategy:{model:'simple-1',program:{}}};
-    const {input,seen}=waveFixture(q=>q.cursor?pass:{ok:true,status:'pending',cursor:{frame:{retry:0}}});
-    let first=false;
-    const result=await jointSearch({...input,liveProgressMs:500,practical:true,simpleRules:true,signal:ctrl.signal,battleOptions:{coverage:100},
-      onProgress:r=>{if(r.tiers.current.results.length){first=true;ctrl.abort()}}});
-    expect(first).toBe(true);expect(result.tiers.current.results.length).toBe(1);
-    expect(seen.some(x=>x.mode==='proveHands')).toBe(false);
-    expect(result.stats.proof.practical).toBe(true);
-  },20000);
-  it('同配置两条单独不合格的样例可联合通过且只占一个名次',async()=>{
-    const pass={...handPass,strategy:{model:'simple-1',program:{}}};
-    const {input,seen,plan}=waveFixture(q=>q.jointProgram?pass:{ok:true,status:'unknown'});
-    const send=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await send(q);
-      return q.mode==='suggestWaves'?{...r,alternatives:[plan.map((w,i)=>i===1?{...w,skills:[{mc:0}]}:w)]}:r;
-    };
-    const r=await jointSearch({...input,simpleRules:true,battleOptions:{coverage:100}});
-    expect(seen.some(x=>x.jointProgram)).toBe(true);
-    expect(r.tiers.current.results).toHaveLength(1);
-  });
-  it('长复核跨过旧重试上限后仍自动续算',async()=>{
-    const {input,seen}=waveFixture(q=>(q.cursor?.frame.retry??0)>=5?{...handPass,strategy:{model:'simple-1',program:{}}}:
-      {ok:true,status:'pending',cursor:{frame:{retry:(q.cursor?.frame.retry??0)+1}}});
-    const r=await jointSearch({...input,simpleRules:true,battleOptions:{coverage:100}});
-    expect(seen.some(x=>x.npProbe)).toBe(true);expect(r.tiers.current.results).toHaveLength(1);
-  });
+
   it('暂缓自动复核仍保存，独立手动通过可并入活动榜单',async()=>{
-    const {input,seen}=waveFixture(()=>{throw Error('暂缓时不应自动复核')});
+    const seen=[];
+    const engine=engineFor(q=>{
+      seen.push(q);
+      if(q.mode==='verify')return verified;
+      if(q.mode==='certifyHands')throw Error('暂缓时不应自动复核');
+      return {ok:true,status:'unknown',proofModel:'hands-v1'};
+    });
     let saved=0;
     const store={add(){saved++;return 'k'},policy:()=>({auto:false,choices:{}}),pass:()=>handPass};
-    const r=await jointSearch({...input,source:{engine:{}},routeStore:()=>store,battleOptions:{coverage:100}});
+    const r=await jointSearch({...handFixture(),engine,proofAfterMs:60000,source:{engine:{}},routeStore:()=>store,battleOptions:{coverage:100}});
     expect(saved).toBeGreaterThan(0);
     expect(seen.some(q=>q.mode==='certifyHands')).toBe(false);
     expect(r.tiers.current.results[0].verification.replayVerified).toBe(true);
   });
 
-  it('多面复核积压时继续推进已有路线，独立重放后入榜',async()=>{
-    const {input,seen,plan}=waveFixture(q=>q.hintPlan===plan
-      ?q.cursor?handPass:{ok:true,status:'pending',cursor:{frame:{final:{}}}}
-      :{ok:true,status:'unknown'});
-    const ask=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await ask(q);
-      return q.mode==='suggestWaves'?{...r,alternatives:Array.from({length:12},(_,i)=>
-        plan.map((w,k)=>k===2?{...w,enemyTarget:i}:w))}:r;
-    };
-    const r=await jointSearch({...input,battleOptions:{coverage:100}});
-    expect(seen.filter(q=>q.mode==='certifyHands'&&q.hintPlan===plan)).toHaveLength(2);
-    expect(r.tiers.current.results[0].verification.replayVerified).toBe(true);
-    expect(r.stats.waveSearch.lastCheck.serviceMs).toBeGreaterThanOrEqual(0);
-  });
-
-  it('逐面清场的补刀备选也须送验，主建议失败后只有覆盖达标的备选可以入榜',async()=>{
-    const {input,seen,plan}=waveFixture(q=>q.hintPlan[2].enemyTarget===0
-      ? handPass : {ok:true,status:'unknown',proofModel:'hands-v1'});
-    const alt=plan.map((w,i)=>i===2?{...w,enemyTarget:0}:w);
-    const ask=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await ask(q);
-      return q.mode==='suggestWaves'?{...r,alternatives:[alt,alt,plan]}:r;
-    };
-    const r=await jointSearch({...input,battleOptions:{coverage:100}});
-    const checks=seen.filter(q=>q.mode==='certifyHands');
-    expect(checks.some(q=>q.hintPlan===plan)).toBe(true);
-    expect(checks.some(q=>q.hintPlan===alt)).toBe(true);
-    expect(r.tiers.current.results[0].verification).toMatchObject({plan:alt,replayVerified:true});
-  });
-
-  it('证明优先仍调度快搜，完整搜索识别双重命中并可独立找到解',async()=>{
+  it('证明优先时完整搜索识别双重命中并可独立找到解',async()=>{
     const {input,seen}=waveFixture(()=>({ok:true,status:'unknown',proofModel:'hands-v1'}));
-    const driver=input.locks.ownSlots[3],ask=input.engine.request;
+    const driver=input.locks.ownSlots[1],ask=input.engine.request;
     input.engine.request=async q=>{
       const r=await ask(q);
       if(q.mode==='probe'&&q.team[0].svtId===driver)
-        r.profile.matchup=[[],[],[{relation:2000,special:1500}]];
+        r.profile.matchup=[[{relation:2000,special:1500}]];
       if(q.mode==='proveHands'){
         await new Promise(resolve=>setTimeout(resolve,8));
         return seen.filter(x=>x.mode==='proveHands').length===1
@@ -874,11 +697,10 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
     const checkpoint=()=>({priority:true,wrap(){},wins:()=>[],win(){}});
     const r=await jointSearch({...input,checkpoint,proofAfterMs:0});
     expect(r.stats.proof.doubleTurns).toBeGreaterThan(0);
-    expect(seen.some(q=>q.mode==='suggestWaves')).toBe(true);
     expect(r.tiers.current.results.length).toBeGreaterThan(0);
   });
 
-  it('目标为培养上限时，己方试伤、逐面快搜与完整证明均先用上限，仍保留现状解',async()=>{
+  it('目标为培养上限时，己方试伤与完整证明均先用上限，仍保留现状解',async()=>{
     const {input,seen}=waveFixture(()=>({ok:true,status:'unknown',proofModel:'hands-v1'}));
     input.settings.training={limits:{lv:120,atkFou:2000}};
     const ask=input.engine.request;
@@ -893,81 +715,9 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
     const probes=seen.filter(q=>q.mode==='probe').flatMap(own);
     expect(probes.length).toBeGreaterThan(0);
     expect(probes.every(s=>s.lv===120&&s.atkFou===2000)).toBe(true);
-    for(const mode of ['suggestWaves','proveHands'])
-      expect(own(seen.find(q=>q.mode===mode)).every(s=>s.lv===120)).toBe(true);
+    expect(own(seen.find(q=>q.mode==='proveHands')).every(s=>s.lv===120)).toBe(true);
     expect(r.tiers.current.results.length).toBeGreaterThan(0);
     expect(r.tiers.custom.results.length).toBeGreaterThan(0);
-  });
-
-  it('逐面队列优先能补上实际伤害缺口的礼装和当前培养档',async()=>{
-    const {input,seen}=waveFixture(()=>handPass);
-    // 原样本每面已打出两倍血量，两件衣服对过线贡献同为零。改为攻击提升后才能过线。
-    const ask=input.engine.request;
-    input.engine.request=async q=>{
-      const r=await ask(q);
-      if(q.mode==='probe')r.profile.damage=r.profile.damage.map(row=>row.map(v=>v*0.4));
-      return r;
-    };
-    const mysticCodes=[{id:91,level:1,effects:[]},{id:92,level:1,effects:[{key:'upAtk|ptAll|',value:500,offense:true}]}];
-    await jointSearch({...input,mysticCodes,tiers:['current','high'],targetTier:'current'});
-    const first=seen.find(q=>q.mode==='suggestWaves');
-    expect(first.mysticCode.id).toBe(92);
-    expect(first.team.filter(Boolean).every(x=>x.lv!==120)).toBe(true);
-  });
-
-  it('逐面分工提示跨片完成三卡复核，沿用同一队、操作和覆盖要求入榜',async()=>{
-    const cursor={frame:{wave:2}};
-    const {input,seen,plan}=waveFixture(q=>q.cursor
-      ? {...handPass,coveragePercent:95,coverageFraction:['19','20']}
-      : {ok:true,proofModel:'hands-v1',status:'pending',cursor});
-    const r=await jointSearch({...input,battleOptions:{coverage:95,random:955}});
-    const hint=seen.find(q=>q.mode==='suggestWaves');
-    expect(hint).toBeDefined();
-    const checks=seen.filter(q=>q.mode==='certifyHands');
-    expect(checks.map(q=>q.cursor)).toEqual([undefined,cursor]);
-    for(const q of checks){
-      expect(q.hintPlan).toEqual(plan);
-      expect(q.team).toEqual(hint.team);
-      expect(q.mysticCode).toEqual(hint.mysticCode);
-      expect(q.options).toMatchObject({hands:true,coverage:95,random:955});
-    }
-    expect(r.stats.waveSearch).toMatchObject({certified:1,cleared:3});
-    expect(r.tiers.current.results[0].verification).toMatchObject({
-      kind:'byHand',plan,replayVerified:true,coverageFraction:['19','20'],
-    });
-  });
-
-  it('多面提示已清面但复核未完成、重放失败或覆盖不足，均不能入榜或证明无解',async()=>{
-    for(const end of [
-      {ok:true,status:'unknown',proofModel:'hands-v1'},
-      {...handPass,replayVerified:false},
-      {...handPass,coveragePercent:100,coverageFraction:['999999999','1000000000']},
-    ]){
-      const {input,seen}=waveFixture(q=>q.cursor?end:
-        {ok:true,proofModel:'hands-v1',status:'pending',cursor:{step:1}});
-      const r=await jointSearch(input);
-      expect(seen.some(q=>q.mode==='certifyHands'&&q.cursor?.step===1)).toBe(true);
-      expect(r.stats.waveSearch.hints).toBeGreaterThan(0);
-      expect(r.stats.waveSearch.certified).toBe(0);
-      expect(r.tiers.current.results).toEqual([]);
-      expect(r.tiers.current.npRemainingUpper).toBe(r.initialUpper);
-      expect(r.stats.stopReason).toBe('blocked');
-      expect(r.stats.goalProven).toBe(false);
-    }
-  });
-
-  it('复核分片期间手动停止，保留尚未证明的上界',async()=>{
-    const abort=new AbortController();
-    const {input,seen}=waveFixture(q=>{
-      if(q.cursor)abort.abort();
-      return {ok:true,proofModel:'hands-v1',status:'pending',cursor:{step:1}};
-    });
-    const r=await jointSearch({...input,signal:abort.signal});
-    expect(seen.some(q=>q.mode==='certifyHands'&&q.cursor)).toBe(true);
-    expect(r.stats.stopReason).toBe('cancelled');
-    expect(r.tiers.current.results).toEqual([]);
-    expect(r.tiers.current.npRemainingUpper).toBe(r.initialUpper);
-    expect(r.stats.goalProven).toBe(false);
   });
 
 
@@ -1017,7 +767,8 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
     const {input}=waveFixture(()=>handPass);
     const original=input.engine.request;
     let retries=0;
-    input.engine.request=async q=>{if(q.exactRecovery)retries++;return original(q)};
+    // 单面：快搜通过后经手牌复核入榜，完整证明一直未决
+    input.engine.request=async q=>{if(q.exactRecovery)retries++;return q.mode==='verify'?verified:original(q)};
     const r=await jointSearch(input);
     expect(r.tiers.current.results[0].bond).toBe(r.initialUpper);
     expect(retries).toBe(0);

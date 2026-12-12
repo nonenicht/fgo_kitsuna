@@ -1,3 +1,5 @@
+import {SimplePlan} from './simple-plan.jsx';
+import {weakHandProgram} from '../solver/practicalEntries.js';
 import { useState } from 'preact/hooks';
 import { codeNames } from '../solver/trainingCatalog.js';
 import { createTraining, DEFAULT_LIMITS, FOU_MAX, LIMIT_PRESETS, limitsAllowTraining, normalizeLimits, snapFou, trainingItems } from '../solver/training.js';
@@ -7,13 +9,14 @@ import { ReplayHands, ScoreDetails, Trace } from './battle-details.jsx';
 import { canRefine, localJob, startRefine, stopRefine, useRefine } from './refine-store.js';
 import { CEName } from './common.jsx';
 import { adjustableFront } from '../solver/ceLocks.js';
+import { limitShown } from './multiwave-controls.js';
 
 // 培养上限面板（SPEC 第 10 节 2026-12-07）：每项可勾选“允许培养”，用拖动条或输入框设上限，和 Laplace 的设置方式一样。
 // 实际值 = max(账号现有值, 上限)，绝不降级。只出一个榜：按上限培养（每条标明是否需要培养）。
 const LIMIT_ROWS = [
   { key: 'lv', label: '等级', min: 1, max: 120, fmt: v => 'Lv ' + v },
   ...[0, 1, 2].map(i => ({ key: 'skillLvs', i, label: '技能 ' + (i + 1), min: 1, max: 10, group: '技能' })),
-  ...[0, 1, 2, 3, 4].map(i => ({ key: 'appendLvs', i, label: 'Append ' + (i + 1), min: 1, max: 10, group: 'Append' })),
+  ...[0, 1, 2, 3, 4].map(i => ({ key: 'appendLvs', i, label: 'Append ' + (i + 1), help:'0 表示不培养该项。账号已有等级是下限。', min: 0, max: 10, group: 'Append' })),
   { key: 'atkFou', label: 'ATK 芙芙', min: 0, max: FOU_MAX, fou: true, fmt: v => '+' + v, group: '芙芙与指令卡' },
   { key: 'hpFou', label: 'HP 芙芙', min: 0, max: FOU_MAX, fou: true, fmt: v => '+' + v, group: '芙芙与指令卡' },
   { key: 'cardStrengthens', label: '指令卡 ATK', min: 0, max: 500, step: 20, fmt: v => '+' + v, group: '芙芙与指令卡',
@@ -50,7 +53,9 @@ function LimitRow({ row, value, onChange, disabled }) {
 }
 
 // extra：新算法（普通多面本）多出来的几行（宝具、礼装攻击力、冠位、逐人调整），由实战计算页传进来（用户 2026-12-10 同意合并）
-export function TrainingOptions({ value = {}, onChange, disabled, preview = [], account, extra = null }) {
+// multiWave：普通多面本（新实战计算）。新算法不读的几项不显示（用户 2026-12-11）：
+//   HP 芙芙（不培养，按账号现有）、搜索方式和纹章（只有原来的搜索用）、按原来规则算的预览（新算法 ATK 芙芙至少 1000、宝具按上面设的，和预览不一样）
+export function TrainingOptions({ value = {}, onChange, disabled, preview = [], account, extra = null, multiWave = false }) {
   const v = value ?? {}, patch = x => onChange({ ...v, ...x });
   let limits;
   try { limits = normalizeLimits(v.limits); } catch { limits = normalizeLimits(DEFAULT_LIMITS); }
@@ -63,19 +68,21 @@ export function TrainingOptions({ value = {}, onChange, disabled, preview = [], 
   };
   const groups = [];
   for (const r of LIMIT_ROWS) {
+    if (!limitShown(r.key, multiWave)) continue;
     const g = r.group ?? '';
     if (!groups.length || groups.at(-1).name !== g) groups.push({ name: g, rows: [] });
     groups.at(-1).rows.push(r);
   }
   // 预览：编队里锁定的己方从者，按现在的上限常规验证时会练到多少
   let trainer = null;
-  try { trainer = createTraining({ account: account ?? {}, options: { limits } }); } catch { trainer = null; }
+  if (!multiWave && preview.length) try { trainer = createTraining({ account: account ?? {}, options: { limits } }); } catch { trainer = null; }
   const shown = trainer ? preview.map(p => {
     try { return { ...p, changes: trainer.preset(p.sv, 'custom').changes }; } catch (e) { return { ...p, error: e.message }; }
   }) : [];
-  const allowed = limitsAllowTraining(limits);
+  // 多面本上不显示的项（HP 芙芙）勾着也不算“按上限培养”
+  const allowed = limitsAllowTraining(multiWave ? { ...limits, hpFou: null } : limits);
   return <details class="training-options" open>
-    <summary>培养 / 计算基准（己方） · {allowed ? '按上限培养' : '全部不培养'}{v.expanded ? ' · 逐项尝试' : ''}</summary>
+    <summary>培养 / 计算基准（己方） · {allowed ? '按上限培养' : '全部不培养'}{v.expanded && !multiWave ? ' · 逐项尝试' : ''}</summary>
     <fieldset disabled={disabled}>
       <div class="row gap wrap preset-row">
         <span class="field-label">一键填入<Help>只是快捷填好下面各项的上限，填完还能再改。“T1 基础”“T1 额外”“综合”对应原来的三档。</Help></span>
@@ -91,10 +98,10 @@ export function TrainingOptions({ value = {}, onChange, disabled, preview = [], 
       {extra}
       <div class="limit-group">
         <div class="limit-group-name">其他</div>
-        <Field label="礼装等级" help="勾选后，己方礼装可以升到当前突破次数允许的最高等级。不改突破次数。">
+        <Field label="礼装等级" help="勾选后，没锁定的己方礼装按当前突破次数能升到的最高等级算，没升到的列进培养清单。不改突破次数。账号页给单张礼装设的锁定和等级上限照旧生效。编队里锁定的礼装按格子里填的等级算，不升。">
           <label><input type="checkbox" checked={limits.ce} onChange={e => patch({ limits: { ...limits, ce: e.currentTarget.checked } })} /> 允许升级</label>
         </Field>
-        <Field label="搜索方式" help="常规：每个勾选的项目直接拉到上限去验证，最快，结果写的是“按上限培养能通关”。逐项尝试：在上限内一项一项地试，先试改动少的，可能慢很多。要看最省的几种练法，用结果下面的精细降配。">
+        {!multiWave && <><Field label="搜索方式" help="常规：每个勾选的项目直接拉到上限去验证，最快，结果写的是“按上限培养能通关”。逐项尝试：在上限内一项一项地试，先试改动少的，可能慢很多。要看最省的几种练法，用结果下面的精细降配。">
           <select value={v.expanded ? 'each' : 'max'} onChange={e => patch({ expanded: e.currentTarget.value === 'each' })}>
             <option value="max">常规：直接按上限验证</option>
             <option value="each">逐项尝试：先试改动少的</option>
@@ -117,15 +124,16 @@ export function TrainingOptions({ value = {}, onChange, disabled, preview = [], 
           <button type="button" disabled={!pick} onClick={() => setCode(pick, (codes[pick] ?? 0) + 1)}>添加</button>
           {Object.entries(codes).map(([id, n]) => <div key={id}><label>{codeNames[id] ?? id} × <input type="number" min="0" step="1" value={n} onChange={e => setCode(id, +e.currentTarget.value)} /></label>
             <button type="button" onClick={() => setCode(id, 0)}>移除</button></div>)}
-        </div>}
+        </div>}</>}
       </div>
-      {shown.length > 0 && <div class="limit-preview">
+      {!multiWave && shown.length > 0 && <div class="limit-preview">
         <div class="limit-group-name">预览：编队里锁定的己方从者（常规模式会练到）</div>
         {shown.map(p => <div class="row gap wrap small"><b>{p.name}</b>
           {p.error ? <span class="warn">{p.error}</span> : p.changes.length ? p.changes.map(c => <span class="chip up">{c}</span>) : <span class="muted">无需培养</span>}
         </div>)}
       </div>}
-      <p class="small muted">宝具等级、冠位资格、突破次数和助战配置不在这里培养。素材、QP、圣杯、硬币和开孔条件都没有核对，新增的培养都是假设。</p>
+      <p class="small muted">{multiWave ? '宝具和冠位按上面“新算法另外用的”算，HP 芙芙按账号现有。助战配置在“助战”里设。'
+        : '宝具等级、冠位资格、突破次数和助战配置不在这里培养。'}素材、QP、圣杯、硬币和开孔条件都没有核对，新增的培养都是假设。</p>
     </fieldset>
   </details>;
 }
@@ -300,12 +308,10 @@ export function CeFloors({ data, entry, quest, locks, account, runLocal, blocked
   // 可选功能：前排己方从者的礼装都在编队里锁定了，就没有可调整的，不能点
   const none = !adjustableFront(entry, searchSettings?.cells).length;
   const ceLabel = (c) => (c?.id != null && ce(c.id) ? <CEName ce={ce(c.id)} /> : <span class="muted">不带</span>);
+  const ceText = (id) => ce(id)?.cn ?? ce(id)?.jp ?? String(id);
   return <div class="refine-ce">
     <p class="refine-head"><b>前排礼装攻击力</b>
-      <Help>羁绊礼装对战斗的影响只有攻击力和 HP。按这条结果的打法，把每位前排的礼装逐档换成攻击力更低的羁绊礼装（最低到不带）重放，
-        找出每人能过的最低一档；再锁定前排三人，让羁绊计算器在“每人的礼装攻击力不低于下限”的条件下分配前排礼装和后排，
-        取羁绊最高的编成，用这个编成再重放一次，通过才列出。打法、培养、助战和魔术礼装都不变；换一种打法才能用上的编成不在范围内。
-        假设攻击力越高越不会更差，每个结论都有一次真实通过的重放作依据。</Help></p>
+      <Help>逐档试换前排礼装。攻击力仅用于安排检查顺序。在羁绊候选中按实际配置复核，保留技能、选敌和宝具位置。以换装后显示的出牌为准。</Help></p>
     <div class="row gap wrap">
       <button type="button" disabled={!busy && (none || (!!blocked && !blocked.startsWith('本机服务')))}
         onClick={busy ? () => st.ctrl.abort() : start}>{busy ? '停止' : r ? '重新计算' : '按这套打法重新分配礼装'}</button>
@@ -319,17 +325,20 @@ export function CeFloors({ data, entry, quest, locks, account, runLocal, blocked
         {r.floors.map((f) => <tr>
           <td>{f.kind === 'own' ? svt(f.svtId) : f.kind === 'support' ? '助战' : svt(entry.layout[f.index]?.id)}</td>
           <td>{f.kind === 'own' ? <>现在 {ceLabel(f.current)}（攻击力 {f.currentAtk}）</> : f.kind === 'support' ? '不调整' : '编队里锁定了礼装，不调整'}</td>
-          <td class="c">{f.kind !== 'own' ? '—' : f.floor === 0 ? '不带礼装也能过' : '至少 ' + f.floor + ' 攻击力'}</td>
+          <td class="c">{f.kind !== 'own' ? '—' : f.floor === 0 ? '不带礼装也能过' : '试得 ' + f.floor + ' 攻击力'}</td>
         </tr>)}
       </tbody></table>
       {r.best ? <div class="refine-pick">
-        <b>这套打法下羁绊最高的编成：{r.best.bond}</b>
+        {r.best.hint&&<SimplePlan data={data} entry={entry} verification={{kind:"practical",coverageModel:"cards-v2",coveragePercent:100,strategy:weakHandProgram(r.best.hint)}}/>}<b>本次已核对的最高羁绊 · {r.best.bond}</b>
         <span class={'chip ' + (r.best.gain > 0 ? 'ok' : 'info')}>{r.best.gain > 0 ? '比现在高 ' + r.best.gain : '和现在一样'}</span>
         <span class="chip ok">同一套打法重放通过 ✓</span>
         <ol class="small">{r.best.layout.map((c, i) => <li>{i < 3 ? '前排' : '后排'}：{c?.kind === 'own' ? <>{svt(c.id)} · {ceLabel(c.ceBuilds?.[0])}</>
           : c?.kind === 'support' ? '助战（不变）' : <span class="muted">空</span>}</li>)}</ol>
+        {/* 没锁定的礼装按能升到的最高等级算时，没升到的要培养（SPEC 第 10 节 2026-12-11） */}
+        {r.best.ceTraining?.length > 0 && <div class="row gap wrap small">需要培养
+          {r.best.ceTraining.map((t) => <span class="chip up">{t.svtId != null ? svt(t.svtId) + ' · ' : ''}礼装 {ceText(t.ceId ?? t.id)} Lv{t.from}→{t.to}</span>)}</div>}
       </div> : <p class="warn">{r.note}</p>}
-      <p class="small muted">满足下限的编成 {r.candidates} 个（共列出 {r.ranked} 个）· 重放 {r.replays} 次。只在这里显示，不改变这条结果的名次。</p>
+      <p class="small muted">实际考察 {r.candidates} 个，其中满足参考下限 {r.aboveFloor ?? "—"} 个（共列出 {r.ranked} 个）· 重放 {r.replays} 次。只在这里显示，不改变这条结果的名次。</p>
     </>}
   </div>;
 }

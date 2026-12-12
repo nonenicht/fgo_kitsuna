@@ -317,7 +317,6 @@ class _Simple {
   bool useFloor = false;
   bool pureOnly = false;
   Map<String, _Choices>? optionsCache;
-  List<List<_WavePlan>>? library;
   void offer(
     TeamVerifier v,
     List<int> h,
@@ -378,58 +377,6 @@ class _Simple {
           continue;
         }
         m.add({'skill': x.toJson()});
-      }
-      return;
-    }
-    if (library != null) {
-      // 同一面可从任意样例接续。只使用与当前技能前缀相符的下一步，
-      // 不继承样例的战斗结果。判断和后续入口仍是全局共享的决策变量。
-      final ends = <_WavePlan>[];
-      for (final script in library!) {
-        final plan = script[w - 1];
-        if (used.length > plan.skills.length ||
-            !_same(
-              used,
-              plan.skills.take(used.length).map((x) => x.toJson()).toList(),
-            ))
-          continue;
-        if (used.length < plan.skills.length) {
-          m.add({'skill': plan.skills[used.length].toJson()});
-        } else {
-          ends.add(plan);
-        }
-      }
-      // 先试无条件简单出卡，再试可见条件。保留不同宝具分工和跨面入口。
-      for (final plan in ends) {
-        if (plan.nps.length > 3 ||
-            !plan.nps.every(v.readyNps(actualDeparture: true).contains))
-          continue;
-        for (final lane in [0, if (w < g.initial._waves) 1]) {
-          m.add({
-            'cards': [
-              for (final n in plan.nps) {'np': n},
-              for (int i = plan.nps.length; i < 3; i++) <String, dynamic>{},
-            ],
-            'enemy': plan.enemyTarget ?? 0,
-            'lane': lane,
-          });
-        }
-      }
-      if (!tested)
-        for (final t in _preds.where((t) => t['n'] == 1 && t['eq'] != true))
-          m.add({
-            'test': [t],
-          });
-      for (final plan in ends) {
-        for (final a in g.attacks(
-          v,
-          h,
-          hint: plan.nps,
-          interleave: true,
-          enemy: plan.enemyTarget,
-        )) {
-          for (final t in _templates(v, a, w == g.initial._waves)) m.add(t);
-        }
       }
       return;
     }
@@ -831,7 +778,8 @@ Future<_J> _bounded(TeamVerifier initial, _J req, _HandRules rules) async {
     req['options'],
     req['hintPlan'],
     req['referencePlan'],
-    if (mode == 'certifyHands') ...[req['jointProgram'], req['teamPlans']],
+    // 第二项原是 teamPlans（多面拼接，2026-12-11 删了）。留 null 占位，旧断点和缓存的键不变。
+    if (mode == 'certifyHands') ...[req['jointProgram'], null],
     initial.battle.fieldDigest,
   ]);
   final cursor = req['cursor'],
@@ -840,13 +788,13 @@ Future<_J> _bounded(TeamVerifier initial, _J req, _HandRules rules) async {
     throw FormatException('简明打法断点不匹配');
   final prior = (f['nodes'] ?? 0) as int;
   final sw = Stopwatch()..start();
-  final multiplier = req['fastCertificateOnly'] == true ? 1 : 1 << ((f['retry'] ?? 0) as int).clamp(0, 25);
+  final multiplier = 1 << ((f['retry'] ?? 0) as int).clamp(0, 25);
   final clock = _Clock(
     replay || req['uninterrupted'] == true || exact && (f['retry'] ?? 0) >= 26
         ? const Duration(days: 36500)
         : Duration(
                 microseconds: max(
-                  req['fastCertificateOnly'] != true && (f['fixedSlices'] ?? 0) >= 3 ? 1000000 : 1000,
+                  (f['fixedSlices'] ?? 0) >= 3 ? 1000000 : 1000,
                   initial.budget.inMicroseconds,
                 ),
               ) *
@@ -884,10 +832,6 @@ Future<_J> _bounded(TeamVerifier initial, _J req, _HandRules rules) async {
 
   if (mode == 'certifyHands' && (hint == null || hint.length != initial._waves))
     return result('unknown', {'reason': '建议面数不匹配'});
-  final library = hint != null && req['teamPlans'] != null
-      ? [for (final a in req['teamPlans'] as List) _WavePlan.parse(a)!]
-      : null;
-  if (library != null && cursor == null) f['seedDone'] = true;
   final previousProgress = jsonEncode([f['progress'], f['wide']]);
   final previousEdges = (f['npDone'] as Map?)?.length ?? 0;
   final stack = f.putIfAbsent('stack', () => []) as List;
@@ -898,8 +842,6 @@ Future<_J> _bounded(TeamVerifier initial, _J req, _HandRules rules) async {
           ? _obj(req['strategy']['program'])
           : reference
           ? _reference(_maps(req['referencePlan']))
-          : library != null
-          ? <String, dynamic>{}
           : hint != null
           ? (req['jointProgram'] == null
                 ? _seed(hint, req['hintPlan'])
@@ -993,7 +935,6 @@ Future<_J> _bounded(TeamVerifier initial, _J req, _HandRules rules) async {
         hint: hint,
       );
       if (!audit) s.failed = rejected;
-      s.library = library;
       s.simpleOnly = simpleOnly;
       s.useFloor=rules.coverage==100 && !reference && !pureSearch &&
           req['options']?['strictCardWaves']!=true &&
@@ -1095,12 +1036,7 @@ Future<_J> _bounded(TeamVerifier initial, _J req, _HandRules rules) async {
           if (universal && audit) f['universal'] = true;
           p = _Prob.one;
         } else if (fixed && rules.coverage == 100) {
-          // 自动模式只接受充分证明。保存一致的断点，手动模式可按原输入继续。
-          if (req['fastCertificateOnly'] == true && !pureSearch && (f['wide']?['reduced']==true || !program.values.any((a)=>a['cards']!=null && _maps(a['cards']).every((c)=>c['np']==null)))) {
-            f['retry'] = 0;
-            return {...pending(), 'manualDepth': true,
-              'reason': '简化证明不足，可手动继续真实牌库复核'};
-          }
+          // 原来的“转手动”（fastCertificateOnly → manualDepth）只给旧搜索的多面分支用，2026-12-11 删了。
           // 全牌库是充分条件。失败必须按不放回牌库重查。
           final broad =
               _Simple(

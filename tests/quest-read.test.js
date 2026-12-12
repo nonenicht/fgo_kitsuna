@@ -146,7 +146,7 @@ it('要求单：能量按人记，两发宝具是两个人各要 100%；只出�
   // 随便一发宝具不用加成；30 万单怪要爆发加成；14 万单怪持续的就够
   expect(r.waves[0].options.find((o) => o.kind === 'anyNp').needs.buff).toBe('none');
   expect(readQuest({ waves: [[300000], [35000], [750000]], roster }).waves[0].options[0].needs.buff).toBe('burst');
-  expect(readQuest({ waves: [[140000], [35000], [750000]], roster }).waves[0].options[0].needs.buff).toBe('lasting');
+  expect(readQuest({ waves: [[140000], [35000], [750000]], roster }).waves[0].options.find(o=>o.kind==='strongNp').needs.buff).toBe('lasting');
   // 每个角色都记了几位靠自己充得满
   expect(r.waves[2].options[0].needs.roles[0]).toMatchObject({ count: 5, ready: 1 });
 });
@@ -304,8 +304,8 @@ it('全程方案：不放宝具的面省一发宝具并排在前面；同一面�
   const r = readQuest({ waves: [[90000], [60000, 70000], [1000000]], roster });
   // 第一面任意三张全暴击或锁卡的方案只要 2 发宝具，排在要 3 发的前面
   expect(r.plans[0].nps).toBe(2);
-  // 宝具最多的一套：第一面一发、第二面一发、第三面单怪两发合打
-  expect(r.plans.at(-1).nps).toBe(4);
+  // 第一面和第三面的单怪均可两发合打，第二面一发。
+  expect(r.plans.at(-1).nps).toBe(5);
   const nat = r.plans.find((x) => x.picks[0] === 'cardsNatural');
   expect(nat).toMatchObject({ nps: 2, stars: [0] });
   expect(nat.extra.some((s) => s.role === 'stars' && s.wave === 0)).toBe(true);
@@ -369,4 +369,19 @@ it('可选的第二发宝具放和不放各是一套方案：第三面光炮和�
   expect(base).toBeGreaterThanOrEqual(0);
   expect(base).toBeLessThan(r.plans.indexOf(both));
   expect(describeReading(r).join('|')).toMatch(/清小怪的光炮也放/);
+});
+
+it('队外第十人跨过单清线时，常规档保留单清、队友增益和两发宝具', () => {
+  const make = dmg => [
+    ...Array.from({length:9}, (_,i)=>svt(10+i,{dmg:100000})),
+    svt(19,{dmg}), svt(20,{adv:true,dmg:90000}), lasting
+  ];
+  for(const dmg of [99999,100000]){
+    const w=readQuest({waves:[[100000]],roster:make(dmg)}).waves[0];
+    expect(w.band).toBe('regular');
+    expect(w.clear).toBe(dmg===100000?10:9);
+    expect(w.options.find(o=>o.kind==='anyNp').needs.roles[0].all).toContain(10);
+    expect(w.options.find(o=>o.kind==='strongNp').needs.roles[0].all).toContain(20);
+    expect(w.options.find(o=>o.kind==='doubleNp').needs.roles).toHaveLength(2);
+  }
 });
