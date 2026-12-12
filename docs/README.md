@@ -1,12 +1,18 @@
 # Kitsuna 文档
 
-**当前版本 v1.0.0**（2026-12-12）。各版本的更新见[项目首页的更新记录](../README.md#更新记录)；新实战计算见 [ARCHITECTURE 第 22 节](ARCHITECTURE.md)。多面实战按下面的顺序读：
+**当前版本 v1.1.0**（2026-12-12）。各版本的更新见[项目首页的更新记录](../README.md#更新记录)。
+
+普通多面本先读[为什么换算法：首解、搜索顺序与最优性](math-multi-wave-history.md)，再看[实战计算流程（架构第 22 节）](ARCHITECTURE.md)和[指令卡覆盖、减冷却与降配](coverage-cards-v2.md)。完整数学目录见[配队搜索的数学原理与实现](mathematics.md)。
+
+### 多面本历史资料
+
+以下按旧方案的演变顺序列出，供查阅当时的推导和实验。
 
 1. [三人分批、简化证明与手动复核](math-batch.md)、[简明打法的复核与最优性](math-simple.md)
 2. [review.7 之后的多面搜索](math-review7-update.md)、[review.8 后的多面实战调度](math-review8-update.md)、[跨回合规划](math-temporal.md)
 3. [分层试跑、集中复核和三人组诊断](adaptive-depth.md)
 4. [单怪普通卡清面、主力提名和覆盖证明](math-card-waves.md)、[次数效果表](card-count-table.md)
-5. [榜首剪枝、复核奖励、续算与普通卡预筛](math-search-feedback.md)（最新，和前面冲突时以这篇为准）
+5. [榜首剪枝、复核奖励、续算与普通卡预筛](math-search-feedback.md)（2026-12-09）
 6. 其他：[桌面版资源估计与最优性边界](math-search-resources.md)、[精确搜索的未决分支](math-proof-recovery.md)、[review.6 数学说明](math-review6.md)
 
 第 2、3 篇讲的旧搜索多面调度在 2026-12-11 删掉了（旧搜索现在只管冠位战和单面本），只供追溯。
