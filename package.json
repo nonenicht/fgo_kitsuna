@@ -1,7 +1,7 @@
 {
   "name": "fgo-kitsuna",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "FGO 羁绊加成配队计算器（日服）",
   "scripts": {

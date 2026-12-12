@@ -40,3 +40,10 @@ it('未通过的短试只返回原因，助战不参加培养',async()=>{
   expect(r.rows).toHaveLength(0);
   expect(r.outfits[0].reason).toContain('剩余 CD 1');
 });
+
+it('账号 ATK 不足时优先补缺口面，保留比全队培养更低的实证点',async()=>{
+  const ask=async({team,plan})=>({ok:true,plan:team[0].lv===2?proof(plan):{failAt:0,kind:'damage',reason:'第一面伤害不足'}});
+  const r=await shortCompare({entry,model,codes:codes.slice(0,1),ask});
+  expect(r.rows[0].actual.map(x=>x.lv)).toEqual([2,1,1]);
+  expect(r.rows[0].attack).toBe(100);
+});

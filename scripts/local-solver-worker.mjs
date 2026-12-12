@@ -72,7 +72,7 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
     if(!r.ok)throw Error(r.error??'无法读取场地条件');
     return {groups:r.fieldReleases??[],mechanics:r.questMechanics,enemyHash:r.enemyHash};
   }
-  if (account?.kind !== 'kitsuna-account' || !account.servants || !account.ces || !account.mysticCodes)
+  if (account?.kind !== 'kitsuna-account' || !account.servants || !account.ces)
     throw Error('请先在账号页导入并保存账号');
   if (account.region !== 'JP') throw Error('实战计算目前只支持日服账号');
   const dataDir = process.env.KITSUNA_DATA ?? 'D:/dev/chaldea-data/dist';
@@ -121,7 +121,7 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
       if(mode==='compare'||mode==='compareDeep'){
         const {allowedCodes,compareCodes}=await import('../src/solver/refineCodes.js');
         const compare=mode==='compare'?(await import('../src/solver/refineShort.js')).shortCompare:compareCodes;
-        const codes=allowedCodes(dataDir,{...account,mysticCodes:practicalRefine.ownedCodes??account.mysticCodes},{practicalCodes:practicalRefine.codes},entry.refineCodes);
+        const codes=allowedCodes(dataDir,data.mysticCodes,{practicalCodes:practicalRefine.codes},entry.refineCodes);
         const result=await compare({entry,model,codes,preference:practicalRefine.preference,fixedCe:fixedCeAtk(),ask:req=>engine.request(req),width:ctx.width,signal,
           progress:p=>{if(p.found||Date.now()-last>=500){last=Date.now();send({type:'progress',result:{practicalRefine:{...p,partial:true}}});}}});
         return {practicalRefine:result};
@@ -262,7 +262,8 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
     settings = { ...settings, candidates: withQuestCandidates({ ...settings, ...practical.s }, { data, account, quest, questCategory, waves: 1 }).candidates };
     send({ type: 'status', message: '这是单面本，用原来的搜索' });
   }
-  const mysticCodes = mysticCodeOptions(dataDir, account.mysticCodes).all;
+  const {codeLevels}=await import('../src/solver/refineSelection.js');
+  const mysticCodes = mysticCodeOptions(dataDir, codeLevels(data.mysticCodes,practical?.s?.practicalCodes??settings.practicalCodes)).all;
   engine = new EnginePool({
     exe: process.env.KITSUNA_ENGINE ?? 'D:/dev/kitsuna-engine.exe',
     dataDir, cacheDir: process.env.KITSUNA_CACHE ?? 'D:/dev/engine-cache', workers: Math.min(2,workerCount(freemem(),availableParallelism())),
@@ -396,14 +397,16 @@ async function runPracticalRecheck({ practicalRecheck, practical, account, setti
   const enemyHash = settings.enemyHash ?? null;
   const q = { id: quest.id, phase, ...(enemyHash && { enemyHash }) };
   send({ type: 'status', message: '手动核验：先把没核完的实际编成核完，都不过再用实际礼装重新找打法' });
-  const r = await recheckBackup({ data, account, s: { ...settings, ...practical.s }, quest: q, restr: quest.r?.[phase] ?? null, dataDir,
+  const run=practicalRecheck.draft?(await import('../src/solver/manualBattle.js')).manualBattle:recheckBackup;
+  const r = await run({ draft:practicalRecheck.draft, data, account, s: { ...settings, ...practical.s }, quest: q, restr: quest.r?.[phase] ?? null, dataDir,
     options: battleOptions, bondSettings: practical.bondSettings ?? settings, waves: practical.waves ?? null,
-    entry: practicalRecheck.entry, ask: (req) => engine.request(req), signal,
+    entry: practicalRecheck.entry, codeIds:practicalRecheck.codeIds, tryBare:practicalRecheck.tryBare, ask: (req) => engine.request(req), signal,
     log: (m) => send({ type: 'status', message: m }),
     onProgress: (p) => send({ type: 'progress', result: { practicalRecheck: { ...p, partial: true } } }) });
-  if (r.ok) return { practicalRecheck: { ok: true, entry: practicalEntry({ win: r.win, data, account, quest: q }), score: r.win.score } };
-  const { reason, tried, jobs, left, stopped } = r;
-  return { practicalRecheck: { ok: false, reason, tried, jobs, left, stopped } };
+  if(r.simulation)return {practicalRecheck:{...r,allowMainBest:false}};
+  if (r.ok) return { practicalRecheck: { ok: true, allowMainBest:r.allowMainBest, entry: practicalEntry({ win: r.win, data, account, quest: q }), score: r.win.score } };
+  const { reason, tried, jobs, left, stopped, failedWave, incomplete } = r;
+  return { practicalRecheck: { ok: false, reason, tried, jobs, left, stopped, failedWave, incomplete } };
 }
 
 process.once('message', async input => {

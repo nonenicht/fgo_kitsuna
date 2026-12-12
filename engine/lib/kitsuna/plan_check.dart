@@ -980,6 +980,13 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       bool cut = false;
       for (final s in skills()) {
         if (!traits(s).cut || traits(s).risky) continue;
+        // 单体纯减 CD 对当前三个技能全已就绪的目标没有帮助。
+        // 保留御主技能给后续回合；复合技能及其他目标类型仍走正常结算。
+        if (s.svt == null && ally(f)!.skillInfoList.every((i)=>i.chargeTurn<=0)) {
+          final i=info(s)!;
+          final fs=anySkillFunctions(i.skill!,i.skillLv);
+          if (fs.isNotEmpty && fs.every((x)=>x.funcType==FuncType.shortenSkill && x.funcTargetType==FuncTargetType.ptOne)) continue;
+        }
         await fire(s, f);
         used.add({...s.move(f), 'for': 'cd'});
         cut = true;
@@ -1299,12 +1306,15 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       if (battle.isBattleWin || battle.waveCount != w+1) return false;
       final step = fixed[w] as Map;
       final target = step['target'] as int;
-      if (!battle.nonnullEnemies.any((e)=>e.fieldIndex==target)) return false;
       battle.recorder.records.clear();
       battle.enemyTargetIndex=step['skillTarget']??target;
       final used=<Map<String,dynamic>>[];
       final row=<String,dynamic>{'wave':w,'skills':used};
       rows.add(row);
+      if (!battle.nonnullEnemies.any((e)=>e.fieldIndex==target)) {
+        note(w,'state','第 ${w+1} 面没有所选的敌 ${target+1} 号');
+        return false;
+      }
       for (final raw in step['skills'] as List) {
         final m=Map<String,dynamic>.from(raw as Map);
         final s=_Skill(m['svt'] as int?,(m['skill']??m['mc']) as int);
@@ -1319,11 +1329,23 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       final nps=waves[w];
       if (nps.length>3 || nps.toSet().length!=nps.length) return false;
       if (!canFire(nps)) {
-        note(w, 'np', '第 ${w + 1} 面照记录开完技能，${ally(nps.first)?.lBattleName} 等出手者放不了宝具', who: nps.first);
+        final blocked=nps.where((i)=>ally(i)?.canSelectNP(battle)!=true).toList();
+        String explain(int i) {
+          final a=ally(i);
+          if(a==null)return '前排 ${i+1} 无法出手';
+          final who='前排 ${i+1}（${a.lBattleName}）';
+          final need=ConstData.constants.fullTdPoint-a.np;
+          String percent(int n)=>(n/100).toStringAsFixed(n%100==0?0:2);
+          if(need>0)return '$who 当前 NP ${percent(a.np)}%，距满槽还差 ${percent(need)} 个百分点';
+          if(a.isNPSealed())return '$who 的宝具被封印';
+          if(!a.canAttack())return '$who 当前不能行动';
+          return '$who 的 NP 已满，但未满足宝具发动条件';
+        }
+        note(w, 'np','第 ${w+1} 面开完技能后，${blocked.map(explain).join('；')}。',who:blocked.first);
         return false;
       }
       final input=plan['_actualInput'];
-      final key=input==null?null:jsonEncode([input,plan['critAll'],plan['critFocus'],plan['flexTarget'],plan['repairMulti'],
+      final key=input==null?null:jsonEncode([input,plan['manualDetails']==true,plan['critAll'],plan['critFocus'],plan['flexTarget'],plan['repairMulti'],
         waves.take(w+1).toList(),fixed.take(w+1).toList()]);
       final hit=(key==null?null:_fixedPrefix[key])??await assess(w,nps);
       if(key!=null&&!spent){
@@ -1331,7 +1353,8 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         _fixedPrefix[key]=hit;
       }
       if(hit.level==null){
-        note(w,'damage','第 ${w+1} 面未证明全部手牌可清场（目标、伤害或跨面状态）');
+        final detail=hit.info['failureDetail'];
+        note(w,'damage',detail!=null ? '第 ${w+1} 面：$detail' : '第 ${w+1} 面未证明全部手牌可清场（目标、伤害或跨面状态）');
         return false;
       }
       if (!await commit(w,nps,hit,used,row,step['skillTarget']??target)) {
@@ -1373,6 +1396,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       'readUntil':readUntil,
       'npFails': npFails,
       'waves': shown,
+      if(fixed!=null && fixed.every((t)=>t['anyOnly']==true)) 'anyOnly':true,
       if (ok) 'turns': turns,
       'sims': sims,
       'nodes': nodes,
@@ -1535,8 +1559,18 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
       if (i.skill != null) add(null, j, i.skill!, i.skillLv);
     }
   }
-  // 带减冷却的排前面：再开一次技能是最常见的“投资”
-  moves.sort((a, b) => ((b['cut'] as bool) ? 1 : 0) - ((a['cut'] as bool) ? 1 : 0));
+  final hint=plan['chargeHint'] as List?;
+  bool matchesHint(Map move, Map x) => x['svt']==move['svt'] && x['skill']==move['skill'] &&
+      x['mc']==move['mc'] && x['target']==move['target'];
+  bool priorityCut(Map move) {
+    if(move['cut']!=true)return false;
+    if(move['mc']==null)return true;
+    final w=move['wave'] as int;
+    return hint!=null && w<hint.length && (hint[w] as List).whereType<Map>()
+        .any((x)=>matchesHint(move,x) && x['cutNeeded']==true);
+  }
+  // 保留所有可尝试的减 CD；御主操作只有赶上后续施技截止面才提前。
+  moves.sort((a,b)=>(priorityCut(b)?1:0)-(priorityCut(a)?1:0));
   String keyOf(Map m) => '${m['svt']}/${m['skill'] ?? m['mc']}';
   final combos = <List<Map<String, dynamic>>>[[]];
   if (maxInvest >= 1) for (final m in moves) combos.add([m]);
@@ -1567,15 +1601,13 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
   int reach(Map r) => ((r['failAt'] as int?) ?? 0) * 2 + (r['kind'] == 'damage' ? 1 : 0);
   // 从原有候选中提前试最匹配的减冷却安排。失败后仍按原次序核算预算，
   // 因而不会把原先最后一次有机会成功的尝试挤出去。
-  final hint=plan['chargeHint'] as List?;
   if(hint!=null && maxRuns>1){
     int rank(List<Map<String,dynamic>> combo){
       int score=0;
       for(final m in combo){
         final w=m['wave'] as int;
-        final match=w<hint.length&&(hint[w] as List).any((x)=>
-          x['svt']==m['svt']&&x['skill']==m['skill']&&x['mc']==m['mc']&&x['target']==m['target']);
-        score+=match?(m['cut']==true?4:2):-3;
+        final match=w<hint.length&&(hint[w] as List).whereType<Map>().any((x)=>matchesHint(m,x));
+        score+=match?(priorityCut(m)?4:m['mc']!=null && m['cut']==true?0:2):-3;
       }
       return score;
     }

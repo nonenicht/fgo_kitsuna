@@ -9,6 +9,7 @@ import { referenceCells, referenceFront, referenceProblems } from '../src/solver
 import { practicalSetup, referenceFloor, runPractical } from '../src/solver/practicalRun.js';
 import { referenceRow } from '../src/solver/practicalEntries.js';
 import { ReferenceLine, referenceLayoutText } from '../src/ui/practical-options.jsx';
+import { MysticPicker } from '../src/ui/common.jsx';
 import { ReferenceEditor } from '../src/ui/reference-view.jsx';
 import { CEStatsField } from '../src/ui/team.jsx';
 
@@ -263,7 +264,7 @@ describe('参考打法交给页面', () => {
 // ---- 编辑器：把 vnode 树里我们自己的小组件展开（不调有 hooks 的组件），看结构和交互 ----
 const kids = (v) => (v == null || typeof v === 'boolean' ? [] : Array.isArray(v) ? v.flatMap(kids) : [v]);
 // 不展开：突破和等级框（CEStatsField）、选人选礼装的框（Pick，带 set 和 placeholder），它们有 hooks
-const skip = (x) => x.type === CEStatsField || (x.props && 'set' in x.props && 'placeholder' in x.props);
+const skip = (x) => x.type === MysticPicker || x.type === CEStatsField || (x.props && 'set' in x.props && 'placeholder' in x.props);
 function expand(v) {
   return kids(v).map((x) => {
     if (typeof x !== 'object') return x;
@@ -331,6 +332,7 @@ describe('参考打法编辑器（simple：普通多面本）', () => {
     find(tree, (x) => x.type === 'input' && x.props.type === 'checkbox')[0].props.onChange({ currentTarget: { checked: true } });
     expect(value.cells.map((c) => c.kind)).toEqual(['own', 'own', 'own', 'own', 'own', 'own']);
     const old = expand(h(ReferenceEditor, { data, account, value: ref([own(1), own(2), sup(6)]), onChange: () => {}, supports: [], original: six() }));
+    expect(find(old,x=>x.type===MysticPicker)).toHaveLength(1);
     expect(text(old)).toContain('复制主编队到参考栏');
     expect(text(old)).toContain('第 1 面');
   });

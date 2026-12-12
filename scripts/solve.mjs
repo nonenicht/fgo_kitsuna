@@ -107,7 +107,8 @@ const ceName = (id) => {
   return c ? (c.cn ?? c.jp) : String(id);
 };
 
-const mcs = mysticCodeOptions(dataDir, account.mysticCodes).all;
+const {codeLevels}=await import('../src/solver/refineSelection.js');
+const mcs = mysticCodeOptions(dataDir, codeLevels(data.mysticCodes,settings.practicalCodes)).all;
 const engine = new EnginePool({
   exe: opt('exe', 'D:/dev/kitsuna-engine.exe'),
   dataDir,

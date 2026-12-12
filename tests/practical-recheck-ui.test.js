@@ -1,5 +1,23 @@
 // 备选榜的手动核验（界面这边，SPEC 第 10 节 2026-12-11）：哪些行给按钮、通过后怎么并进羁绊榜、状态怎么存
 import { describe, it, expect } from 'vitest';
+import {manualFeedback} from '../src/ui/manual-battle.jsx';
+
+it('在计算器显示任务结束后的结果，即使错误文字已清空',async()=>{
+  for(const [result,title,detail] of [
+    [{ok:true,entry:{bond:14954}},'打法核验通过','14954'],
+    [{ok:false,failedWave:3,reason:'任意卡清场未通过'},'打法未通过核验 · 第 3 面','任意卡'],
+    [{ok:false,failedWave:2,incomplete:true},'核验未完成 · 第 2 面','上限'],
+    [{ok:true,simulation:true,reason:'独立试算'},'模拟核验通过','独立试算'],
+    [{ok:false,stopped:true},'核验已停止','尚未'],
+  ]){
+    const id='manual-feedback';
+    await startRecheck(id,async(_,receive)=>receive({result:{practicalRecheck:result}}));
+    const feedback=manualFeedback(recheckOf(id));
+    expect(feedback.title).toBe(title);
+    expect(feedback.detail).toContain(detail);
+  }
+  clearRechecks();
+});
 import { canRecheck, recheckKey, mergeRechecks, belowReason, recheckProgress, recheckFailText, recheckPassText } from '../src/ui/practical-options.jsx';
 import { startRecheck, recheckOf, recheckRunning, refineRunning, rechecksOf, clearRechecks } from '../src/ui/refine-store.js';
 

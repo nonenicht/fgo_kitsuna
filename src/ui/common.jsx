@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 // ---------------------------------------------------------------- 名字与分类
 
@@ -8,9 +8,9 @@ export const ceName = (ce) => (ce ? ce.cn ?? ce.jp : '');
 export const ceImage = (ce) => ce.img ?? `https://static.atlasacademy.io/JP/CharaGraph/${ce.id}/${ce.id}a.png`;
 
 // 鼠标移上去（手机上点一下）在名字旁边显示图片。w × h 是图片区大小，窗口太矮时等比缩小
-function usePicture(w, h) {
+function usePicture(w, h, extra = 0) {
   const [pos, setPos] = useState(null);
-  const CAP = 34; // 图片下面的名字栏
+  const CAP = 34 + extra; // 图片下面的名字栏
   const open = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const vw = window.innerWidth, vh = window.innerHeight;
@@ -43,24 +43,42 @@ export function CEName({ ce, bold = false }) {
 }
 
 // 魔术礼装名：和从者礼装一样，鼠标移上去显示图片（男女主角穿这件礼装的立绘，各 1024×1024）
-export const mcName = (data, mc) => (mc ? data?.mysticCodes?.[mc.id]?.cn ?? mc.name ?? '魔术礼装 ' + mc.id : '');
+export const mcName = (data, mc) => (mc ? data?.mysticCodes?.[mc.id]?.cn ?? data?.mysticCodes?.[mc.id]?.name ?? mc.name ?? '魔术礼装 ' + mc.id : '');
 export function MCName({ mc, data }) {
-  const [pos, on] = usePicture(360, 180);
+  const [pos, on] = usePicture(360, 180, 44);
   if (!mc) return null;
   const info = data?.mysticCodes?.[mc.id];
   const name = mcName(data, mc);
-  if (!info?.figure) return <span>{name}</span>;
+  if (!info?.figure?.length && !info?.skills?.length) return <span>{name}</span>;
   return (
-    <span class="ce-name" {...on}>
+    <span class="ce-name" tabIndex={0} {...on} onFocus={on.onMouseEnter} onBlur={on.onMouseLeave}>
       {name}
       {pos && (
         <span class="ce-pop" style={{ left: pos.left + 'px', top: pos.top + 'px', width: pos.W + 'px' }}>
-          <span class="mc-figs">{info.figure.map((u, i) => <img src={u} alt={name + (i ? '（女主角）' : '（男主角）')} width={pos.W / 2} height={pos.H} />)}</span>
-          <span class="ce-pop-cap">{info.name}</span>
+          <span class="mc-figs">{info.figure?.map((u, i) => <img src={u} alt={name + (i ? '（女主角）' : '（男主角）')} width={pos.W / 2} height={pos.H} />)}</span>
+          <span class="mc-skills">{info.skills?.map((no,i)=><SkillIcon key={i} no={no} label={'技能 '+(i+1)} size={36}/>)}</span>
+          <span class="ce-pop-cap">{name}</span>
         </span>
       )}
     </span>
   );
+}
+
+export const skillIconUrl = (no) => (no == null ? null : `https://static.atlasacademy.io/JP/SkillIcons/skill_${String(no).padStart(5, '0')}.png`);
+export function SkillIcon({ no, label, size = 30 }) {
+  const url = skillIconUrl(no);
+  if (!url) return <span class="chip small">{label}</span>;
+  return <img class="skill-icon" src={url} width={size} height={size} alt={label} title={label} loading="lazy" referrerpolicy="no-referrer" />;
+}
+
+export function MysticPicker({data,value,onChange,empty}){
+  const box=useRef(null);
+  const pick=id=>{onChange(id);box.current.open=false;box.current.querySelector('summary').focus();};
+  return <details class="fold" ref={box}><summary>御主礼装 · {value?<><MCName data={data} mc={{id:value}}/> Lv.10</>:empty}</summary>
+    <div class="tier-chips"><button type="button" onClick={()=>pick(0)}>{empty}</button>
+      {Object.keys(data.mysticCodes??{}).map(Number).map(id=><button type="button" key={id} aria-pressed={id===value} onClick={()=>pick(id)}>
+        <MCName data={data} mc={{id}}/>
+      </button>)}</div></details>;
 }
 
 // 职阶顺序参照 Mooncell 英灵图鉴：七骑士在前，其余按图鉴习惯
@@ -130,7 +148,10 @@ function Chips({ options, value, onChange }) {
 //   isSelected(id) / onToggle(id)   多选
 //   onPick(id)                      单选（点击即选）
 //   extra(sv)                       每行右侧附加控件
-export function ServantList({ servants, isSelected, onToggle, onPick, extra, initialSort = 'no' }) {
+export function ServantList({ servants, isSelected, onToggle, onPick, extra, initialSort = 'no', focusSearch = false }) {
+  const search = useRef(null);
+  const composing = useRef(false);
+  useEffect(() => { if (focusSearch) search.current?.focus(); }, [focusSearch]);
   const [q, setQ] = useState('');
   const [cls, setCls] = useState([]);
   const [rar, setRar] = useState([]);
@@ -160,7 +181,10 @@ export function ServantList({ servants, isSelected, onToggle, onPick, extra, ini
   return (
     <div class="svt-list">
       <div class="filters">
-        <input type="search" placeholder="搜索中文名 / 日文名 / 图鉴号" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+        <input ref={search} type="search" aria-label="搜索从者" placeholder="搜索中文名 / 日文名 / 图鉴号"
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={(e) => { composing.current = false; setQ(e.currentTarget.value); }}
+          onInput={(e) => { if (!composing.current && !e.isComposing) setQ(e.currentTarget.value); }} />
         <Chips options={classesPresent.map((c) => [c, className(c)])} value={cls} onChange={setCls} />
         <Chips options={[5, 4, 3, 2, 1, 0].map((r) => [r, r ? `${r}★` : '0★'])} value={rar} onChange={setRar} />
         <Chips options={Object.entries(ATTR_CN).map(([k, v]) => [k, v])} value={attr} onChange={setAttr} />
@@ -199,7 +223,7 @@ export function ServantList({ servants, isSelected, onToggle, onPick, extra, ini
 export function ServantPickerModal({ title, servants, onPick, onClose }) {
   return (
     <Modal title={title} onClose={onClose} wide>
-      <ServantList servants={servants} onPick={(id) => { onPick(id); onClose(); }} />
+      <ServantList focusSearch servants={servants} onPick={(id) => { onPick(id); onClose(); }} />
     </Modal>
   );
 }

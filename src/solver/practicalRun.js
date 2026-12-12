@@ -1,4 +1,4 @@
-import {ownedCodeIds} from './refineSelection.js';
+import {codeLevels} from './refineSelection.js';
 // 新实战计算（普通多面本）的一次运行：试伤 → 实测 → 读本 → 组队算账 → 引擎找打法 → 换实际礼装照搬 → 羁绊榜。
 // APP 的本机计算服务和实验脚本（tools/learning/from-scratch.mjs）共用这一份（SPEC 第 10 节 2026-12-10）。
 // 参数都来自页面上的设置：候选从者（按关卡）、分层、培养 / 计算基准、可借助战（范围、位置、练度）、御主礼装、打法方案、停止条件和速度。
@@ -147,10 +147,9 @@ export function practicalSetup(o) {
     return withCe(crit ? critOf(b) : b, ownCe.get(id));
   };
 
-  // 御主礼装：默认七件或账号自选名单，按持有等级参加搜索和后续比较
+  // 御主礼装：默认七件或自选名单，统一按 10 级参加搜索和后续比较
   const choice = codeChoice(s);
-  const levels=account.mysticCodes??{};
-  const wanted=Object.fromEntries(ownedCodeIds(levels,choice).map(id=>[id,levels[id]]));
+  const wanted=codeLevels(data.mysticCodes,choice);
   const codes=mysticCodeOptions(dataDir,wanted).all;
   const refineCodes=codes.map(({id,level})=>({id,level}));
   return { svt, q, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
@@ -284,7 +283,7 @@ export async function runPractical(o) {
   const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports }, log });
   try {
     let backupsDirty=false, sentBackup=false;
-    const bond = bondRace({ data, account, quest, options: opts, settings: o.bondSettings, scope, boardSize, supports, refineCodes, upperAsync: pool.upper,
+    const bond = bondRace({ data, account, quest, options: opts, settings: o.bondSettings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,
       backgroundWidth: pool.n + 2, build: (id) => searchBuild(id), atk, warn: log, floor: reference?.score ?? null, manualBest:o.manualBest,
       onBackup:()=>{backupsDirty=true;if(!sentBackup)sendBoard();},
       // onBoard(report)：每出一个结果把当前的羁绊榜和备选榜交出去（页面用原来的结果区显示，SPEC 第 10 节 2026-12-10）
@@ -336,18 +335,26 @@ export async function recheckBackup(o) {
   const m = entry.mysticCode == null ? null : st.codes.find((c) => c.id === entry.mysticCode.id);
   if (entry.mysticCode != null && (!m || (m.level ?? 10) !== (entry.mysticCode.level ?? 10))) throw Error('御主礼装和这次计算不同，请重新计算');
   const mc = m ? { id: m.id, level: m.level ?? 10 } : null;
+  const codes=Array.isArray(o.codeIds)
+    ? mysticCodeOptions(o.dataDir,codeLevels(data.mysticCodes,{mode:'custom',ids:o.codeIds})).all
+    : st.codes;
+  const includeOriginal=mc?codes.some(c=>c.id===mc.id):o.tryBare!==false;
+  const selected=codes.map(({id,level})=>({id,level}));
+  if(!includeOriginal&&!selected.length)throw Error('请至少选择一件手动核验用的御主礼装');
   // 点了停止：手上这一步不等引擎做完，直接当没结果（结果里写停止，不算核对过）
   const stop = signal && new Promise((r) => (signal.aborted ? r() : signal.addEventListener('abort', () => r(), { once: true })));
   const askNow = stop ? (req) => Promise.race([ask(req), stop.then(() => ({ ok: false, error: '已停止' }))]) : ask;
   // 那次计算有参考打法时，下限照样用：只核对、只收比它高的（和那次计算的实际编成一样多）
   const reference = referenceFloor(o, st);
   const bond = bondRace({ data, account, quest, options: st.opts, settings: o.bondSettings, scope: st.scope, boardSize: st.boardSize,
-    supports: st.supports, refineCodes: st.refineCodes, build: (id) => st.searchBuild(id), atk: st.atk, floor: reference?.score ?? null,
+    supports: st.supports, refineCodes:selected, codeProfiles:codes, build: (id) => st.searchBuild(id), atk: st.atk, floor: reference?.score ?? null,
     warn: (msg) => { if (!signal?.aborted) log(msg); } });
   // 找打法时的队伍（和 race 一样按三人的顺序），实际编成只换礼装
   const baseline = ids.map((id) => st.searchBuild(id));
-  return bond.recheck(ids, route, mc, askNow, () => signal?.aborted === true, baseline,
-    { done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, onProgress });
+  const result=await bond.recheck(ids, route, mc, askNow, () => signal?.aborted === true, baseline,
+    { done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, alternatives:selected, includeOriginal, onProgress });
+  if(result.ok)result.allowMainBest=!result.win.mysticCode || st.codes.some(c=>c.id===result.win.mysticCode.id);
+  return result;
 }
 
 /**

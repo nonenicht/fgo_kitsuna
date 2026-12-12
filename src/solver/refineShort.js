@@ -32,10 +32,15 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
   async function examine(code,info) {
     const mysticCode={id:code.id,name:code.name,level:code.level};
     let furthest=-1;
+    const tried=new Map();
     async function replay(team,plan) {
-      signal?.throwIfAborted();checks++;
+      signal?.throwIfAborted();
+      const key=JSON.stringify([team,plan]);
+      if(tried.has(key))return tried.get(key);
+      checks++;
       const q=await ask({...request,mode:'planCheck',mysticCode,team,plan});
       if(!q.ok)throw Error(q.error??q.reason??'战斗引擎失败');
+      if(!q.plan?.budget)tried.set(key,q.plan);
       return q.plan;
     }
     function note(q) {
@@ -97,6 +102,37 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
       }
     }
     for(const [candidate,q] of pending)if(await repair(candidate,q))return;
+    if(preference==='atkFirst'){
+      // 首轮的可达 ATK 网格。先只提高缺口面的输出者，再考虑三人一起提高。
+      // 每个可显示的点都要用实际等级、芙芙和礼装重放。
+      const raised=floor.map((x,i)=>x&&({...x,app:[...model[i].appMax]}));
+      const lowRaised=teamOf({entry,model},raised);
+      const floorSeed=await quickProof(base,code,code.id===request.mysticCode?.id,p=>replay(lowRaised,p));
+      if(floorSeed){save(floorSeed,raised);return;}
+      const candidates=[...pending].sort((a,b)=>(b[1]?.failAt??0)-(a[1]?.failAt??0));
+      let best=null;
+      const seen=new Set();
+      for(const [p,q] of candidates.slice(0,3)){
+        const attackers=p.waves[q?.failAt]?.np??[];
+        for(const portion of [0,0.25,0.5,1]){
+          for(const group of portion===0||!attackers.length?[slots]:[attackers,slots]){
+            const state=model.map((m,i)=>m.own?{s:m.sMin+Math.ceil((m.sMax-m.sMin)*(group.includes(i)?portion:0)),app:[...m.appMax]}:null);
+            const actual=discreteState(model,state);
+            const key=JSON.stringify([p,actual]);
+            if(seen.has(key))continue;
+            seen.add(key);
+            const cost=rowCost(model,state,actual).attack;
+            if(best&&best.cost<=cost)continue;
+            const proof=note(await replay(teamOf({entry,model},actual),p));
+            if(verified(proof)){
+              best={cost,proof,actual};
+              if(cost===0){save(proof,actual);return;}
+            }
+          }
+        }
+      }
+      if(best){save(best.proof,best.actual);return;}
+    }
     if(seed){
       const highProof=await replay(teamOf({entry,model},ceiling),plan);
       if(verified(highProof)){save(highProof,ceiling);return;}

@@ -139,7 +139,7 @@ export function supportIds(roster, legal, owned) {
   return [...set].filter((id) => ok.has(id));
 }
 
-// 御主礼装：自动（按能力分层挑出的关键几件）或自己选；可以只用账号已有的
+// 御主礼装：自动（按能力分层挑出的关键几件）或从游戏图鉴自选
 export function codeChoice(s) {
   const c = s.practicalCodes ?? {};
   return { mode: c.mode === 'custom' ? 'custom' : 'auto', ids: Array.isArray(c.ids) ? c.ids : [], ownedOnly: !!c.ownedOnly };

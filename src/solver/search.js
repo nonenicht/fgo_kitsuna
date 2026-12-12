@@ -2292,7 +2292,7 @@ export async function jointSearch(o) {
   async function prepareReference(ref){
     if(!hands)throw Error('参考打法需要手牌验证');
     if(!Array.isArray(ref.waves)||!ref.waves.length)throw Error('请填写每面操作');
-    const n=referenceInput(ref,{s,inv,locks,layouts,base:base.inp,pool,grandId,config,mcOrder});
+    const n=referenceInput(ref,{s,inv,locks,layouts,base:base.inp,pool,grandId,config,mcOrder,catalog:data.mysticCodes});
     const {P,supFront,v,combo,cells,mlb}=n;
     if(!bestRoot.has(supFront))throw Error('参考站位不属于本次允许的搜索范围');
     const item=bondNow(data,{...s,cells,supportMlb:mlb},restr);

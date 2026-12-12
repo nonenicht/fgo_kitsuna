@@ -281,3 +281,21 @@ it('“说得通”按每个技能实际能开几次算，一件礼装一件礼�
   expect(top.length).toBeGreaterThan(0);
   expect(top.every((x) => x.tier === 0 && !x.ids.includes(840) && x.ids.every((id) => id >= 112))).toBe(true);
 });
+
+it('只有当礼装减冷却使需要的充能赶上出手面时，才优先于增伤礼装',()=>{
+  const damage={id:8,name:'增伤',effects:[fx(81,'addState','ptOne','upAtk:[]:[]',200)]};
+  const cut=codes.find(c=>c.id===5);
+  const ranking=(ally)=>{
+    const people=roster.map(p=>p.id===840?{...p,initial:0,self:100,
+      effects:[{type:'gainNp',v:10000,skill:1,target:'self'}],refund:[0,0,0]}:
+      p.id===300?{...p,initial:100}:p);
+    const q=readQuest({waves:[[160000],[32000,31000,30000],[260000]],roster:people});
+    const a=teamAssessor({reading:q,roster:people,codes:[damage,cut]}).assessAll([300,840,ally]);
+    return a.find(t=>t.ok && member(t,840).np.join()==='0,2' && member(t,300).np.join()==='1')?.mcTry??[];
+  };
+  expect(ranking(601)[0]).toBe(5);
+  const redundant=ranking(850);
+  expect(redundant).toContain(5);
+  expect(redundant.indexOf(8)).toBeGreaterThanOrEqual(0);
+  expect(redundant.indexOf(8)).toBeLessThan(redundant.indexOf(5));
+});

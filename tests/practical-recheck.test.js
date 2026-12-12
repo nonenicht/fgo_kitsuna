@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { describe, it, expect } from 'vitest';
 import { bondRace, rankBoard, RECHECK_SIMS, RECHECK_SEARCH } from '../src/solver/verifiedBond.js';
 import { backupRow, practicalEntry } from '../src/solver/practicalEntries.js';
+import {manualBattle} from '../src/solver/manualBattle.js';
 import { practicalSetup, recheckBackup } from '../src/solver/practicalRun.js';
 import { localSolver } from '../scripts/local-solver.mjs';
 
@@ -145,6 +146,37 @@ describe('手动核验（bondRace.recheck）', () => {
     expect(entry.score).toBe(r.win.score);
     expect(entry.verification.fixedPlan).toEqual(r.win.fixedPlan);
   });
+  it('原衣服不通过后换装，清除旧衣服操作，允许更换出手者和双宝具',async()=>{
+    const old={id:11,level:4},next={id:22,level:7};
+    const source=structuredClone(route);source.turns[0].skills.push({mc:2,target:0});
+    const e=engine({check:q=>q.mysticCode?.id===22 && q.plan.waves[1].np.join()==='0,1' ? found : fail});
+    const r=await race().recheck(ids,source,old,e.ask,()=>false,baseline,{alternatives:[old,next],varyNp:true});
+    expect(r.ok).toBe(true);expect(r.win.mysticCode).toEqual(next);
+    const at=e.asks.findIndex(q=>q.mysticCode.id===22);
+    expect(at).toBeGreaterThan(0);
+    expect(e.asks.slice(at).every(q=>q.mysticCode.id===22)).toBe(true);
+    expect(e.asks[at].plan.fixedTurns[0].skills).toEqual([]);
+  });
+  it('移除纯减 CD 后在同一实际编成重放，通过才省去该操作',async()=>{
+    const original={id:11,level:4}, move={mc:2,target:0};
+    const withCut=structuredClone(found);withCut.turns[0].skills.push(move);
+    for(const needed of [true,false]){
+      const bond=bondRace({data,account,quest,options:{},settings:{cells:plain},build:()=>null,
+        codeProfiles:[{...original,effects:[{slot:2,key:'shortenSkill|ptOne||[]'}]}]});
+      const e=engine({check:(req,n)=>n===1?withCut:needed?fail:found});
+      const r=await bond.recheck(ids,route,original,e.ask,()=>false,baseline);
+      expect(e.asks).toHaveLength(2);
+      expect(e.asks[1].team).toEqual(e.asks[0].team);
+      expect(e.asks[1].plan.fixedTurns[0].skills.some(a=>a.mc===2)).toBe(false);
+      expect(r.win.turns[0].skills.some(a=>a.mc===2)).toBe(needed);
+    }
+  });
+  it('只勾新衣服时必须用新衣服真验，不能借用原路线的已验证状态',async()=>{
+    const old={id:11,level:4},next={id:22,level:7},e=engine({check:()=>found});
+    const r=await race().recheck(ids,route,old,e.ask,()=>false,baseline,{alternatives:[next],includeOriginal:false});
+    expect(e.asks).toHaveLength(1);expect(e.asks[0].mysticCode).toEqual(next);
+    expect(r.win.mysticCode).toEqual(next);
+  });
   it('都不过：说明照搬和重新找都没过，没有剩下的', async () => {
     const { row, page } = await failedEntry();
     const e = engine();
@@ -206,6 +238,42 @@ async function realEntry() {
 }
 
 describe.skipIf(!ready)('recheckBackup（真实数据）', () => {
+  it('手填账号未持有且不在名单内的御主礼装：前排助战核实后可以排名，只给原搜索范围内的结果同步剪枝',async()=>{
+    const settings={...s,borrowRosters:{ordinary:{base:'custom',ids:[people[1]],row:'front'}},
+      practicalCodes:{mode:'custom',ids:[40]}};
+    const o={...base,s:settings,bondSettings:settings,account:{...realAccount,mysticCodes:{40:1}}};
+    const draft={party:people.map((id,i)=>({id,support:i===1})),code:110,
+      steps:people.map((_,i)=>({pattern:[-1-i,0,0],skills:[],target:0,skillTarget:0}))};
+    const ask=async()=>({ok:true,plan:{...three,fixedWeakHand:true}});
+    const manual=await manualBattle({...o,draft,ask});
+    expect(manual.win?.layout[1].kind).toBe('support');
+    expect(manual.win.mysticCode).toEqual({id:110,level:10});
+    expect(manual.win.bond).toBeGreaterThan(0);
+    expect(manual.allowMainBest).toBe(false);
+    const inside=await manualBattle({...o,draft:{...draft,code:40},ask});
+    expect(inside.win.mysticCode.level).toBe(10);
+    expect(inside.win.bond).toBe(manual.win.bond);
+    expect(inside.allowMainBest).toBe(true);
+    const changedSupport=draft.party.map((m,i)=>i===1?{...m,tdLv:2}:m);
+    const simulation=await manualBattle({...o,draft:{...draft,party:changedSupport},ask});
+    expect(simulation).toMatchObject({ok:true,simulation:true});
+    expect(simulation.win).toBeUndefined();
+    expect(simulation.reason).toContain('练度');
+  });
+  it('自填打法按实际编成入榜，挑卡与预算耗尽不能计为任意卡通过',async()=>{
+    const draft={party:people.map(id=>({id,support:false})),code:0,
+      steps:people.map((_,i)=>({pattern:[0,-1-i,0],skills:[],target:0,skillTarget:0}))};
+    const requests=[];
+    const ask=async req=>{requests.push(req);return {ok:true,plan:{...three,fixedWeakHand:true}}};
+    const result=await manualBattle({...base,draft,ask});
+    expect(result.win.bond).toBeGreaterThan(0);
+    expect(requests[0].team.every(m=>!m.ce)).toBe(true);
+    expect(requests[0].plan.fixedTurns.every(t=>t.anyOnly)).toBe(true);
+    expect(requests[0].plan.repairMulti).toBe(false);
+    for(const bad of [{...three,budget:true},{...three,waves:three.waves.map(()=>({level:'pick'}))}]){
+      expect((await manualBattle({...base,draft,ask:async()=>({ok:true,plan:bad})})).ok).toBe(false);
+    }
+  });
   it('和正式计算同样的准备：重新找打法通过，转成和羁绊榜一样的一条', async () => {
     const { st, asks, entry } = await realEntry();
     expect(entry).toMatchObject({ kind: 'layoutsFailed', scope: 'back', left: 0 });

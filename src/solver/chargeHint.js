@@ -38,6 +38,11 @@ export function chargeHint(roster,waves,code){
       for(const s of layer)skills.forEach((a,j)=>{
         if(s.cd[j]>0)return;
         for(const t of a.effects.some(e=>e.to==='one')?[0,1,2]:[a.owner===3?who[0]??0:a.owner]){
+          // 在这个轻量资源模型中，纯减冷却对已就绪技能没有作用。
+          // 目标没有任何可被提前的技能时，保留“不使用”的原状态。
+          if(a.owner===3 && a.effects.every(e=>e.type==='shortenSkill') &&
+            !skills.some((z,k)=>z.owner!==3 && s.cd[k]>0 && a.effects.some(e=>
+              e.to==='all'||e.to==='others'||e.to==='one'&&z.owner===t)))continue;
           const b={np:s.np.slice(),cd:s.cd.slice(),used:s.used|(1<<j),regen:s.regen.slice(),path:s.path.slice(),miss:s.miss};
           b.cd[j]=Math.max(0,a.cd-((s.used&(1<<j))?0:a.reload));
           b.path[w]=[...s.path[w],a.owner===3?{mc:a.j,target:t}:{svt:a.owner,skill:a.j,target:t}];
@@ -60,5 +65,31 @@ export function chargeHint(roster,waves,code){
     });
   }
   const winner=states.sort((a,b)=>a.miss-b.miss)[0];
-  return winner?.path.some(x=>x.length)?winner.path:null;
+  if(!winner?.path.some(x=>x.length))return null;
+  // 同一条施技时间线，保留队友的减 CD，只去掉这一发御主减 CD。
+  // 只有后续记录的施技因此来不及，才向引擎申请减 CD 优先权；无须再调用战斗引擎。
+  for(const turn of winner.path)for(const move of turn){
+    if(move.mc==null)continue;
+    const master=skills.find(s=>s.owner===3 && s.j===move.mc);
+    if(!master?.effects.some(e=>e.type==='shortenSkill'))continue;
+    const cd=skills.map(s=>s.ready), fired=new Set();
+    for(const actions of winner.path){
+      for(const action of actions){
+        const k=skills.findIndex(s=>s.owner===(action.svt??3)&&s.j===(action.skill??action.mc));
+        const s=skills[k];
+        if(cd[k]>0){move.cutNeeded=true;break;}
+        cd[k]=Math.max(0,s.cd-(fired.has(k)?0:s.reload));
+        fired.add(k);
+        if(action===move)continue;
+        for(const e of s.effects.filter(e=>e.type==='shortenSkill'))skills.forEach((other,j)=>{
+          if(other.owner===3)return;
+          if(e.to==='one'?other.owner===action.target:e.to==='self'?other.owner===s.owner:e.to==='others'?other.owner!==s.owner:true)
+            cd[j]=Math.max(0,cd[j]-e.v);
+        });
+      }
+      if(move.cutNeeded)break;
+      cd.forEach((v,j)=>cd[j]=Math.max(0,v-1));
+    }
+  }
+  return winner.path;
 }

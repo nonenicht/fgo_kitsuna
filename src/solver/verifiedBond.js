@@ -68,7 +68,7 @@ export function fixedPlan(route,ids,order,critAll){
   const pos=i=>order.indexOf(ids[i]);
   const {turns,waves}=route;
   return {critAll,waves:turns.map(t=>({np:t.attack.cards.filter(c=>c.np).map(c=>pos(c.svt))})),
-    fixedTurns:turns.map((t,w)=>({target:t.attack.target,skillTarget:t.skillTarget??t.attack.target,level:waves[w].level,
+    fixedTurns:turns.map((t,w)=>({...(route.anyOnly&&{anyOnly:true}),target:t.attack.target,skillTarget:t.skillTarget??t.attack.target,level:waves[w].level,
       pattern:waves[w].pattern?.map(i=>i<0?-1-pos(-1-i):0),
       skills:t.skills.map(m=>({...m,...(m.svt!=null&&{svt:pos(m.svt)}),target:pos(m.target)})),
       cards:t.attack.cards.map(c=>c.np?{svt:pos(c.svt),np:true}:
@@ -146,7 +146,7 @@ export function digest(str){
 const routeOf=r=>({proof:r.proof,ok:r.ok,candidate:r.candidate,forced:r.forced,level:r.level,turns:r.turns,waves:r.waves});
 // floor：参考打法的下限（排名分数，SPEC 第 10 节 2026-12-11）。给了就从一开始生效：只收分数严格高于它的结果，
 // 上限不超过它（≤）的三人组直接跳过，实际编成也只核对高于它的。上限照旧是真的上限，所以不会丢掉比它高的解。
-export function bondRace({data,account,quest,options,settings={},scope='global',targetRank=1,boardSize=5,supports={},refineCodes=null,build,atk=()=>0,upperAsync=null,backgroundWidth=8,maxTries=Infinity,floor=null,manualBest=null,onBackup=()=>{},onWin=()=>{},warn=()=>{}}) {
+export function bondRace({data,account,quest,options,settings={},scope='global',targetRank=1,boardSize=5,supports={},refineCodes=null,codeProfiles=[],build,atk=()=>0,upperAsync=null,backgroundWidth=8,maxTries=Infinity,floor=null,manualBest=null,onBackup=()=>{},onWin=()=>{},warn=()=>{}}) {
   if(!['global','front','back'].includes(scope))throw Error('scope 必须是 global、front 或 back');
   if(floor!=null&&typeof floor!=='number')throw Error('参考打法的下限必须是数');
   const low=Number.isFinite(floor)?floor:-Infinity;
@@ -414,12 +414,30 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
           left:group.length-done.length,done,reason:'实际编成待核验，显示本分组的候选羁绊'+(group.length>done.length?`，还有 ${group.length-done.length} 种未取得确定结论`:'')});
         continue;
       }
-      const {job,plan}=passed;
+      const {job}=passed;
+      const plan=await simplifyCut(job,passed.plan,ask,expired);
       side.delete(key+'|'+position);
       if(job.result.score>(wins.get(key)?.score??-Infinity))completed.set(key,plan);
       publish(job.result,plan);
     }
     return wins.has(key);
+  }
+  // 对已通过的真实编成最多额外核验一次。删除御主的纯减冷却操作后必须重新过同一手牌证明。
+  async function simplifyCut(job, proof, ask, expired) {
+    if (expired()) return proof;
+    const code = codeProfiles.find(c => c.id === job.req.mysticCode?.id);
+    const effects = code?.effects ?? [];
+    const cuts = new Set(effects.filter(e => e.key.startsWith('shortenSkill|') &&
+      effects.every(other => other.slot !== e.slot || other.key.startsWith('shortenSkill|'))).map(e => e.slot));
+    if (!cuts.size || !proof.turns.some(t => t.skills.some(a => a.mc != null && cuts.has(a.mc)))) return proof;
+    const slots = [0,1,2];
+    const plan = {...job.req.plan,...fixedPlan(proof,slots,slots,options.critAll??42)};
+    for (const t of plan.fixedTurns) t.skills = t.skills.filter(a => a.mc == null || !cuts.has(a.mc));
+    const req = {...job.req,plan};
+    try {
+      const q = await ask(req);
+      return q?.ok && q.plan?.fixedWeakHand && verified(q.plan) ? q.plan : proof;
+    } catch { return proof; } // 可选化简失败时仍保留已经通过的打法。
   }
   // 备选榜的手动核验（用户 2026-12-11）：只给“基准队伍找到打法、实际编成都没过”的三人组，用户点了才跑，不限时，expired() 为真就停。
   // ① 先把没核完的实际编成核完：照搬原打法，跳过上次已有确定结论的（done，accept 记下的指纹），
@@ -427,86 +445,129 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   // ② 都不过：按羁绊从高到低，用每份实际编成的真实礼装重新找打法（planSearch，只出候选、当场完整证明；
   //    每面谁放宝具照原打法，额度同补搜）。第一份证明通过的就是这组的结果，照常进榜。
   // 返回 { ok: true, win } 或 { ok: false, reason, tried, jobs, left, stopped }。left：还没重新找过打法的实际编成。
-  async function recheck(ids,route,mc,ask,expired,baseline,{done=[],onProgress=()=>{},position=null,varyNp=position!=null}={}){
+  async function recheck(ids,route,mc,ask,expired,baseline,{done=[],onProgress=()=>{},position=null,varyNp=position!=null,alternatives=[],includeOriginal=true}={}){
     if(!supported)throw Error('这类编成不核对实际编成，不能手动核验');
     if(!verified(route)&&!isCandidate(route))throw Error('这条打法没有在基准队伍上通过，不能手动核验');
-    const key=ids.join('/'),known=new Set(done);
+    const key=ids.join('/');
     const {jobs:all,cut}=layoutJobs(ids,route,mc,baseline);
-    const jobs=all.filter(j=>!position||(j.req.team.some(t=>t.support)?'front':'back')===position);
-    let checks=0,copied=0,unsure=0,searched=0,broken=0,passed=null,stage='finish';
-    const tell=(i)=>onProgress({stage,checks,layout:i+1,of:jobs.length});
-    for(const [i,job] of jobs.entries()){
-      if(expired())break;
-      if(job.same&&verified(route)){passed={job,plan:route};break} // 和找打法时是同一场战斗（照理到不了这里）
-      if(known.has(digest(job.sig)))continue;
-      tell(i);
-      const req={...job.req,plan:{...job.req.plan,maxSims:RECHECK_SIMS}};
-      const plan=await tryLayout({req,sig:JSON.stringify([job.sig,RECHECK_SIMS]),route},ask);
-      checks++;
-      if(plan&&verified(plan)){passed={job,plan};break}
-      if(expired())break; // 停止时手上这一份不算核对过
-      copied++;
-      if(!plan||plan.budget)unsure++;
+    const original=all.filter(j=>!position||(j.req.team.some(t=>t.support)?'front':'back')===position);
+    const outfits=[...(includeOriginal?[mc]:[]),...alternatives.filter(c=>c.id!==mc?.id)];
+    let total=0, last=null;
+    for(const [index,outfit] of outfits.entries()){
+      if(index && (expired() || !original.length))break;
+      const changed=outfit?.id!==mc?.id;
+      const jobs=changed?original.map(job=>{
+        // 不把旧衣服的技能槽用在新衣服上；新衣服的技能由 planSearch 重新选择。
+        const plan={...job.req.plan,fixedTurns:job.req.plan.fixedTurns.map(t=>({...t,skills:t.skills.filter(a=>a.mc==null)}))};
+        const req={...job.req,mysticCode:outfit,plan};
+        return {...job,req,result:{...job.result,mysticCode:outfit},sig:JSON.stringify(req),same:false};
+      }):original;
+      const trialRoute=changed?{...route,turns:route.turns.map(t=>({...t,cuts:[]}))}:route;
+      last=await tryOutfit(jobs,outfit,trialRoute,changed?new Set():new Set(done),index);
+      if(last.ok)return last;
+      total+=last.tried;
     }
-    if(!passed&&!expired()){
-      stage='search';
-      const plan0={critFocus:options.critFocus??25,critAll:options.critAll??42,proposalOnly:true,...RECHECK_SEARCH};
+    return {...last,tried:total,stopped:expired()};
+
+    async function tryOutfit(jobs,mc,route,known,index){
+      let checks=0,copied=0,unsure=0,searched=0,broken=0,passed=null,stage='finish';
+      const tell=(i)=>onProgress({stage,checks:total+checks,layout:i+1,of:jobs.length,
+        ...(outfits.length>1&&{outfit:index+1,outfits:outfits.length,code:mc?.id??null})});
       for(const [i,job] of jobs.entries()){
         if(expired())break;
+        if(job.same&&verified(route)){passed={job,plan:route};break} // 和找打法时是同一场战斗（照理到不了这里）
+        if(known.has(digest(job.sig)))continue;
         tell(i);
-        // 先用已知技能时序快速验证换手、改单／双宝具，再对真实编成重找技能。
-        const base=job.req.plan;
-        const changed=()=>changedNpPlans(base);
-        if(varyNp)for(const candidate of changed()){
-          if(expired())break;
-          const req={...job.req,plan:{...candidate,maxSims:RECHECK_SIMS}};
-          const alt=await tryLayout({req,sig:JSON.stringify(req),route},ask);
-          checks++;
-          if(verified(alt)){passed={job,plan:alt};break}
-        }
-        if(passed||expired())break;
-        const allocations=varyNp?[base,...changed()]:[base];
-        for(const allocation of allocations){
-          if(expired())break;
-          // 宝具出手者已换算成实际站位，按当前分工重找技能。
-          const q=await ask({mode:'planSearch',quest,team:job.req.team,mysticCode:mc,options,plan:{...plan0,waves:allocation.waves}});
-          checks++;
-          let plan=q.plan;
-          if(q.ok&&isCandidate(plan)&&!verified(plan)&&!expired()){
-            // 实际礼装重新找到的也可能只是一条清场路线；保留新技能顺序，再验证新路线的所有手牌。
-            const slots=[0,1,2],fixed=fixedPlan(plan,slots,slots,options.critAll??42);
-            const req={...job.req,plan:{...fixed,critFocus:options.critFocus??25,repairMulti:true,maxSims:RECHECK_SIMS}};
-            checks++;
-            plan=await tryLayout({req,sig:JSON.stringify(req),route:plan},ask);
-          }
-          if(!q.ok){broken++;warn(q.error??'引擎没有给出结果')}
-          if(q.ok&&verified(plan)){passed={job,plan};break}
-          if(expired())break;
-        }
-        if(passed||expired())break;
-        searched++;
-
+        const req={...job.req,plan:{...job.req.plan,maxSims:RECHECK_SIMS}};
+        const plan=await tryLayout({req,sig:JSON.stringify([job.sig,RECHECK_SIMS]),route},ask);
+        checks++;
+        if(plan&&verified(plan)){passed={job,plan};break}
+        if(expired())break; // 停止时手上这一份不算核对过
+        copied++;
+        if(!plan||plan.budget)unsure++;
       }
+      if(!passed&&!expired()){
+        stage='search';
+        const plan0={critFocus:options.critFocus??25,critAll:options.critAll??42,proposalOnly:true,...RECHECK_SEARCH};
+        for(const [i,job] of jobs.entries()){
+          if(expired())break;
+          tell(i);
+          // 先用已知技能时序快速验证换手、改单／双宝具，再对真实编成重找技能。
+          const base=job.req.plan;
+          const changed=()=>changedNpPlans(base);
+          if(varyNp)for(const candidate of changed()){
+            if(expired())break;
+            const req={...job.req,plan:{...candidate,maxSims:RECHECK_SIMS}};
+            const alt=await tryLayout({req,sig:JSON.stringify(req),route},ask);
+            checks++;
+            if(verified(alt)){passed={job,plan:alt};break}
+          }
+          if(passed||expired())break;
+          const allocations=varyNp?[base,...changed()]:[base];
+          for(const allocation of allocations){
+            if(expired())break;
+            // 宝具出手者已换算成实际站位，按当前分工重找技能。
+            const q=await ask({mode:'planSearch',quest,team:job.req.team,mysticCode:mc,options,plan:{...plan0,waves:allocation.waves}});
+            checks++;
+            let plan=q.plan;
+            if(q.ok&&isCandidate(plan)&&!verified(plan)&&!expired()){
+              // 实际礼装重新找到的也可能只是一条清场路线；保留新技能顺序，再验证新路线的所有手牌。
+              const slots=[0,1,2],fixed=fixedPlan(plan,slots,slots,options.critAll??42);
+              const req={...job.req,plan:{...fixed,critFocus:options.critFocus??25,repairMulti:true,maxSims:RECHECK_SIMS}};
+              checks++;
+              plan=await tryLayout({req,sig:JSON.stringify(req),route:plan},ask);
+            }
+            if(!q.ok){broken++;warn(q.error??'引擎没有给出结果')}
+            if(q.ok&&verified(plan)){passed={job,plan};break}
+            if(expired())break;
+          }
+          if(passed||expired())break;
+          searched++;
+
+        }
+      }
+      if(passed){
+        const {job}=passed;
+        const plan=await simplifyCut(job,passed.plan,ask,expired);
+        side.delete(position?key+'|'+position:key);
+        if(job.result.score>(wins.get(key)?.score??-Infinity))completed.set(key,plan);
+        publish(job.result,plan);
+        return {ok:true,win:wins.get(key)};
+      }
+      const stopped=expired(),left=jobs.length-searched;
+      const head=`实际战斗配置去重后有 ${jobs.length} 种`;
+      const notes=[unsure&&`照搬原打法仍有 ${unsure} 种没有确定结论`,broken&&`重新找打法时引擎出错 ${broken} 次`].filter(Boolean);
+      const reason=!jobs.length?(cut>0?'实际编成的羁绊都不高于参考打法':'没有凑得出来的实际编成'):
+        stopped?`已停止：${head}，照搬原打法核对了 ${copied} 种，用实际礼装重新找打法试了 ${searched} 种，都没有通过（还有 ${left} 种没有重新找）`:
+        `手动核验没有通过：${head}，照搬原打法和用实际礼装重新找打法都没有找到能过的`+(notes.length?`（${notes.join('；')}）`:'');
+      return {ok:false,reason,tried:checks,jobs:jobs.length,left,stopped};
     }
-    if(passed){
-      const {job,plan}=passed;
-      side.delete(position?key+'|'+position:key);
-      if(job.result.score>(wins.get(key)?.score??-Infinity))completed.set(key,plan);
-      publish(job.result,plan);
-      return {ok:true,win:wins.get(key)};
-    }
-    const stopped=expired(),left=jobs.length-searched;
-    const head=`实际战斗配置去重后有 ${jobs.length} 种`;
-    const notes=[unsure&&`照搬原打法仍有 ${unsure} 种没有确定结论`,broken&&`重新找打法时引擎出错 ${broken} 次`].filter(Boolean);
-    const reason=!jobs.length?(cut>0?'实际编成的羁绊都不高于参考打法':'没有凑得出来的实际编成'):
-      stopped?`已停止：${head}，照搬原打法核对了 ${copied} 种，用实际礼装重新找打法试了 ${searched} 种，都没有通过（还有 ${left} 种没有重新找）`:
-      `手动核验没有通过：${head}，照搬原打法和用实际礼装重新找打法都没有找到能过的`+(notes.length?`（${notes.join('；')}）`:'');
-    return {ok:false,reason,tried:checks,jobs:jobs.length,left,stopped};
   }
   // 这三个人的实际编成（按羁绊从高到低、战斗配置相同的只留一份），每份照搬这条打法的核对请求
-  function layoutJobs(ids,route,mc,baseline){
+  function layoutJobs(ids,route,mc,baseline,requested=null){
     const {top,upper}=bounds(ids);
     const candidates=[];
+    // 手填队伍可以指定羁绊排序靠后的前排礼装。用真实库存副本固定这些格，
+    // 再求后排；已有锁位优先。非手填搜索无须构造这些编成。
+    if(requested)for(const a of top){
+      if(!a.order.every((id,i)=>id===ids[i] && !!requested[i].support===(a.borrow===id)))continue;
+      const cells=structuredClone(a.cells);
+      const used=new Set(cells.flatMap(c=>c?.kind==='own'||c?.kind==='ownAny'?c.ces??[]:[]).filter(Number.isInteger));
+      let ok=true;
+      for(let i=0;i<3;i++){
+        const ce=requested[i].ce,pin=cells[i].ces[0];
+        if(ce===undefined||pin!==undefined&&pin!=='auto')continue;
+        if(!ce){cells[i].ces=[null,null];continue;}
+        if(cells[i].kind==='support'){
+          if(!ce.limitBreak || !(s.supportMode==='list'?s.friendCEs?.includes(ce.id):data.ces.some(c=>c.id===ce.id&&c.bond)))continue;
+          cells[i].ces=[ce.id,null];continue;
+        }
+        const copy=stock.find(([k,b])=>!used.has(k)&&b.id===ce.id&&useLv(b)===ce.lv&&b.limitBreak===ce.limitBreak);
+        if(!copy){ok=false;break;}
+        used.add(copy[0]);cells[i].ces=[copy[0],null];
+      }
+      if(ok)candidates.push(...(solve({...a,cells})??[]));
+    }
     // L0 固定原战斗礼装，只在库存真有对应副本时才允许这一条。
     for(const a of top){
       if(a.borrow!=null)continue;
@@ -617,7 +678,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       support:top.borrow!=null?realOf(top.borrow):s.cells.find(c=>c?.kind==='support')?.id??null,
       scoreDetails:evaluateLayout(top.input,{cells:top.raw})};
   }
-  return {manualPending:ids=>['','|front','|back'].some(suffix=>side.get(ids.join('/')+suffix)?.kind==='layoutsFailed'),completedRoute:ids=>completed.get(ids.join('/')),beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
+  return {layoutJobs,manualPending:ids=>['','|front','|back'].some(suffix=>side.get(ids.join('/')+suffix)?.kind==='layoutsFailed'),completedRoute:ids=>completed.get(ids.join('/')),beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
     // 有参考打法的下限时，从一开始就有“榜线”：没算出上限的组先等上限（practicalRace.js 的 step）
     hasLine:()=>Number.isFinite(leader())||Number.isFinite(low),count:()=>wins.size,stats,background:upperAsync?backgroundWidth:0,
     won:ids=>wins.has(ids.join('/')),

@@ -78,7 +78,7 @@ export function localSolver({ spawnWorker, onActive } = {}) {
         let origin=null;
         if(kind==='refine' && source && source.token && manual?.sourceRunToken===source.token){
           const entry=source.backup.get(JSON.stringify([manual.entry?.ids,manual.entry?.mysticCode, manual.entry?.position??null]));
-          if(entry){
+          if(entry||manual.draft){
             origin=source.child;
             const {account,version,settings,practical,battleOptions,restr}=source.input;
             input.account=account;input.version=version;
@@ -120,7 +120,7 @@ export function localSolver({ spawnWorker, onActive } = {}) {
               practicalMain.backup.set(JSON.stringify([row.ids,row.mysticCode, row.position??null]),row);
           }
           const proof=msg.result?.practicalRecheck;
-          if(msg.type==='done' && proof?.ok===true && Number.isSafeInteger(proof.score) &&
+          if(msg.type==='done' && proof?.ok===true && proof.allowMainBest!==false && Number.isSafeInteger(proof.score) &&
              origin?.connected && slots.main===origin)
             origin.send({type:'verifiedManualBest',score:proof.score},()=>{});
           if(msg.type==='done'||msg.type==='error')release();

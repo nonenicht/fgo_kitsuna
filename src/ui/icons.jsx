@@ -2,10 +2,10 @@
 //   技能：使用者头像 + 技能图标 → 目标头像；指令卡：从者头像 + 彩色字母 B/Q/A（强化、纹章另标）；宝具：头像加“宝具”标；
 //   魔术礼装技能：“礼装”标 + 技能图标。缺图标数据（旧数据）时退回文字。
 // 前排三个位置整场不变（手牌搜索不处理换人），位置 p 的从者就是出击时前排第 p 格。
-import { Face, svtName } from './common.jsx';
+import { Face, svtName, SkillIcon } from './common.jsx';
 
 export const CARD_TYPES = { 1: { cls: 'arts', cn: '蓝', name: 'Arts' }, 2: { cls: 'buster', cn: '红', name: 'Buster' }, 3: { cls: 'quick', cn: '绿', name: 'Quick' } };
-export const skillIconUrl = (no) => (no == null ? null : `https://static.atlasacademy.io/JP/SkillIcons/skill_${String(no).padStart(5, '0')}.png`);
+export {SkillIcon,skillIconUrl} from './common.jsx';
 
 /** 出击时前排三格的从者（数据里的从者对象；助战用借来的从者） */
 export function fieldTeam(data, entry) {
@@ -24,11 +24,7 @@ export function SvtIcon({ sv, size = 32 }) {
   return <span class="svt-icon" title={who(sv)}><Face sv={sv} size={size} />{sv?.support && <span class="sup-tag">助</span>}</span>;
 }
 
-export function SkillIcon({ no, label, size = 30 }) {
-  const url = skillIconUrl(no);
-  if (!url) return <span class="chip small">{label}</span>;
-  return <img class="skill-icon" src={url} width={size} height={size} alt={label} title={label} loading="lazy" referrerpolicy="no-referrer" />;
-}
+
 
 /** 指令卡：从者头像 + 彩色大写字母（红 B = Buster，绿 Q = Quick，蓝 A = Arts，用户 2026-12-07 指定）。
  *  atk：这张卡的指令卡 ATK 强化（例如 +500）；code：装的指令纹章编号；crit：按暴击；index：该从者的第几张卡（1–5） */

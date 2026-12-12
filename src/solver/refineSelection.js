@@ -1,8 +1,12 @@
 export const defaultCodeIds=[110,120,190,170,330,40,410];
 
-export function ownedCodeIds(owned, choice) {
+export function selectedCodeIds(catalog, choice) {
   const ids=choice?.mode==='custom' ? choice.ids ?? [] : defaultCodeIds;
-  return [...new Set(ids.map(Number))].filter(id=>Number(owned?.[id])>0);
+  return [...new Set(ids.map(Number))].filter(id=>Object.hasOwn(catalog ?? {},id));
+}
+
+export function codeLevels(catalog, choice) {
+  return Object.fromEntries(selectedCodeIds(catalog,choice).map(id=>[id,10]));
 }
 
 export function pinMatches(row,pins,except=-1){

@@ -1,6 +1,6 @@
 // Build one witness under the original restrictions. Never assign these cells
 // to the search settings, frontier, support pool or proof requests.
-export function referenceInput(ref,{s,inv,locks,layouts,base,pool,grandId,config,mcOrder}){
+export function referenceInput(ref,{s,inv,locks,layouts,base,pool,grandId,config,mcOrder,catalog}){
   const raw=ref.cells;
   if(!Array.isArray(raw)||raw.length!==6||!raw.slice(0,3).every(c=>c?.id)||
      raw.filter(c=>c?.kind==='support').length!==1)throw Error('请指定前排三人和唯一的助战位置');
@@ -51,8 +51,8 @@ export function referenceInput(ref,{s,inv,locks,layouts,base,pool,grandId,config
     });
     return borrowed?{kind:'support',ces}:{kind:'own',id:c.id,form:lock?.form??s.forms?.[c.id]??null,ces};
   });
-  const mc=mcOrder.find(m=>m.id===ref.mc)??null;
-  if(!mc && (ref.mc!=null||mcOrder.length))throw Error('请选择账号已拥有的魔术礼装');
+  const mc=mcOrder.find(m=>m.id===ref.mc)??(Object.hasOwn(catalog??{},ref.mc)?{id:ref.mc,level:10}:null);
+  if(!mc && (ref.mc!=null||mcOrder.length))throw Error('请选择图鉴中的御主礼装');
   const mode=config.profile(sup).bondMode;
   const combo={sup,mc,ownNp50:!!grandId&&!!ref.ownNp50,supNp50:!!grandId&&(mode==='auto'?!!ref.supNp50:mode==='np50')};
   return {P,supFront,v:variant.id,combo,cells,mlb:variant.mlb};

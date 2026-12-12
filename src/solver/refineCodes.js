@@ -2,7 +2,7 @@ import {preferred} from './refinePreference.js';
 import {changedNpPlans} from './npChanges.js';
 // 只在用户点精细降配后运行。每个结果同时保存实际礼装、技能、选敌和牌位。
 import {linkedTable} from './refineTable.js';
-import {cheapest,ownedCodeIds} from './refineSelection.js';
+import {cheapest,codeLevels} from './refineSelection.js';
 import {mysticCodeOptions} from './mystic.js';
 import {fixedPlan,hintPlanOf,verified} from './verifiedBond.js';
 import {makeCheck,refineStart,teamOf,discreteState} from './practicalRefine.js';
@@ -22,10 +22,9 @@ export function rowCost(model,state,actual){
   });
   return {cost,extra,attack};
 }
-export function allowedCodes(dataDir,account,settings,snapshot){
-  const owned=account.mysticCodes??{};
+export function allowedCodes(dataDir,catalog,settings,snapshot){
   const choice=settings.practicalCodes ?? (Array.isArray(snapshot)?{mode:'custom',ids:snapshot.map(c=>c.id)}:null);
-  const levels=Object.fromEntries(ownedCodeIds(owned,choice).map(id=>[id,owned[id]]));
+  const levels=codeLevels(catalog,choice);
   return mysticCodeOptions(dataDir,levels).all;
 }
 
@@ -111,7 +110,7 @@ export async function quickProof(base,code,original,tryPlan){
   }
   return null;
 }
-export async function compareCodes({entry,model,codes,ask,width,signal,progress,fixedCe=[]}){
+export async function compareCodes({entry,model,codes,ask,width,signal,progress,fixedCe=[],preference="atkFirst"}){
   const v=entry.verification,base=v.fixedPlan,original=v.request.mysticCode;
   const bench=entry.battleTeam.slice(0,3);
   const rows=[],seen=new Set();let checks=0,done=0;
@@ -155,7 +154,7 @@ export async function compareCodes({entry,model,codes,ask,width,signal,progress,
   const quickSeeds=new Map();
   // 先给每件礼装机会。账号现状、本轮允许的中间练度、计算上限都是探针；
   // 低档未通过不会阻止后面的较高练度或原有的深入降配。
-  for(const [portion,useAppend] of [[0,false],[0.5,false],[1,true]]){
+  for(const [portion,useAppend] of (preference==="atkFirst"?[[0,false],[0,true],[0.25,true],[0.5,true],[1,true]]:[[0,false],[0.5,false],[1,true]])){
     const state=model.map(m=>m.own?{s:Math.round(m.sMin+(m.sMax-m.sMin)*portion),app:[...(useAppend?m.appMax:m.appMin)]}:null);
     const actual=discreteState(model,state),team=teamOf({entry,model},actual);
     let next=0;

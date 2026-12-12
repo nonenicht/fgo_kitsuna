@@ -130,9 +130,17 @@ Future<_Hit> _checkCards(
       i: b.onFieldAllyServants[i ~/ 5]!.getCards()[i % 5].cardType,
   };
   final info = <String, dynamic>{'stars': stars, 'crit': all};
+  final details = plan['manualDetails'] == true;
+  String survivors() => [
+    for (final e in b.nonnullEnemies)
+      if (e.hp > 0) '敌 ${e.fieldIndex + 1} 号（${e.lBattleName}）剩 ${e.hp} HP',
+  ].join('、');
   int hp = 0;
   _Hit miss() => _Hit(null, [], false, hp, 0, info);
-  if (np.isEmpty && !deck.faces) return miss();
+  if (np.isEmpty && !deck.faces) {
+    if(details) info['failureDetail']='本面未满足纯普通卡路线的验证条件。';
+    return miss();
+  }
   final suffix = <String, _Outcome>{};
   final sometimes = stars >= (plan['critFocus'] ?? 25) && !all && forced == null
       ? deck.possible().difference(critical)
@@ -151,6 +159,15 @@ Future<_Hit> _checkCards(
         count();
         await _strictTurn(b, acts);
         if (!_safeClear(b, w)) {
+          if (details && chain.length == 3 && b.waveCount == w + 1 &&
+              !b.clearedBeforeEnemyTurn && info['failureDetail'] == null) {
+            final left = survivors();
+            if (left.isNotEmpty) {
+              final cards = chain.map((i) => i < 0 ? '前排 ${-i} 宝具'
+                  : '前排 ${i ~/ 5 + 1} 的${switch(types[i]) {1 => '蓝', 2 => '红', 3 => '绿', _ => '普通'}}卡${crit.contains(i) ? '（暴击）' : ''}').join(' → ');
+              info['failureDetail']='一次未清场的出牌为 $cards。该回合结束时，$left。';
+            }
+          }
           if (chain.every((i) => i < 0)) {
             info['left'] = [
               for (final e in b.nonnullEnemies)
@@ -247,6 +264,10 @@ Future<_Hit> _checkCards(
       if (acts.any((a) => !a.isValid(b)) || exhausted()) return null;
       count();
       await _strictTurn(b, acts);
+      if(details && b.waveCount==w+1 && !b.clearedBeforeEnemyTurn) {
+        final left=survivors();
+        if(left.isNotEmpty)info['afterNp']=left;
+      }
       return _safeClear(b, w) ? <int>[] : [for (final e in b.nonnullEnemies) e.fieldIndex];
     });
     if (left != null && left.length == 2) two = left;
@@ -258,7 +279,12 @@ Future<_Hit> _checkCards(
     if (repairTwo) ...shapes.where((s) => middle(s) && s.join(',') != pinned.join(',')),
     if (repairOld) ...shapes.where((s) => s.join(',') != pinned.join(',')),
   ];
-  if (allowed.isEmpty) return miss();
+  if (allowed.isEmpty) {
+    if(details && two!=null && info['afterNp']!=null) {
+      info['failureDetail']='只放宝具后，${info['afterNp']}。可能发到同一从者的五张牌，连续两张单体普通卡无法分别击倒两个目标。';
+    }
+    return miss();
+  }
   final keptPinned = pinned != null && allowed.first == pinned;
   final targets = <int>{
     // 剩两只小怪时，“卡宝卡”选原来那只（宝具已打死的大怪）没用，只选小怪；原打法保留时它的选敌照试
@@ -312,12 +338,13 @@ Future<_Hit> _checkCards(
       final records = <({List<int> picks, _Outcome? hit})>[];
       int? owner;
       Future<void> fill(List<int> chain, List<int> picks) async {
-        if(exhausted())return;
+        if(exhausted() || (fixed?['anyOnly']==true && records.isNotEmpty && records.last.hit==null))return;
         if (chain.length == 3) {
           if (owner == null &&
               picks.map((i) => groups[i].first ~/ 5).toSet().length == 1)
             return;
-          records.add((picks: picks, hit: await test(target, chain)));
+          final hit=await test(target,chain);
+          records.add((picks: picks, hit: hit));
           return;
         }
         final slot = shape[chain.length];
@@ -343,7 +370,7 @@ Future<_Hit> _checkCards(
           break;
         }
       }
-      if (impossible) continue;
+      if (impossible || (fixed?['anyOnly']==true && records.any((r)=>r.hit==null))) continue;
       owner = null;
       await fill([], []);
       if(exhausted())return miss();
@@ -354,6 +381,7 @@ Future<_Hit> _checkCards(
           good.every((x) => x.hit!.state == good.first.hit!.state)) {
         return pass('any', target, good.map((x) => x.hit!).toList(), shape);
       }
+      if (fixed?['anyOnly'] == true) continue;
       // 只接受用户能按站位和颜色识别的出法。同色不同刻印必须全部通过。
       String label(int g) =>
           '${groups[g].first ~/ 5}/${types[groups[g].first]}';

@@ -5,6 +5,7 @@
 // 出手和辅助不分两类人：补位的人可以是纯辅助，也可以是别的面的出手者。
 // 这里的分数只用来排先后（粗排）。伤害和能量的真实值要把这三个人放进引擎实测，这里不下“能不能过”的结论。
 import { approxBoost, view } from './questRead.js';
+import {possibleCutTargets} from './cutScreen.js';
 import { vector, codeEffects } from './margins.js';
 import { npMultiplier } from './gearRules.js';
 
@@ -111,7 +112,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   const need = (plan, w) => (plan.finish?.[w]?.rest ? reading.rules.finish : 1);
 
   // 能量账。mc：御主礼装或 null。
-  function energyOf(ids, npOf, firing, mc) {
+  function energyOf(ids, npOf, firing, mc, allowCodeCut=true) {
     const gauge = new Map(ids.map((id) => [id, kitOf(byId.get(id)).initial]));
     const items = [];
     const times = uses(ids, mc);
@@ -122,7 +123,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
       items.push({ ...c, owner: id, cd: k ? k.cd - k.reload : 99, at: null });
     }
     if (mc) for (const c of codeKit(mc).charges) items.push({ ...c, owner: 'mc', cd: 99, at: null });
-    let cuts = ids.reduce((n, id) => n + kitOf(byId.get(id)).cuts, 0) + (mc ? codeKit(mc).cuts : 0);
+    let cuts = ids.reduce((n, id) => n + kitOf(byId.get(id)).cuts, 0) + (mc && allowCodeCut ? codeKit(mc).cuts : 0);
     const give = (it, f) => {
       for (const id of ids) {
         if (it.to === 'all' || (it.to === 'others' && id !== it.owner) || ((it.to === 'one' || it.to === 'self') && id === f)) gauge.set(id, gauge.get(id) + it.v);
@@ -257,9 +258,20 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
       const n = ids.reduce((k, id) => k + kitOf(byId.get(id)).cutList.filter((c) => c.to === 'one').length, 0) + (mc && codeKit(mc).cuts ? 1 : 0);
       list = [];
       const give = [];
+      const master=mc?codeKit(mc).cuts:0;
+      const mask=master?possibleCutTargets(ids.map(id=>{
+        const p=byId.get(id),k=kitOf(p);
+        const complete=Array.isArray(p.reload)&&Array.isArray(p.effects)&&
+          p.timing?.every(t=>Number.isFinite(t.cd)&&Number.isFinite(t.ready))&&
+          !p.effects.some(e=>(e.np||e.delay)&&/shorten|reload/i.test(e.type));
+        return {skills:k.skills,cutList:k.cutList,complete};
+      }),master,Math.max(2,last)):null;
+      const mcTargets=mask?ids.filter((_,i)=>mask[i]):ids;
+      // 全部目标等价时保留一个代表，不会因此去掉礼装的其他技能。
+      const lastTargets=mcTargets.length?mcTargets:ids.slice(0,1);
       const walk = (i) => {
         if (i === n) { const f = usesOf(ids, mc, give.slice()); f.give = give.slice(); list.push(f); return; }
-        for (const id of ids) { give[i] = id; walk(i + 1); }
+        for (const id of (i===n-1 && mc && codeKit(mc).cuts?lastTargets:ids)) { give[i] = id; walk(i + 1); }
       };
       walk(0);
       if (optionsMemo.size > 4096) optionsMemo.clear();
@@ -335,6 +347,24 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     });
   }
 
+  // 是否确实跨过这次重开的截止面。队友可重开的减 CD 按乐观上限扣除，避免把其贡献记到礼装上。
+  function cutInTime(ids,use,prior,w,mc) {
+    if(!Number.isInteger(use.skill) || !ids.includes(use.by))return false;
+    const skill=kitOf(byId.get(use.by)).skills[use.skill-1];
+    if(!skill || skill.ready>prior)return false;
+    const need=skill.cd-skill.reload-(w-prior);
+    let guaranteed=0, upper=0;
+    for(const id of ids){
+      const kit=kitOf(byId.get(id));
+      for(const c of kit.cutList){
+        if(c.to==='self'&&id!==use.by || c.to==='others'&&id===use.by)continue;
+        const source=kit.skills[c.skill-1];
+        upper+=c.v*uses(ids,null)(id,c.skill);
+        if(source && source.ready<=w)guaranteed+=c.v;
+      }
+    }
+    return need>upper && need<=guaranteed+codeKit(mc).cuts;
+  }
   // 定了安排以后，挑御主礼装：每件把能量账和伤害账重算一遍
   function dress(t, plan) {
     const { npOf, firing, npWaves, ...out } = t;
@@ -347,14 +377,28 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
       const energy = m ? energyOf(t.ids, npOf, firing, m) : t.energy, gap = energy.reduce((s, e) => s + e.gap, 0);
       const mul = m ? npMultiplier(m, color) : 1, raw = t.raw.map((x, w) => (w === hard ? +(x * mul).toFixed(3) : x)), short = shortOf(raw);
       const ok = gap <= LEDGER.npTol && short.every((x, w) => x <= LEDGER.dmgTol * need(plan, w));
-      return { m, energy, gap, raw, short, mul, ok, miss: Math.max(0, gap - LEDGER.npTol) / 100 + short.reduce((a, b) => a + b, 0) };
+      // 只给本安排在指定面实际用到的重开计分。保留礼装的其他效果，单独扣掉减 CD 对照。
+      let cdGain = 0;
+      if (m && codeKit(m).cuts && energy.some(e => e.recast)) {
+        const noCut = codeKit(m).charges.length ? energyOf(t.ids,npOf,firing,m,false) : t.energy;
+        const lastUse = new Map();
+        for (const [i,e] of energy.entries()) {
+          for (const use of e.used) {
+            const key = use.by + '/' + use.skill, prior = lastUse.get(key);
+            if (prior != null && prior < e.wave && e.recast && noCut[i].gap > e.gap &&
+                cutInTime(t.ids,use,prior,e.wave,m)) cdGain = Math.max(cdGain,noCut[i].gap-e.gap);
+            lastUse.set(key,e.wave);
+          }
+        }
+      }
+      return { m, energy, gap, raw, short, mul, ok, cdGain, miss: Math.max(0, gap - LEDGER.npTol) / 100 + short.reduce((a, b) => a + b, 0) };
     // 补得上的在前；补得上的里面不带礼装优先，其次宝具增伤高的；都补不上按差得少的排
     }).sort((a, b) => (b.ok - a.ok) || (a.ok ? (!a.m - !b.m) * -1 || b.mul - a.mul : a.miss - b.miss || b.mul - a.mul));
     const pickOf = (x) => (x?.m ? { id: x.m.id, name: x.m.name } : null);
     const top = rows[0];
-    // 说得通的礼装，按先后：细账也够的在前；其次能减冷却的（再开技能是最大的一笔）、增伤高的
+    // 说得通的礼装，按先后：细账也够的在前；其次看礼装提前重开实际补上的 NP，再看增伤
     const fits = rows.filter((r) => possibleWith(t.ids, npOf, firing, npWaves, r.m))
-      .sort((a, b) => (b.ok - a.ok) || ((b.m ? codeKit(b.m).cuts : 0) - (a.m ? codeKit(a.m).cuts : 0)) || b.mul - a.mul);
+      .sort((a, b) => (b.ok - a.ok) || (b.cdGain - a.cdGain) || b.mul - a.mul);
     return { ...out, raw: top.raw, est: top.raw.map((x) => Math.min(1, x)), energy: top.energy, gap: Math.round(top.gap),
       mc: pickOf(top), mcAlt: rows[1] && rows[1].ok ? pickOf(rows[1]) : null, short: top.short,
       ok: fits.length > 0, tight: top.ok, mcTry: fits.map((r) => r.m?.id ?? null), mcFit: fits.length, mcSpend: hard };

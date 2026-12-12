@@ -1,3 +1,4 @@
+import {MysticPicker} from './common.jsx';
 import {useState} from 'preact/hooks';
 import {CEStatsField,mergeCEStats} from './team.jsx';
 import {isCE} from '../solver/ceStats.js';
@@ -140,8 +141,7 @@ export function ReferenceEditor({data,account,grand,value,onChange,disabled,orig
                 placeholder={k?'报酬位礼装（自动）':'普通礼装（自动）'}/>)}
           </div>;
         })}
-        <p>{sel('魔术礼装',r.mc,[['','请选择'],...Object.entries(account?.mysticCodes??{}).filter(([,lv])=>lv)
-          .map(([id,lv])=>[+id,(data.mysticCodes?.[id]?.cn||data.mysticCodes?.[id]?.name||id)+' Lv.'+lv])],mc=>patch({mc}))}</p>
+        <MysticPicker data={data} value={r.mc} onChange={id=>patch({mc:id||undefined})} empty="请选择"/>
         {grand&&['ownNp50','supNp50'].map((k,i)=><label><input type="checkbox" checked={!!r[k]} onChange={e=>patch({[k]:e.currentTarget.checked})}/>{i?'助战':'己方'}冠位羁绊礼装转初始 NP（服从正式设置） </label>)}
         <p>每面按顺序添加技能，再指定三张卡。自动项可按手牌决定。若指定的普通卡没有发到，该手可能失败。请按实际面数填写。</p>
         {r.waves.map((w,i)=><Turn w={w} index={i} party={party} set={v=>patch({waves:change(r.waves,i,v)})}/>)}

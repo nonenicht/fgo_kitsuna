@@ -1,4 +1,4 @@
-import {ownedCodeIds} from '../solver/refineSelection.js';
+import {selectedCodeIds} from '../solver/refineSelection.js';
 // 新实战计算（普通多面本）在“实战计算”里的设置块（SPEC 第 10 节 2026-12-10）。
 // 候选从者（只对这个关卡）、后排范围、培养面板里多出来的几行、御主礼装、停止条件和速度。助战范围在 joint.jsx 原来的“可借助战”里。
 import { useEffect, useState } from 'preact/hooks';
@@ -6,7 +6,7 @@ import { SimplePlan } from './simple-plan.jsx';
 import { weakHandProgram } from '../solver/practicalEntries.js';
 import { Field } from './help.jsx';
 import { recheckOf, recheckRunning, refineRunning, runningRecheck, startRecheck, stopRecheck, useRechecks } from './refine-store.js';
-import { ceLabel, Modal, ServantList, ServantPickerModal, svtName } from './common.jsx';
+import { ceLabel, MCName, Modal, ServantList, ServantPickerModal, svtName } from './common.jsx';
 import { ceStatsText } from '../solver/ceStats.js';
 import { UnownedConfigModal } from './tier-editor.jsx';
 import { TIER_NAMES, tierLists, normalizeRules } from '../solver/servantTiers.js';
@@ -152,18 +152,18 @@ export function BenchExtraRows({ data, s, update, account }) {
   </div>;
 }
 
-export function CodesEditor({ data, s, update, account }) {
+export function CodesEditor({ data, s, update }) {
   const c = codeChoice(s);
   const save = (patch) => update({ practicalCodes: { ...c, ...patch } });
-  const owned=account?.mysticCodes??{};
-  const all=Object.keys(owned).map(Number).filter(id=>owned[id]>0).sort((a,b)=>a-b);
-  const ids=ownedCodeIds(owned,c);
-  return <Field label="御主礼装" help="默认使用账号已持有的七件重点御主礼装。可以增减勾选，等级沿用账号记录。">
-    <div><div class="row gap wrap"><b>已选 {ids.length} 件 / 持有 {all.length} 件</b>
+  const catalog=data.mysticCodes??{};
+  const all=Object.keys(catalog).map(Number).sort((a,b)=>a-b);
+  const ids=selectedCodeIds(catalog,c);
+  return <Field label="御主礼装" help="默认七件，可从游戏图鉴增减。所有御主礼装按 10 级计算。">
+    <div><div class="row gap wrap"><b>已选 {ids.length} 件 / 图鉴 {all.length} 件</b>
       <button type="button" onClick={()=>save({mode:'auto',ids:[],ownedOnly:true})}>恢复默认七件</button></div>
       <details><summary>选择参与计算的御主礼装</summary><div class="tier-chips">{all.map(id=><label class="tier-chip" key={id}>
         <input type="checkbox" checked={ids.includes(id)} onChange={e=>save({mode:'custom',ownedOnly:true,ids:e.currentTarget.checked?[...ids,id]:ids.filter(x=>x!==id)})}/>
-        {data.mysticCodes?.[id]?.cn??data.mysticCodes?.[id]?.name??id} Lv.{owned[id]}</label>)}</div></details></div>
+        <MCName data={data} mc={{id}}/> Lv.10</label>)}</div></details></div>
   </Field>;
 }
 
@@ -271,6 +271,11 @@ export function mergeRechecks(p, passed = []) {
   for (const r of passed) {
     const y = { kind: 'check', key: r.key, e: r.entry, score: r.score ?? r.entry.score ?? null, bond: r.entry.bond, trio: trioOf(r.entry).join('/') };
     const same = items.findIndex((z) => z.trio === y.trio);
+    if(same>=0 && y.key.includes('#manual-') && items[same].e && byScore(y,items[same])===0){
+      const current=items[same].e;
+      items[same]={...items[same],e:{...current,alternatives:[...(current.alternatives??[]),y.e]}};
+      continue;
+    }
     if (same >= 0 && byScore(y, items[same]) >= 0) { extra.push({ key: r.key, entry: r.entry, rank: null }); placed.set(r.key, { rank: null, onBoard: false, size }); continue; }
     if (same >= 0) items.splice(same, 1);
     items.push(y);
@@ -293,7 +298,7 @@ const STAGES = { finish: '照搬原打法核完没下结论的实际编成', sea
 /** 核验中的进度一行。r：本机服务的进度 { stage（finish / search）, checks, layout（第几份实际编成）, of（共几份） } */
 export function recheckProgress(r, seconds = null) {
   const at = r?.layout ?? null, of = r?.of ?? null;
-  return ['正在手动核验', r?.stage && (STAGES[r.stage] ?? r.stage), at != null && of != null && `第 ${at} / ${of} 份实际编成`,
+  return ['正在手动核验', r?.outfits && `御主礼装 ${r.outfit} / ${r.outfits}`, r?.stage && (STAGES[r.stage] ?? r.stage), at != null && of != null && `第 ${at} / ${of} 份实际编成`,
     r?.checks != null && `引擎判断 ${r.checks} 次`, seconds != null && `已用 ${seconds} 秒`].filter(Boolean).join(' · ');
 }
 /**
@@ -312,7 +317,7 @@ export const recheckPassText = (at) => !at?.rank ? '手动核验通过，这组�
 
 // 备选榜。rows、extra、placed 是 mergeRechecks 合并过的；runLocal、renderPlan 由 joint.jsx 给（结果卡用原来的 Plan）。
 // 定义在模块顶层，每行的核验状态放在 refine-store.js（AGENTS.md：Plan 里定义的小组件状态会丢）。
-export function PracticalBackup({ data, p, rows, extra = [], placed = new Map(), runLocal, renderPlan }) {
+export function PracticalBackup({ onManual,data, p, rows, extra = [], placed = new Map(), runLocal, renderPlan }) {
   useRechecks();
   // 正在核验的那一组：主计算之后可能把那一行换成别的御主礼装，或自己证明过了把它移走。
   // 照样单独显示它（进度和“停止”），否则别的核验和精细降配会一直被挡住却停不了
@@ -324,9 +329,9 @@ export function PracticalBackup({ data, p, rows, extra = [], placed = new Map(),
   return <div class="battle-output practical-backup">
     <details class="fold" open={extra.length > 0 || undefined}><summary>备选榜（{rows.length} 条）<span class="fold-note">被挤出榜的、排不进的、找到打法但实际编成没过的</span></summary>
       {rows.some(canRecheck) && <p class="small muted">展开可看基准配置的逐面打法。“手动核验”用于实际编成尚未通过的组：先照搬原打法，把没核完的实际编成核完；
-        都不过，再按羁绊从高到低用实际礼装重新找打法。点了才做，不限时，可随时停，一次只核一组。通过后羁绊够高就进羁绊榜。</p>}
+        原御主礼装没过再试本条勾选的其他御主礼装。各件都可换出手者、改单或双宝具，并按实际编成验证。点了才做，不限时，可随时停，一次只核一组。通过后羁绊够高就进羁绊榜。</p>}
       {orphan && <ul class="backup-list"><BackupRow data={data} x={orphan} p={p} runLocal={runLocal} note={onBoard ? '主计算已证明这一组并上榜，正在停止这次核验' : '这一行已被主计算更新或移走，核验照常进行'} /></ul>}
-      {rows.length ? <ul class="backup-list">{rows.map((x) => <BackupRow renderPlan={renderPlan} key={recheckKey(run,x) + (x.rank != null ? '#' + x.rank : '')} data={data} x={x} p={p} runLocal={runLocal}
+      {rows.length ? <ul class="backup-list">{rows.map((x) => <BackupRow onManual={onManual} renderPlan={renderPlan} key={recheckKey(run,x) + (x.rank != null ? '#' + x.rank : '')} data={data} x={x} p={p} runLocal={runLocal}
         at={placed.get(recheckKey(p.ctx?.runToken ?? '', x))} />)}</ul> : <p class="muted">没有</p>}
       {extra.length > 0 && <div class="backup-extra">
         <p class="small">手动核验通过、羁绊没高过榜上最后一名的，留在备选榜：</p>
@@ -336,7 +341,7 @@ export function PracticalBackup({ data, p, rows, extra = [], placed = new Map(),
   </div>;
 }
 
-function BackupRow({ data, x, p, runLocal, renderPlan, at, note = '' }) {
+function BackupRow({ onManual,data, x, p, runLocal, renderPlan, at, note = '' }) {
   const key = recheckKey(p.ctx?.runToken ?? '', x);
   const st = recheckOf(key);
   const [now, setNow] = useState(Date.now());
@@ -347,27 +352,43 @@ function BackupRow({ data, x, p, runLocal, renderPlan, at, note = '' }) {
   }, [st?.busy]);
   const line = <>{teamText(data, x.ids)} · {x.position && (x.position==='front'?'助战前排 · 候选羁绊 ':'助战后排 · 候选羁绊 ')}{x.bond ?? '—'} · {x.reason}{note && <span class="muted">（{note}）</span>}</>;
   const [expanded,setExpanded]=useState(false);
+  const [override,setOverride]=useState(null);
+  const snapshot=p.ctx?.request;
+  const original=x.mysticCode?.id;
+  const catalog=data.mysticCodes??{};
+  const initial=selectedCodeIds(catalog,codeChoice({...snapshot?.settings,...snapshot?.practical?.s}));
+  const choice=override??{mode:'custom',ids:[...new Set([...initial,...(original!=null?[original]:[])])]};
+  const selected=selectedCodeIds(catalog,choice);
+  const [tryBare,setTryBare]=useState(true);
   if (x.entry && renderPlan) return <li>{renderPlan(x.entry,x.rank,false)}</li>;
   const plan = expanded && x.preview?.length ? <SimplePlan data={data} preview
     entry={{layout:x.ids.map(id=>({kind:id>=1e9?'support':'own',id:id%1e9})),mysticCode:x.mysticCode}}
     verification={{strategy:weakHandProgram(x.preview)}}/> : null;
   if (!canRecheck(x)) return <li><details class="fold" onToggle={e=>setExpanded(e.currentTarget.open)}>
-    <summary>{line}</summary>{plan || <p>{x.reason}</p>}</details></li>;
+    <summary>{line}</summary>{plan || <p>{x.reason}</p>}
+    {onManual&&x.ids?.length===3&&<button onClick={()=>onManual(x)}>在计算器中调整打法</button>}</details></li>;
   const r = st?.result;
   // 停用的原因（AGENTS.md：调用本机服务的按钮，降配或另一项核验在跑时先停用）
   const why = !p.ctx?.account || !p.ctx?.request ? '缺开算时的设置，请重新计算'
     : st?.busy ? '' : recheckRunning() ? '另一条正在手动核验，请等它结束' : refineRunning() ? '精细降配进行中，请等它结束' : '';
+  const empty=!selected.length && (original!=null || !tryBare);
   const start = () => startRecheck(key, (job, receive) => runLocal({ runToken: job.runToken, version: data.generatedAt, account: p.ctx.account,
-    practicalRecheck: { sourceRunToken: p.ctx.runToken, entry: x, request: p.ctx.request, quest: p.quest } }, job.controller.signal, receive), x);
+    practicalRecheck: { sourceRunToken: p.ctx.runToken, codeIds:selected, tryBare, entry: x, request: p.ctx.request, quest: p.quest } }, job.controller.signal, receive), x);
   const seconds = st?.busy && st.startedAt ? Math.max(0, Math.floor((now - st.startedAt) / 1000)) : null;
   return <li class="backup-row">
     <details class="fold" onToggle={e=>setExpanded(e.currentTarget.open)}><summary>{line}</summary><p class="small muted">以下是基准配置找到的路线。实际从者和礼装尚未通过核验。</p>{plan}
+    {onManual&&<button onClick={()=>onManual(x)}>在计算器中调整打法</button>}
+    {expanded&&!st?.busy&&!r?.ok&&<div>
+      <CodesEditor data={data} s={{practicalCodes:choice}} update={v=>setOverride(v.practicalCodes)}/>
+      {original==null&&<label><input type="checkbox" checked={tryBare} onChange={e=>setTryBare(e.currentTarget.checked)}/>先核验原打法（无御主礼装）</label>}
+      <p class="small muted">只用于本条核验。勾选原御主礼装时优先试它。</p>
+    </div>}
     <div class="row gap wrap small">
       {st?.busy ? <>
         <span>{st.stopping ? '正在停止…' : recheckProgress(st.progress, seconds)}</span>
         <button type="button" class="ghost" disabled={st.stopping} onClick={() => stopRecheck(key)}>停止</button>
       </> : r?.ok ? <span class="chip ok">{recheckPassText(at)}</span> : <>
-        <button type="button" disabled={!!why} onClick={start}>{r || st?.error ? '再核验一次' : '手动核验'}</button>
+        <button type="button" disabled={!!why||empty} onClick={start}>{r || st?.error ? '再核验一次' : '手动核验'}</button>
         {why && <span class="muted">{why}</span>}
       </>}
     </div>

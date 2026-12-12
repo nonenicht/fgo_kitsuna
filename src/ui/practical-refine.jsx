@@ -13,7 +13,7 @@ import {Help} from './help.jsx';
 const slim = (e) => ({ refineCodes:e.refineCodes, layout: e.layout, battleTeam: e.battleTeam, currentTeam: e.currentTeam, ceLocked: e.ceLocked,
   verification: { fixedPlan: e.verification.fixedPlan, request: e.verification.request } });
 
-export function PracticalRefine({ codes, updateCodes, liveOwned, data, entry, quest, account, runLocal, blocked, keepFreeGB = null, extra = null }) {
+export function PracticalRefine({ codes, updateCodes, data, entry, quest, account, runLocal, blocked, keepFreeGB = null, extra = null }) {
   const [res, setRes] = useState(null), [panel,setPanel] = useState(0), [mode, setMode] = useState('atkFirst');
   const [busy, setBusy] = useState(''), [err, setErr] = useState(''), [prog, setProg] = useState(null);
   const [ctrl, setCtrl] = useState(null);
@@ -36,7 +36,7 @@ export function PracticalRefine({ codes, updateCodes, liveOwned, data, entry, qu
     let got = null;
     try {
       await localJob(() => runLocal({ runToken: crypto.randomUUID(), version: data.generatedAt, account,
-        practicalRefine: { entry: slim(planEntry??entry), codes:codes??{mode:'auto'}, ownedCodes:liveOwned??account.mysticCodes, quest, ...(keepFreeGB != null && { keepFreeGB }), ...req } }, c.signal, (msg) => {
+        practicalRefine: { entry: slim(planEntry??entry), codes:codes??{mode:'auto'}, quest, ...(keepFreeGB != null && { keepFreeGB }), ...req } }, c.signal, (msg) => {
         const r = msg.result?.practicalRefine;
         if (!r) return;
         if (r.outfits) setOutfits(r.outfits);
@@ -56,7 +56,9 @@ export function PracticalRefine({ codes, updateCodes, liveOwned, data, entry, qu
     setOutfits([]); setOptions(received.current); setSummary(''); setRes(null);setChosen(null);setAdjust(false);setCompared(true);
     const r=await call({mode:deep?'compareDeep':'compare',preference:mode},deep?'深入比较御主礼装':'按缺口短试');
     if(r?.errors?.length)setErr(r.errors.map(e=>e.name+' · '+e.reason).join('；'));
-    setSummary(r ? '已比较 ' + r.done + ' 件 · '+(deep?'深算完成':'短试完成') : '比较已停止。');
+    setSummary(r ? (!r.done?'未选择可比较的已持有礼装。':
+      '已比较 ' + r.done + ' 件 · '+(deep?'深算完成（有限搜索）':'短试完成')+
+      (received.current.length?'':deep?'。本次搜索未验证出配置。':'。本次有限短试未验证出配置，可展开各件查看原因，或继续深算。')) : '比较已停止。');
 
   }
   async function start() {
@@ -78,7 +80,7 @@ export function PracticalRefine({ codes, updateCodes, liveOwned, data, entry, qu
         礼装等级、等级和 ATK 芙芙在战斗里只加 ATK，所以每位只算“ATK 最少要多少”，换算按礼装和从者数据。
         练的先后：先升礼装等级，再升从者等级，最后加芙芙。
         礼装等级只调没锁定、计算时升过级的己方礼装（培养面板勾了“礼装等级 · 允许升级”），从账号现有等级调到计算时的等级；冠位的 ATK 另算。</Help></p>
-    {updateCodes&&<CodesEditor data={data} s={{practicalCodes:codes}} account={{mysticCodes:liveOwned??account.mysticCodes}}
+    {updateCodes&&<CodesEditor data={data} s={{practicalCodes:codes}}
       update={patch=>updateCodes(patch.practicalCodes)}/>}
     <div class="row gap wrap">
       <label>培养偏好 <select value={mode} disabled={!!busy} onChange={e=>pick(e.currentTarget.value)}>
@@ -87,6 +89,7 @@ export function PracticalRefine({ codes, updateCodes, liveOwned, data, entry, qu
       <button type="button" disabled={!free} onClick={start}>{res ? '重新计算（不变礼装）' : '开始精细降配（不变礼装）'}</button>
       <button type="button" disabled={!free} onClick={()=>compare()}>比较御主礼装并降配</button>
       {compared&&<button type="button" disabled={!free} onClick={()=>compare(true)}>继续深算</button>}
+      {compared&&<Help>优先保持账号 ATK 时，短试会尝试允许的追加上限。账号 ATK 不够时先提高缺口面出手者的 ATK，再试整队，展示实际验证通过的配置。深算扩大礼装技能时序、宝具分工和培养范围，仍有试算上限。</Help>}
       {busy && ctrl && <button type="button" class="ghost" onClick={() => ctrl.abort()}>停止</button>}
       {busy && <span class="small muted">{busy}{prog ? ' · ' + (prog.stage ? prog.stage + ' · ' : '') + '已判断 ' + prog.checks + ' 套' : ''}</span>}
     </div>
