@@ -426,9 +426,9 @@ function boundScore(P, st, mKnown, selfMax, lockedList, freeList, remList, left,
     }
     for (const x of freeList) {
       if (x.b15 === 1) continue;
-      const bv = val(x.p, x.f, false), fv = val(x.p, x.f, true);
+      const bv = val(x.p, x.f, false), fv = ff > 0 ? val(x.p, x.f, true) : bv;
       if (isT(x.id)) tgt += ff > 0 ? fv : bv;
-      else { oth += bv; gains.push(fv - bv); }
+      else { oth += bv; if (ff > 0) gains.push(fv - bv); }
     }
     const nLeft = left - mAdd;
     const nv = [], nc = [], bv15 = [], bc15 = [];
@@ -437,14 +437,14 @@ function boundScore(P, st, mKnown, selfMax, lockedList, freeList, remList, left,
       if (g.b15 > 0) {
         const earn = g.b15 === 2;
         const bv = earn ? val(g.p, g.f, false) : 0;
-        const gain = earn ? val(g.p, g.f, true) - bv : 0;
-        for (let k = 0; k < g.count && k < mAdd; k++) { bv15.push(bv); bc15.push(g.cost); if (earn) gains.push(gain); }
+        const gain = earn && ff > 0 ? val(g.p, g.f, true) - bv : 0;
+        for (let k = 0; k < g.count && k < mAdd; k++) { bv15.push(bv); bc15.push(g.cost); if (earn && ff > 0) gains.push(gain); }
       } else if (nLeft > 0) {
-        const bv = val(g.p, g.f, false), gain = val(g.p, g.f, true) - bv;
-        for (let k = 0; k < g.count && k < nLeft; k++) { nv.push(bv); nc.push(g.cost); gains.push(gain); }
+        const bv = val(g.p, g.f, false), gain = ff > 0 ? val(g.p, g.f, true) - bv : 0;
+        for (let k = 0; k < g.count && k < nLeft; k++) { nv.push(bv); nc.push(g.cost); if (ff > 0) gains.push(gain); }
       }
     }
-    gains.sort((x, y) => y - x);
+    if (ff > 0) gains.sort((x, y) => y - x);
     let gainSum = 0;
     for (let k = 0; k < ff && k < gains.length; k++) gainSum += gains[k];
     let remBest = Infinity;
@@ -465,8 +465,20 @@ function boundScore(P, st, mKnown, selfMax, lockedList, freeList, remList, left,
 }
 
 // 恰好取 k 个：Σ 前 k 个 (v − λ·cost)（可以是负数）
+// 固定前排以后常常只余一、二个空位。exact 不可丢负值，非 exact 用 0 填充。
+function bestTwo(vs, cs, lam, k, exact) {
+  let a = exact ? -Infinity : 0, b = a;
+  for (let i = 0; i < vs.length; i++) {
+    const x = vs[i] - lam * cs[i];
+    if (x > a) { b = a; a = x; }
+    else if (x > b) b = x;
+  }
+  if (vs.length === 0) return 0;
+  return k === 1 || vs.length === 1 ? a : a + b;
+}
 function exactKSum(vs, cs, lam, k) {
   if (k <= 0) return 0;
+  if (k === 1 || k === 2) return bestTwo(vs, cs, lam, k, true);
   const xs = vs.map((v, i) => v - lam * cs[i]).sort((x, y) => y - x);
   let s = 0; for (let i = 0; i < k && i < xs.length; i++) s += xs[i];
   return s;
@@ -475,6 +487,7 @@ function exactKSum(vs, cs, lam, k) {
 // Σ 前 k 个 max(0, v − λ·cost)
 function topKSum(vs, cs, lam, k) {
   if (k <= 0) return 0;
+  if (k === 1 || k === 2) return bestTwo(vs, cs, lam, k, false);
   const best = new Array(k).fill(0);
   for (let i = 0; i < vs.length; i++) {
     const x = vs[i] - lam * cs[i];

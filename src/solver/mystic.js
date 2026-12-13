@@ -24,10 +24,8 @@ const exOnly = (b) => /^upCommand/.test(b.type) && (b.ckSelfIndv ?? []).some((t)
  * @param {object} owned { 魔术礼装id: 等级 }（账号里的）
  * @returns 按启发式排序的全部可用衣服 all，以及原来的分组 kept、dominated
  */
-export function mysticCodeOptions(dataDir, owned) {
-  const mcs = loadJson(dataDir, 'mysticCodes.json');
-  const BS = new Map(loadJson(dataDir, 'baseSkills.json').map((x) => [x.id, x]));
-  const BF = new Map(loadJson(dataDir, 'baseFunctions.json').map((x) => [x.funcId, x]));
+export function mysticCodeOptions(dataDir, owned, tables = combatTables(dataDir)) {
+  const {mcs, BS, BF} = tables;
   const list = [];
   for (const mc of mcs) {
     const level = owned[mc.id];
@@ -77,4 +75,13 @@ export function mysticCodeOptions(dataDir, owned) {
   // 效果覆盖只用于排序。解除弱化、独立技能目标等差异可能影响可行性。
   const byId = new Map(list.map(m => [m.id,m]));
   return { kept, dominated, all:[...kept,...dominated.map(m => byId.get(m.id))] };
+}
+
+// 一次手动核验只读一份。原名单、自选名单和技能提示共用，结束后随请求释放。
+export function combatTables(dir) {
+  return {
+    mcs: loadJson(dir, 'mysticCodes.json'),
+    BS: new Map(loadJson(dir, 'baseSkills.json').map(x => [x.id, x])),
+    BF: new Map(loadJson(dir, 'baseFunctions.json').map(x => [x.funcId, x])),
+  };
 }

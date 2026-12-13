@@ -25,8 +25,30 @@ class BattleBuff {
   List<BuffData> getAllBuffs() => [..._passiveList, ..._activeList, ...commandCodeList];
 
   // does any buffAction actually follow this passive first order?
-  List<BuffData> get validBuffs => [...getPassiveList(), ...getActiveList(), ...getCommandCodeList()];
-  List<BuffData> get validBuffsActiveFirst => [...getActiveList(), ...getPassiveList(), ...getCommandCodeList()];
+  // Kitsuna：按原次序只生成一个快照列表。状态会随技能和攻击变化，不能跨调用缓存。
+  List<BuffData> _valid(List<BuffData> first, List<BuffData> second) => [
+    for (final b in first) if (b.checkAct()) b,
+    for (final b in second) if (b.checkAct()) b,
+    for (final b in commandCodeList) if (b.checkAct()) b,
+  ];
+  List<BuffData> get validBuffs => _valid(_passiveList, _activeList);
+  List<BuffData> get validBuffsActiveFirst => _valid(_activeList, _passiveList);
+
+  // 等价于 validBuffsActiveFirst 取最后一个有效、非零的职阶覆盖。
+  int? get lastBattleClass {
+    final d = ConstData.buffActions[BuffAction.overwriteBattleclass];
+    if (d == null) return null;
+    int? last(List<BuffData> xs) {
+      for (int i = xs.length - 1; i >= 0; --i) {
+        final x = xs[i], type = x.buff.type;
+        if ((d.plusTypes.contains(type) || d.minusTypes.contains(type)) && x.checkAct() && x.param != 0) {
+          return x.param;
+        }
+      }
+      return null;
+    }
+    return last(commandCodeList) ?? last(_passiveList) ?? last(_activeList);
+  }
   List<BuffData> get validBuffsAddOrder => [
     ...[...getPassiveList(), ...getActiveList()]..sort((a, b) => a.addOrder.compareTo(b.addOrder)),
     ...getCommandCodeList(),

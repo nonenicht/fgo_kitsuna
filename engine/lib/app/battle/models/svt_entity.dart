@@ -345,17 +345,7 @@ class BattleServantData {
     }
   }
 
-  int get logicalClassId {
-    final overwriteBattleClassBuff = collectBuffsPerAction(
-      battleBuff.validBuffsActiveFirst,
-      BuffAction.overwriteBattleclass,
-    ).lastWhereOrNull((buff) => buff.param != 0);
-    if (overwriteBattleClassBuff != null) {
-      return overwriteBattleClassBuff.param;
-    }
-
-    return baseClassId;
-  }
+  int get logicalClassId => battleBuff.lastBattleClass ?? baseClassId;
 
   ServantSubAttribute get attribute {
     final overwriteSubattributeBuff = collectBuffsPerAction(

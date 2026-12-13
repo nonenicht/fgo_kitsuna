@@ -1,6 +1,6 @@
 // 备选榜的手动核验（SPEC 第 10 节 2026-12-11）：
 // ① 找到打法、实际编成没过的那条，备选榜记下 kind、几种实际编成、路线、已有确定结论的实际编成（指纹）；
-// ② 手动核验先把没核完的照搬原打法核完（跳过有结论的，试算上限放宽），都不过再按羁绊从高到低用实际礼装重新找打法，第一份通过的就是结果；
+// ② 手动核验分批照搬并轮换重排，跳过有结论的原装，实际编成完整通过才入榜。
 // ③ 可随时停；本机服务里和精细降配共用一个位子。
 // 合成数据，引擎用假的应答。最后几项要本机的 Chaldea 数据和网页数据，没有就跳过。
 import fs from 'node:fs';
@@ -101,6 +101,86 @@ describe('备选榜记下手动核验要用的东西', () => {
 });
 
 describe('手动核验（bondRace.recheck）', () => {
+  it('照搬积压时优先重排最高分编成，不等所有实际编成逐一核完',async()=>{
+    const {page,asks}=await failedEntry({expired:n=>n>=3});
+    const steps=[],e=engine({search:()=>found});
+    const r=await race().recheck(ids,page.route,null,e.ask,()=>false,baseline,
+      {position:'back',done:page.done,onProgress:p=>steps.push(p)});
+    expect(r.ok).toBe(true);
+    expect(steps.filter(p=>p.stage==='finish').map(p=>p.layout)).toEqual([4,5]);
+    expect(steps.filter(p=>p.stage==='deep').map(p=>p.layout)).toEqual([1]);
+    expect(teamKey(r.win.team)).toBe(teamKey(asks[0].team));
+  });
+  it('前四次深搜已覆盖第二件礼装和第二种编成，停止时如实区分已启动和未完成',async()=>{
+    const old={id:11,level:10},next={id:22,level:10},deep=[];
+    let stopped=false;
+    const e=engine({search:q=>{
+      deep.push([q.mysticCode.id,teamKey(q.team)]);
+      if(deep.length===4)stopped=true;
+      return fail;
+    }});
+    const r=await race().recheck(ids,route,old,e.ask,()=>stopped,baseline,
+      {position:'back',alternatives:[next]});
+    expect(deep.map(x=>x[0])).toEqual([11,22,11,11]);
+    expect(deep[1][1]).toBe(deep[0][1]);
+    expect(deep[3][1]).not.toBe(deep[0][1]);
+    expect(r).toMatchObject({ok:false,stopped:true,started:2,deep:4,tried:e.asks.length,left:r.jobs});
+    expect(r.reason).toContain('发起深搜 4 次');
+  });
+  it('所有衣服和编成最终均完整走过所有宝具分工，每个只深搜一次',async()=>{
+    const mc=[11,22,33].map(id=>({id,level:10}));
+    const e=engine();
+    const r=await race().recheck(ids,route,mc[0],e.ask,()=>false,baseline,
+      {position:'back',alternatives:mc});
+    const deep=e.asks.filter(q=>q.mode==='planSearch');
+    // 两面各有八个新分工，另加原分工。
+    expect(deep.length).toBe(r.jobs*mc.length*17);
+    expect(new Set(deep.map(q=>JSON.stringify(q))).size).toBe(deep.length);
+    expect(deep.every(q=>q.plan.maxSims===RECHECK_SEARCH.maxSims)).toBe(true);
+    expect(r).toMatchObject({left:0,started:r.jobs,deep:deep.length,tried:e.asks.length});
+  });
+  it('首轮深搜只给候选时，同装证明紧接试算，证明未过后继续搜索',async()=>{
+    const mc=[11,22].map(id=>({id,level:10}));
+    const e=engine({search:(_q,n)=>n===1?{...found,proof:null,candidate:true}:found});
+    const r=await race().recheck(ids,route,mc[0],e.ask,()=>false,baseline,
+      {position:'back',alternatives:mc});
+    const i=e.asks.findIndex(q=>q.mode==='planSearch');
+    expect(e.asks[i+1]).toMatchObject({mode:'planCheck',team:e.asks[i].team,mysticCode:mc[0]});
+    expect(r.ok).toBe(true);
+    expect(r.win.mysticCode).toEqual(mc[1]);
+  });
+  it('前置修补出错后仍能找到仅最后一件礼装、最后一种编成和最后一个分工才有的解', async () => {
+    const old={id:101,level:10},last={id:405,level:10};
+    const config={position:'back',alternatives:[{id:303,level:10},last]};
+    const collect=async(goal)=>{
+      let phase,broken=false;
+      const deep=[];
+      const ask=async req=>{
+        if(phase==='repair'&&!broken){
+          broken=true;
+          throw new Error('只让前置建议中断');
+        }
+        if(req.mode==='planSearch'){
+          deep.push(JSON.stringify(req));
+          if(deep.length===goal)return {ok:true,plan:found};
+        }
+        return {ok:true,plan:fail};
+      };
+      const result=await race().recheck(ids,route,old,ask,()=>false,baseline,
+        {...config,onProgress:p=>{phase=p.stage}});
+      expect(broken).toBe(true);
+      return {deep,result};
+    };
+    const full=await collect(Infinity);
+    expect(full.result.ok).toBe(false);
+    expect(full.result.left).toBe(0);
+    expect(full.deep.length).toBeGreaterThan(3);
+    const late=await collect(full.deep.length);
+    expect(late.deep).toEqual(full.deep);
+    expect(late.result.ok).toBe(true);
+    expect(late.result.win.mysticCode).toEqual(last);
+    expect(late.result.win.team).toEqual(JSON.parse(full.deep.at(-1)).team);
+  });
   it('第一步：跳过有结论的，照搬原打法核完剩下的（试算上限放宽）；第一份通过的就是结果', async () => {
     const before = await failedEntry({ expired: (n) => n >= 3 });
     // 那次没核的第一份（按羁绊排第 4）在这里通过
@@ -154,8 +234,13 @@ describe('手动核验（bondRace.recheck）', () => {
     expect(r.ok).toBe(true);expect(r.win.mysticCode).toEqual(next);
     const at=e.asks.findIndex(q=>q.mysticCode.id===22);
     expect(at).toBeGreaterThan(0);
-    expect(e.asks.slice(at).every(q=>q.mysticCode.id===22)).toBe(true);
-    expect(e.asks[at].plan.fixedTurns[0].skills).toEqual([]);
+    // 换装短试可以先于原装深搜。换装后旧礼装的 2 号槽在固定和引导试打中都不能沿用。
+    expect(e.asks[0].mysticCode.id).toBe(11);
+    expect(e.asks.at(-1).mysticCode.id).toBe(22);
+    const switched=e.asks.filter(q=>q.mysticCode.id===22);
+    expect(switched.some(q=>q.plan.fixedTurns?.[0].skills.length===0)).toBe(true);
+    expect(switched.every(({plan})=>![...(plan.fixedTurns??[]).flatMap(t=>t.skills),...(plan.invest??[]).flat()].some(a=>a.mc===2))).toBe(true);
+    expect(e.asks.filter(q=>q.mode==='planSearch').every(q=>q.mysticCode.id===11)).toBe(true);
   });
   it('移除纯减 CD 后在同一实际编成重放，通过才省去该操作',async()=>{
     const original={id:11,level:4}, move={mc:2,target:0};
@@ -287,7 +372,7 @@ describe.skipIf(!ready)('recheckBackup（真实数据）', () => {
     expect(r.ok).toBe(true);
     expect(e.asks.at(-1).mode).toBe('planSearch');
     expect(e.asks.some(a=>a.plan.waves.some(w=>w.np.length===2))).toBe(true);
-    expect(steps).toEqual(['search']);
+    expect(steps.filter((s,i)=>steps[i-1]!==s)).toEqual(['search','repair','search','deep']);
     expect(e.asks[0].team).toEqual(asks[0].team);
     const out = practicalEntry({ win: r.win, data: real, account: realAccount, quest: base.quest });
     expect(out.score).toBe(r.win.score);

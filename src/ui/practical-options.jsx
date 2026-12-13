@@ -237,7 +237,7 @@ export function ReferenceLine({ data, reference }) {
 
 // ---- 备选榜的手动核验（SPEC 第 10 节 2026-12-11） ----
 // 用户：2000 ATK 基准队打过、实际编成没过的，给“手动核验”；点了才做，不自动开始。已经核过、只是羁绊低的不给。
-// 做法（在本机服务里）：先把没核完的实际编成核完；都不过时，按羁绊从高到低用实际礼装重新找打法。可随时停。
+// 本机服务分批补核原打法，交替尝试不同编成、礼装和宝具分工。可随时停。
 
 /** 这一行给不给“手动核验”按钮 */
 export const canRecheck = (x) => x?.kind === 'layoutsFailed' && x.jobs > 0;
@@ -294,15 +294,25 @@ export function mergeRechecks(p, passed = []) {
   return { board, backup: [...below, ...backup.filter((x) => x.rank == null)], extra, placed };
 }
 
-const STAGES = { finish: '照搬原打法核完没下结论的实际编成', search: '用实际礼装重新找打法' };
+const STAGES = { finish: '核验原打法', search: '用实际礼装重新找打法', repair: '优先调整打法', deep: '深入搜索技能顺序' };
+const REPAIRS = {diagnose:'核对原打法缺口', 'charge-damage':'调整充能和增伤', 'boost':'调整增伤',
+  'boost-double':'调整增伤与双宝具', 'change-output':'改换宝具', 'advance-skill':'提前开技能',
+  'combine-effects':'组合跨面增伤与供星', 'cards-before':'调整增伤，普通卡先出',
+  'reserve-effects':'保留后续供星与降防',
+  'layout':'调整同分编成', guided:'按已有技能顺序试打', replan:'重排技能', prove:'复核手牌覆盖',
+  'charge-only':'补充 NP', solo:'改用单宝具'};
 /** 核验中的进度一行。r：本机服务的进度 { stage（finish / search）, checks, layout（第几份实际编成）, of（共几份） } */
 export function recheckProgress(r, seconds = null) {
   const at = r?.layout ?? null, of = r?.of ?? null;
-  return ['正在手动核验', r?.outfits && `御主礼装 ${r.outfit} / ${r.outfits}`, r?.stage && (STAGES[r.stage] ?? r.stage), at != null && of != null && `第 ${at} / ${of} 份实际编成`,
+  const gap = {damage:'清场不足',np:'NP 不足',state:'技能或状态受限'}[r?.kind];
+  const action = REPAIRS[r?.action] ?? (r?.action?.startsWith('cd-') && '调整技能冷却');
+  return ['正在手动核验', r?.outfits && `御主礼装 ${r.outfit} / ${r.outfits}`, r?.stage && (STAGES[r.stage] ?? r.stage),
+    gap&&Number.isInteger(r.failAt)&&`针对第 ${r.failAt+1} 面${gap}`,action,
+    r?.steps&&`宝具安排 ${r.step} / ${r.steps}`,at != null && of != null && `第 ${at} / ${of} 份实际编成`,
     r?.checks != null && `引擎判断 ${r.checks} 次`, seconds != null && `已用 ${seconds} 秒`].filter(Boolean).join(' · ');
 }
 /**
- * 没通过（或停了）时的一行。r：本机服务的 { reason, tried（引擎判断次数）, jobs（实际编成几种）, left（还没重新找打法的）, stopped }。
+ * 没通过（或停了）时的一行。r：本机服务的 { reason, tried（引擎判断次数）, jobs（实际编成几种）, left（尚未完成的编成）, stopped }。
  * reason 已经写了实际编成几种、停在哪里，这时只补引擎判断次数；没有 reason（页面这边断开的）时写数目。
  */
 export function recheckFailText(r) {
@@ -328,8 +338,8 @@ export function PracticalBackup({ onManual,data, p, rows, extra = [], placed = n
   useEffect(() => { if (onBoard && !live[1].stopping) stopRecheck(live[0]); }, [onBoard]);
   return <div class="battle-output practical-backup">
     <details class="fold" open={extra.length > 0 || undefined}><summary>备选榜（{rows.length} 条）<span class="fold-note">被挤出榜的、排不进的、找到打法但实际编成没过的</span></summary>
-      {rows.some(canRecheck) && <p class="small muted">展开可看基准配置的逐面打法。“手动核验”用于实际编成尚未通过的组：先照搬原打法，把没核完的实际编成核完；
-        原御主礼装没过再试本条勾选的其他御主礼装。各件都可换出手者、改单或双宝具，并按实际编成验证。点了才做，不限时，可随时停，一次只核一组。通过后羁绊够高就进羁绊榜。</p>}
+      {rows.some(canRecheck) && <p class="small muted">展开可看基准配置的逐面打法。手动核验先试原打法，再按缺口调整勾选的御主礼装、技能和宝具分工。
+        快速尝试未通过时继续深入搜索。只有实际编成通过手牌核验，且羁绊够高，才会进入羁绊榜。每次核验一组，不限时，可随时停。</p>}
       {orphan && <ul class="backup-list"><BackupRow data={data} x={orphan} p={p} runLocal={runLocal} note={onBoard ? '主计算已证明这一组并上榜，正在停止这次核验' : '这一行已被主计算更新或移走，核验照常进行'} /></ul>}
       {rows.length ? <ul class="backup-list">{rows.map((x) => <BackupRow onManual={onManual} renderPlan={renderPlan} key={recheckKey(run,x) + (x.rank != null ? '#' + x.rank : '')} data={data} x={x} p={p} runLocal={runLocal}
         at={placed.get(recheckKey(p.ctx?.runToken ?? '', x))} />)}</ul> : <p class="muted">没有</p>}

@@ -98,11 +98,14 @@ bool allMatch(Iterable<int> myTraits, Iterable<int> unsignedRequiredTraits) {
 }
 
 List<BuffData> collectBuffsPerAction(Iterable<BuffData> buffs, BuffAction buffAction) {
-  return collectBuffsPerActions(buffs, [buffAction]);
+  // 单项查询直接使用本次游戏数据，省去创建临时 HashSet。
+  final d = ConstData.buffActions[buffAction];
+  if (d == null) return <BuffData>[];
+  return [for (final b in buffs) if (d.plusTypes.contains(b.buff.type) || d.minusTypes.contains(b.buff.type)) b];
 }
 
 List<BuffData> collectBuffsPerType(Iterable<BuffData> buffs, BuffType buffType) {
-  return collectBuffsPerTypes(buffs, [buffType]);
+  return [for (final b in buffs) if (b.buff.type == buffType) b];
 }
 
 List<BuffData> collectBuffsPerActions(Iterable<BuffData> buffs, Iterable<BuffAction> buffActions) {

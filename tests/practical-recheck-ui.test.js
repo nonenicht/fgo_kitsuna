@@ -134,6 +134,10 @@ describe('核验的说明文字', () => {
     // 本机服务的进度格式：{ stage, checks, layout, of }
     expect(recheckProgress({ stage: 'search', layout: 2, of: 5, checks: 17 }, 31)).toBe('正在手动核验 · 用实际礼装重新找打法 · 第 2 / 5 份实际编成 · 引擎判断 17 次 · 已用 31 秒');
     expect(recheckProgress(null, 0)).toBe('正在手动核验 · 已用 0 秒');
+    expect(recheckProgress({stage:'repair',kind:'np',action:'charge-only',failAt:1},1))
+      .toContain('针对第 2 面NP 不足 · 补充 NP');
+    expect(recheckProgress({stage:'deep',layout:2,of:20,step:4,steps:25,checks:33},25))
+      .toContain('宝具安排 4 / 25 · 第 2 / 20 份实际编成 · 引擎判断 33 次');
   });
   it('没通过：本机服务的理由加引擎判断次数；页面断开的写数目', () => {
     expect(recheckFailText({ ok: false, reason: '手动核验没有通过：实际战斗配置去重后有 4 种', jobs: 4, tried: 9, left: 0, stopped: false }))

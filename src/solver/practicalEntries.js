@@ -78,7 +78,8 @@ export function practicalEntry({ win, data, account, quest }) {
 /**
  * 备选榜给页面的一条。kind（verifiedBond.js 的 rankBoard）：below 打得过、排不进榜；layoutsFailed 基准队伍找到打法、
  * 实际编成没过；unsupported 这类编成不核对实际编成。jobs / left / tried：实际编成有几种、几种没有确定结论、这次核对了几种。
- * 只有 layoutsFailed 带路线（route）和已有确定结论的实际编成指纹（done），手动核验时原样送回（用户 2026-12-11）；
+ * 只有 layoutsFailed 带路线（route）和已有确定结论的实际编成指纹（done），手动核验时原样送回（用户 2026-12-11）。
+ * 失败提示嵌入 route，随已有的手动核验请求传递。旧记录没有提示时仍按原路径核验。
  * 别的不带路线，免得每次刷新榜单都送一大包。
  */
 /**
@@ -91,4 +92,4 @@ export const referenceRow = (x) => (x ? { ids: x.ids, bond: x.bond, ...(Number.i
 export const backupRow = (x) => ({ ids: x.ids, bond: x.bond ?? null, rank: x.rank ?? null, reason: x.reason, support: x.support ?? null,
   kind: x.kind ?? null, ...(x.position && {position:x.position}), ...(Number.isFinite(x.score) && { score: x.score }), mysticCode: x.mysticCode ?? null, scope: x.scope ?? null,
   ...(x.preview?.length && { preview:x.preview }), ...(x.jobs != null && { jobs: x.jobs }), ...(x.left != null && { left: x.left }), ...(x.tried != null && { tried: x.tried }),
-  ...(x.kind === 'layoutsFailed' && { route: x.route, done: x.done ?? [] }) });
+  ...(x.kind === 'layoutsFailed' && { route: x.failHint&&x.route ? {...x.route,failHint:x.failHint} : x.route, done: x.done ?? [] }) });

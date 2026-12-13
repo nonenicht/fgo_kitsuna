@@ -16,7 +16,7 @@
 3. 改 `pubspec.yaml` 的来源版本，把本地 Chaldea 目录切到新版本，跑 `node tool/upstream-diff.mjs`，清单和实际一致才行。
 4. 跑全部引擎回归（`node tool/regress.mjs`、`hands-regress.mjs`、`simple-regress.mjs`、`simple-force-regress.mjs`、`temporal-regress.mjs`、`waves-regress.mjs`，改了网络缓存再加 `dart run tool/cache-regress.dart`）和 `npm test`。
 
-## 一、战斗规则和修复（10 个文件，升级时最要小心）
+## 一、战斗规则、修复和引擎优化（12 个文件，升级时最要小心）
 
 - `lib/app/battle/functions/function_executor.dart`：
   - 随机重发（cardReset）在手牌模型里忽略，手牌不变；技能其他效果照算。只剩一位从者的卡能选（“固定一人五张”）时照常重发（SPEC 第 10 节 2026-12-08）。
@@ -25,13 +25,15 @@
 - `lib/app/battle/models/ai.dart`：场地 AI 读取和核对（按 Atlas 一起给的 relatedAis 检查后续脚本，未知跳转不当作结束）。
 - `lib/app/battle/functions/damage.dart`：手动活动特攻和额外常驻加成（`kitsunaEventPower`、`kitsunaBuffs`）进对应乘区，按变色后的卡算。
 - `lib/app/battle/models/skill.dart`：手动活动加成时跳过从者活动被动里的直接威力加成（`skipEventPower`）；记录技能来源（`buttonSource`）；无界面选择记 `unobservedDecision`。
-- `lib/app/battle/models/svt_entity.dart`：给活动额外被动传 `skipEventPower`。
+- `lib/app/battle/models/svt_entity.dart`：给活动额外被动传 `skipEventPower`。读取战斗职阶时，使用 `lastBattleClass`，无覆盖时回到原职阶。
+- `lib/app/battle/models/buff.dart`：无界面移植。每次按原顺序生成有效增益快照，按指令纹章、被动、主动的逆序查找最后一个有效非零职阶覆盖。技能和出牌可能改变状态，不跨调用保存结果。
+- `lib/app/battle/utils/buff_utils.dart`：单项查询直接按当次动作的正负增益类型筛选，减少临时集合分配。保留增益的先后顺序。
 - `lib/app/battle/models/user.dart`：出击实例上的 `kitsunaBuffs`、`kitsunaManualEvent`、`kitsunaEventPower`、`fieldReleases` 字段和复制。
 - `lib/app/battle/functions/add_state.dart`：宝具变色没有选择回调时记 `unobservedDecision`。
 - `lib/app/battle/functions/move_to_last_sub_member.dart`：我方从者离场时记 `allyDeparted`（固定前排证明不能依赖换人）。
 - `lib/app/api/cache.dart`：无界面版网络缓存；v0.2.6 修过“`whenComplete` 回调返回自己导致永远不结束”（见 AGENTS.md）。
 
-## 二、无界面移植（50 个文件，只去掉界面相关的代码）
+## 二、无界面移植（49 个文件，只去掉界面相关的代码）
 
 去掉 Flutter、界面跳转（`route`）、对话框、界面设置和本地化等，换成 `lib/kitsuna/headless.dart` 里的替代。不改变战斗结算。
 
@@ -46,7 +48,6 @@
 - `lib/app/battle/interactions/skill_act_select.dart`
 - `lib/app/battle/interactions/tailored_execution_confirm.dart`
 - `lib/app/battle/interactions/td_type_change_selector.dart`
-- `lib/app/battle/models/buff.dart`
 - `lib/app/battle/utils/battle_logger.dart`
 - `lib/app/tools/gamedata_loader.dart`
 - `lib/models/db.dart`

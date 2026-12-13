@@ -10,7 +10,8 @@ import { race } from './practicalRace.js';
 import { bondRace, referenceBond, SUPPORT_BASE, realOf, isSupportEntity, verified, isCandidate } from './verifiedBond.js';
 import { referenceCells, referenceFront, referenceProblems } from './referenceFront.js';
 import { ceAtkTable } from './ceFloors.js';
-import { mysticCodeOptions } from './mystic.js';
+import { combatTables, mysticCodeOptions } from './mystic.js';
+import { readTeamEffects } from './manualTables.js';
 import { supportServant } from './tiers.js';
 import { parseBuild } from '../ui/support-options.js';
 import { svtAllowed, activeGrand } from '../core/input.js';
@@ -51,7 +52,7 @@ const critOf = (b) => ({ ...b, lv: 100, tdLv: Math.min(b.tdLv ?? 2, 2), appendLv
  * runPractical 和备选榜的手动核验（recheckBackup）共用这一份，找打法的基准队伍才不会两边不一样。
  * o：data、account、s（页面设置）、quest、restr、dataDir、options（发牌设置）、waves、boardSize、stopAfter。不碰引擎。
  */
-export function practicalSetup(o) {
+export function practicalSetup(o, tables) {
   const { data, account, s, quest, restr = null, dataDir, options = { probability: 80 } } = o;
   const svt = new Map(data.servants.map((x) => [x.id, x]));
   const q = data.quests.find((x) => x.id === quest.id) ?? { id: quest.id };
@@ -150,7 +151,7 @@ export function practicalSetup(o) {
   // 御主礼装：默认七件或自选名单，统一按 10 级参加搜索和后续比较
   const choice = codeChoice(s);
   const wanted=codeLevels(data.mysticCodes,choice);
-  const codes=mysticCodeOptions(dataDir,wanted).all;
+  const codes=mysticCodeOptions(dataDir,wanted,tables).all;
   const refineCodes=codes.map(({id,level})=>({id,level}));
   return { svt, q, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
     searchBuild, codes, refineCodes };
@@ -326,7 +327,8 @@ export async function recheckBackup(o) {
   const ids = entry.ids, route = entry.route;
   if (!Array.isArray(ids) || ids.length !== 3 || new Set(ids).size !== 3 || !ids.every(Number.isSafeInteger)) throw Error('手动核验的三人组不对');
   if (!verified(route) && !isCandidate(route)) throw Error('这一条没有带上找到的打法，请重新计算');
-  const st = practicalSetup(o);
+  const tables = combatTables(o.dataDir);
+  const st = practicalSetup(o, tables);
   // 设置要和那次计算一样：三人都在参与的从者或可借助战里，助战位置、御主礼装也一样
   const inPool = new Set(st.ids);
   if (ids.filter(isSupportEntity).length > 1 || !ids.every((id) => (isSupportEntity(id) ? st.supports[id] : inPool.has(id))))
@@ -336,7 +338,7 @@ export async function recheckBackup(o) {
   if (entry.mysticCode != null && (!m || (m.level ?? 10) !== (entry.mysticCode.level ?? 10))) throw Error('御主礼装和这次计算不同，请重新计算');
   const mc = m ? { id: m.id, level: m.level ?? 10 } : null;
   const codes=Array.isArray(o.codeIds)
-    ? mysticCodeOptions(o.dataDir,codeLevels(data.mysticCodes,{mode:'custom',ids:o.codeIds})).all
+    ? mysticCodeOptions(o.dataDir,codeLevels(data.mysticCodes,{mode:'custom',ids:o.codeIds}),tables).all
     : st.codes;
   const includeOriginal=mc?codes.some(c=>c.id===mc.id):o.tryBare!==false;
   const selected=codes.map(({id,level})=>({id,level}));
@@ -352,7 +354,8 @@ export async function recheckBackup(o) {
   // 找打法时的队伍（和 race 一样按三人的顺序），实际编成只换礼装
   const baseline = ids.map((id) => st.searchBuild(id));
   const result=await bond.recheck(ids, route, mc, askNow, () => signal?.aborted === true, baseline,
-    { done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, alternatives:selected, includeOriginal, onProgress });
+    { done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, alternatives:selected, includeOriginal, onProgress,
+      teamEffects:team=>readTeamEffects(o.dataDir, tables, team) });
   if(result.ok)result.allowMainBest=!result.win.mysticCode || st.codes.some(c=>c.id===result.win.mysticCode.id);
   return result;
 }

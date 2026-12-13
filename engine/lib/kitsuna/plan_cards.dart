@@ -102,8 +102,9 @@ Future<_Hit> _checkCards(
   Map plan,
   Future<T> Function<T>(Future<T> Function()) trial,
   void Function() count,
-  bool Function() exhausted,
-) async {
+  bool Function() exhausted, {
+  void Function()? onCompletePairMiss,
+}) async {
   final fixed = plan['fixedTurns']?[w] as Map?;
   final old = fixed?['cards'] as List?;
   final locked =
@@ -131,6 +132,23 @@ Future<_Hit> _checkCards(
   };
   final info = <String, dynamic>{'stars': stars, 'crit': all};
   final details = plan['manualDetails'] == true;
+  final anyOnly = fixed?['anyOnly'] == true;
+  // Keep forced-hand play and detailed diagnostic traversal in their original order.
+  final ordinary = forced == null && !details;
+  bool uncertainState() => b.unsupportedBattleFunction != null ||
+      b.unobservedDecision || b.allyDeparted;
+  var unsafePair = np.length == 2 && uncertainState();
+  String label(int g) =>
+      '${groups[g].first ~/ 5}/${types[groups[g].first]}';
+  // Identical to the pick buckets below. Only the immutable card identities are shared.
+  Map<String, Set<int>> labels() {
+    final out = <String, Set<int>>{};
+    for (int k = 0; k < groups.length; k++) {
+      (out[label(k)] ??= <int>{}).addAll(groups[k]);
+    }
+    return out;
+  }
+  late final byLabel = labels();
   String survivors() => [
     for (final e in b.nonnullEnemies)
       if (e.hp > 0) '敌 ${e.fieldIndex + 1} 号（${e.lBattleName}）剩 ${e.hp} HP',
@@ -158,6 +176,7 @@ Future<_Hit> _checkCards(
         if(exhausted())return null;
         count();
         await _strictTurn(b, acts);
+        if (np.length == 2 && uncertainState()) unsafePair = true;
         if (!_safeClear(b, w)) {
           if (details && chain.length == 3 && b.waveCount == w + 1 &&
               !b.clearedBeforeEnemyTurn && info['failureDetail'] == null) {
@@ -336,15 +355,31 @@ Future<_Hit> _checkCards(
       if(exhausted())return miss();
       // 每类保留实体数量。先试同人连打，整手没有可用出法即可放弃此排列。
       final records = <({List<int> picks, _Outcome? hit})>[];
+      // Both are scoped to this (shape, target), never transferable to another one.
+      Set<int>? badCards;
+      bool rejected = false;
       int? owner;
       Future<void> fill(List<int> chain, List<int> picks) async {
-        if(exhausted() || (fixed?['anyOnly']==true && records.isNotEmpty && records.last.hit==null))return;
+        if(exhausted() || rejected)return;
         if (chain.length == 3) {
           if (owner == null &&
               picks.map((i) => groups[i].first ~/ 5).toSet().length == 1)
             return;
           final hit=await test(target,chain);
           records.add((picks: picks, hit: hit));
+          if (exhausted()) return;
+          if (anyOnly) {
+            // Lower resource floors alone are fine. Different continuation states are not.
+            rejected = hit == null ||
+                (ordinary && hit.state != records.first.hit?.state);
+          } else if (ordinary && np.length == 2 && picks.length == 1 &&
+              hit == null && !unsafePair) {
+            // One face slot. A failed mark disqualifies its whole owner/color bucket.
+            // Five distinct disqualified cards form a possible hand with no accepted pick.
+            final bad = badCards ??= <int>{};
+            bad.addAll(byLabel[label(picks.single)]!);
+            rejected = bad.length >= 5;
+          }
           return;
         }
         final slot = shape[chain.length];
@@ -357,6 +392,7 @@ Future<_Hit> _checkCards(
           final n = picks.where((i) => i == k).length;
           if (n < groups[k].length)
             await fill([...chain, groups[k][n]], [...picks, k]);
+          if (rejected) return;
         }
       }
 
@@ -365,26 +401,25 @@ Future<_Hit> _checkCards(
         owner = k;
         final start = records.length;
         await fill([], []);
-        if (records.skip(start).every((x) => x.hit == null)) {
+        if (exhausted()) return miss();
+        if (rejected || records.skip(start).every((x) => x.hit == null)) {
           impossible = true;
           break;
         }
       }
-      if (impossible || (fixed?['anyOnly']==true && records.any((r)=>r.hit==null))) continue;
+      if (impossible) continue;
       owner = null;
       await fill([], []);
       if(exhausted())return miss();
-      if (records.isEmpty) continue;
+      if (rejected || records.isEmpty) continue;
       final good = records.where((x) => x.hit != null).toList();
       if (good.isEmpty) continue;
       if (good.length == records.length &&
           good.every((x) => x.hit!.state == good.first.hit!.state)) {
         return pass('any', target, good.map((x) => x.hit!).toList(), shape);
       }
-      if (fixed?['anyOnly'] == true) continue;
+      if (anyOnly) continue;
       // 只接受用户能按站位和颜色识别的出法。同色不同刻印必须全部通过。
-      String label(int g) =>
-          '${groups[g].first ~/ 5}/${types[groups[g].first]}';
       final buckets = <String, List<int>>{};
       for (int i = 0; i < records.length; i++) {
         (buckets[records[i].picks.map(label).join(',')] ??= []).add(i);
@@ -418,6 +453,11 @@ Future<_Hit> _checkCards(
         }
       }
     }
+  }
+  if (onCompletePairMiss != null && np.length == 2 && np.toSet().length == 2 &&
+      repairOld && ordinary && !unsafePair && !uncertainState() && !exhausted() &&
+      allowed.length == 6 && targets.isNotEmpty) {
+    onCompletePairMiss();
   }
   return miss();
 }

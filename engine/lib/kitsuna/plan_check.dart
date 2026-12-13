@@ -236,6 +236,49 @@ List<List<int>> _combos(int n, int size) {
 
 // 仅在当前进程复用完全相同的实际输入及已执行前缀。不能跨配置继承证明。
 final _fixedPrefix=<String,_Hit>{};
+// A separate, bounded negative cache. Keep the ordinary prefix ordered: AB and BA
+// can both win but leave different resources, or disagree on a single target.
+// Only a completed repairMulti search can disprove BOTH orders.
+final _pairMissFirst = <String,int>{};
+
+String? _pairMissScope(BattleData b, Map plan, List<List<int>> waves, List fixed,
+    int w, List<Map<String,dynamic>> history) {
+  final np = waves[w], input = plan['_actualInput'];
+  if (np.length != 2 || np.first == np.last || np.any((i) => i < 0 || i > 2) ||
+      input is! String || plan['repairMulti'] != true || plan['manualDetails'] == true ||
+      plan['proposalOnly'] == true || plan['force'] == true || plan['bound'] != null ||
+      plan['traits'] == true || plan['_hits'] != null || b.nonnullEnemies.length < 2 ||
+      b.unsupportedBattleFunction != null || b.unobservedDecision || b.allyDeparted) return null;
+  final step = fixed[w] as Map;
+  final pattern = step['pattern'];
+  // Only the NP identities in two pinned slots may be interchanged. No wildcard
+  // aliases for missing patterns, historic card lists, or reordered ordinary cards.
+  if (step['cards'] != null || pattern is! List || pattern.length != 3 ||
+      !pattern.every((x) => x is int && x <= 0) || !pattern.contains(0)) return null;
+  final pinned = pattern.where((x) => x != 0).toList();
+  if (pinned.length != 2 || pinned.first != -1-np.first || pinned.last != -1-np.last) return null;
+  try {
+    // An internal planSearch proof has its own budget and scheduling semantics.
+    final source = jsonDecode(input);
+    if (source is! Map || source['mode'] != 'planCheck') return null;
+    final deck = PlanDeck(b,plan);
+    if (deck.forced != null) return null;
+    final flags = Map.of(plan)..remove('_actualInput')..remove('waves')..remove('fixedTurns');
+    final normalized = Map.of(step)..remove('pattern');
+    final key = jsonEncode([
+      'fixed-pair-miss-v1',input,flags,waves.length,w,
+      waves.take(w).toList(),fixed.take(w).toList(),history,
+      normalized,pattern.indexOf(0),[...np]..sort(),
+      // continuation intentionally zeros stars and NP. Restore both explicitly.
+      b.criticalStars,[for(final a in b.onFieldAllyServants) a?.np],deck.continuation(),
+    ]);
+    return key.length <= 131072 ? key : null;
+  } catch (_) {
+    // Unserializable state: perform the normal, independent verification.
+    return null;
+  }
+}
+
 // 搜索记录的一面 → 固定打法的一面（照 JS verifiedBond.fixedPlan 的格式：选敌、开技能时的选敌、宝具位置、技能）
 Map<String,dynamic> _fixedTurnOf(Map t){
   final attack=t['attack'] as Map;
@@ -531,12 +574,12 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     return _Hit(null, const [], crit, hp, capNow, out);
   }
 
-  Future<_Hit> assessRaw(int w,List<int> nps,{bool forceCrit=false,int? cap}) =>
+  Future<_Hit> assessRaw(int w,List<int> nps,{bool forceCrit=false,int? cap,void Function()? onCompletePairMiss}) =>
     proposal || forceCrit
         ? scoutCards(w,nps,forceCrit:forceCrit,cap:cap)
-        : _checkCards(battle,w,nps,plan,trial,()=>sims++,over);
+        : _checkCards(battle,w,nps,plan,trial,()=>sims++,over,onCompletePairMiss:onCompletePairMiss);
 
-  Future<_Hit> assess(int w, List<int> nps, {bool forceCrit = false, int? cap}) async {
+  Future<_Hit> assess(int w, List<int> nps, {bool forceCrit = false, int? cap,void Function()? onCompletePairMiss}) async {
     final key='$path;w$w/${battle.enemyTargetIndex}/$nps/$forceCrit/$cap';
     final old=memoHits?[key];
     if(old!=null){
@@ -544,7 +587,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return old.$1;
     }
     final s0 = sims;
-    final h = await assessRaw(w, nps, forceCrit: forceCrit, cap: cap);
+    final h = await assessRaw(w, nps, forceCrit: forceCrit, cap: cap,onCompletePairMiss:onCompletePairMiss);
     // 试算次数用完时的结果可能没算完，不存（别的尝试额度还够，会拿到这个半截的“清不掉”）
     if(memoHits!=null&&!spent&&memoHits.length<512)memoHits[key]=(h,sims-s0);
     tally('w${w + 1} 评估');
@@ -1298,6 +1341,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   // 固定打法只锁技能、选敌和宝具位置。无论记录是否带示例牌，都重新验证。
   // 与搜索共用 commit，保留实际跨面状态以及扣除普通卡回收的约定。
   bool fixedCards = false;
+  int pairReverseHits=0, pairReverseStored=0;
   Future<bool> checkFixed(List fixed) async {
     if (fixed.length != waves.length || fixed.isEmpty || force) return false;
     // 记录里带了指令卡就是“完全照搬”，不管后面在哪一步判不过，结果里都标出来
@@ -1347,7 +1391,26 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       final input=plan['_actualInput'];
       final key=input==null?null:jsonEncode([input,plan['manualDetails']==true,plan['critAll'],plan['critFocus'],plan['flexTarget'],plan['repairMulti'],
         waves.take(w+1).toList(),fixed.take(w+1).toList()]);
-      final hit=(key==null?null:_fixedPrefix[key])??await assess(w,nps);
+      final cached=key==null?null:_fixedPrefix[key];
+      final pairKey=cached==null && nps.length==2 && !spent && sims<maxSims
+          ? _pairMissScope(battle,plan,waves,fixed,w,turns) : null;
+      if(pairKey!=null && _pairMissFirst[pairKey]==nps.last){
+        // All skills and gauge checks above were replayed. Never insert a synthetic
+        // hit into _fixedPrefix, and never advance the battle from a failed proof.
+        pairReverseHits++;
+        note(w,'damage','第 ${w+1} 面未证明全部手牌可清场（目标、伤害或跨面状态）');
+        return false;
+      }
+      final before=sims;
+      bool completePairMiss=false;
+      final hit=cached??await assess(w,nps,onCompletePairMiss:
+          pairKey==null?null:(){completePairMiss=true;});
+      if(pairKey!=null && completePairMiss && hit.level==null && !spent &&
+          sims>before && sims<maxSims){
+        if(_pairMissFirst.length>=32)_pairMissFirst.remove(_pairMissFirst.keys.first);
+        _pairMissFirst[pairKey]=nps.first;
+        pairReverseStored++;
+      }
       if(key!=null&&!spent){
         if(_fixedPrefix.length>=192)_fixedPrefix.remove(_fixedPrefix.keys.first);
         _fixedPrefix[key]=hit;
@@ -1397,6 +1460,8 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       'npFails': npFails,
       'waves': shown,
       if(fixed!=null && fixed.every((t)=>t['anyOnly']==true)) 'anyOnly':true,
+      if(pairReverseHits>0)'pairReverseHits':pairReverseHits,
+      if(pairReverseStored>0)'pairReverseStored':pairReverseStored,
       if (ok) 'turns': turns,
       'sims': sims,
       'nodes': nodes,

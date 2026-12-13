@@ -392,17 +392,24 @@ async function runPracticalRecheck({ practicalRecheck, practical, account, setti
   const dataDir = process.env.KITSUNA_DATA ?? 'D:/dev/chaldea-data/dist';
   engine = new EnginePool({ exe: process.env.KITSUNA_ENGINE ?? 'D:/dev/kitsuna-engine.exe', dataDir,
     cacheDir: process.env.KITSUNA_CACHE ?? 'D:/dev/engine-cache', workers: 1 });
-  const ready = await engine.start();
-  checkEngineOptions(ready, true, battleOptions);
+  // 数据加载和实际编成准备重叠。确认引擎能力后才允许送出第一份请求。
+  const ready = engine.start().then(info=>checkEngineOptions(info,true,battleOptions));
+  ready.catch(()=>{}); // 准备阶段同步报错时也要处理启动失败
+  if(practicalRecheck.draft)await ready;
   const enemyHash = settings.enemyHash ?? null;
   const q = { id: quest.id, phase, ...(enemyHash && { enemyHash }) };
-  send({ type: 'status', message: '手动核验：先把没核完的实际编成核完，都不过再用实际礼装重新找打法' });
+  send({ type: 'status', message: '正在准备引擎和实际编成' });
   const run=practicalRecheck.draft?(await import('../src/solver/manualBattle.js')).manualBattle:recheckBackup;
   const r = await run({ draft:practicalRecheck.draft, data, account, s: { ...settings, ...practical.s }, quest: q, restr: quest.r?.[phase] ?? null, dataDir,
     options: battleOptions, bondSettings: practical.bondSettings ?? settings, waves: practical.waves ?? null,
-    entry: practicalRecheck.entry, codeIds:practicalRecheck.codeIds, tryBare:practicalRecheck.tryBare, ask: (req) => engine.request(req), signal,
+    entry: practicalRecheck.entry, codeIds:practicalRecheck.codeIds, tryBare:practicalRecheck.tryBare, ask: async(req) => {
+      await ready;
+      if(signal.aborted)return {ok:false,cancelled:true};
+      return engine.request(req);
+    }, signal,
     log: (m) => send({ type: 'status', message: m }),
-    onProgress: (p) => send({ type: 'progress', result: { practicalRecheck: { ...p, partial: true } } }) });
+    onProgress: (p) => send({ type: 'progress', result: { practicalRecheck: { ...p, checks:engine.stats.requests, partial: true } } }) });
+  if(!signal.aborted)await ready;
   if(r.simulation)return {practicalRecheck:{...r,allowMainBest:false}};
   if (r.ok) return { practicalRecheck: { ok: true, allowMainBest:r.allowMainBest, entry: practicalEntry({ win: r.win, data, account, quest: q }), score: r.win.score } };
   const { reason, tried, jobs, left, stopped, failedWave, incomplete } = r;
