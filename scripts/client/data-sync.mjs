@@ -4,7 +4,7 @@
 //   引擎数据：Chaldea 的 dist（GitHub Pages 的 data/engine/），给战斗引擎用。
 // 都是先下载到临时目录，逐个文件核对 SHA-256，全部通过才改名成正式目录；失败时继续用原来的数据。
 // 引擎数据的清单 manifest.json 由我们自己生成：{ timestamp, utc, minimalApp, files: { 文件名: { size, sha256 } } }。
-// （Chaldea 自带的 hash 是按它自己的 JSON 写法算的，在 JavaScript 里复现不了。）
+// Chaldea 源文件按原始字节比对其短摘要。Pages 发布后另按清单校验 SHA-256。
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -93,7 +93,8 @@ export async function syncSiteData({ base, current, root, format, fetchImpl = fe
   const v = await getJson(fetchImpl, base + 'version.json');
   if (!v) return { status: 'none' };
   if (v.format !== format) return { status: 'format', remoteFormat: v.format ?? null };
-  const same = v.version === current.version && v.chaldea?.timestamp === current.chaldea?.timestamp;
+  const same = v.version === current.version && v.chaldea?.timestamp === current.chaldea?.timestamp && v.atlas?.hash === current.atlas?.hash;
+  if (v.chaldea?.timestamp < current.chaldea?.timestamp || v.atlas?.timestamp < current.atlas?.timestamp) return { status: 'latest' };
   if (same || !(String(v.generatedAt) > String(current.generatedAt))) return { status: 'latest' };
   if (!/^[0-9a-f]{6,40}$/.test(v.version ?? '') || !HEX64.test(v.sha256 ?? '') || !Number.isSafeInteger(v.chaldea?.timestamp))
     throw Error('网页数据的版本信息不对');
@@ -104,7 +105,7 @@ export async function syncSiteData({ base, current, root, format, fetchImpl = fe
   if (data.version !== v.version || data.generatedAt !== v.generatedAt || data.format !== format ||
       data.chaldea?.timestamp !== v.chaldea.timestamp) throw Error('data.json 和版本信息对不上');
   await fsp.mkdir(root, { recursive: true });
-  const tmp = tmpName(root), dest = path.join(root, v.version + '-' + v.chaldea.timestamp);
+  const tmp = tmpName(root), dest = path.join(root, v.version + '-' + v.chaldea.timestamp + (v.atlas?.timestamp > 0 ? '-' + Number(v.atlas.timestamp) : ''));
   await fsp.mkdir(tmp);
   await fsp.writeFile(path.join(tmp, 'data.json'), bytes);
   await fsp.writeFile(path.join(tmp, 'version.json'), JSON.stringify(v));
@@ -154,22 +155,36 @@ export async function syncEngineData({ base, current, root, appVersion, want, fe
 }
 
 /** 从 Chaldea 官方地址下载完整 dist（GitHub Actions 用），按字节原样保存，再写清单 */
-export async function fetchChaldea(dest, { base = 'https://data.chaldea.center/', fetchImpl = fetch, log = console.log } = {}) {
+export async function fetchChaldea(dest, { base = 'https://data.chaldea.center/', fetchImpl = fetch, log = console.log, reuse } = {}) {
   const verBytes = await getBytes(fetchImpl, base + 'version.json');
   if (!verBytes) throw Error('Chaldea 没有 version.json');
   const ver = JSON.parse(verBytes.toString('utf8'));
   await fsp.mkdir(dest, { recursive: true });
   const names = Object.keys(ver.files);
+  if (!names.length || names.length > 499) throw Error('Chaldea 清单异常');
+  const old = reuse && readJson(path.join(reuse, 'version.json'));
   let n = 0;
   await mapLimit(names, 6, async (name) => {
     if (!SAFE_NAME.test(name)) throw Error('Chaldea 文件名异常 ' + name);
     const m = ver.files[name];
+    const matches = b => {
+      const hash = crypto.createHash('md5').update(b).digest('hex');
+      return [[m.minSize, m.minHash], [m.size, m.hash]].some(([size, h]) =>
+        size === b.length && /^[0-9a-f]{6,32}$/.test(h ?? '') && hash.startsWith(h));
+    };
+    if (old?.files?.[name]?.minHash === m.minHash && reuse) {
+      const b = await fsp.readFile(path.join(reuse, name)).catch(() => null);
+      if (b && matches(b)) {
+        await fsp.writeFile(path.join(dest, name), b);
+        return;
+      }
+    }
     for (let i = 1; ; i++) {
       try {
         const b = await getBytes(fetchImpl, base + name);
         if (!b) throw Error('缺少文件');
         // Chaldea 服务器给的是精简格式。大小对得上才算下载完整。
-        if (b.length !== m.minSize && b.length !== m.size) throw Error(`大小 ${b.length} 不是 ${m.minSize} 或 ${m.size}`);
+        if (!matches(b)) throw Error('文件大小或摘要不符');
         JSON.parse(b.toString('utf8'));
         await fsp.writeFile(path.join(dest, name), b);
         break;

@@ -18,6 +18,7 @@ import { fork, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createService } from './service.mjs';
 import { dataStore } from './data-store.mjs';
+import { directUpdate } from './direct-update.mjs';
 import { captureRunner } from './capture.mjs';
 import { defaultHome, resolveHome, homeApi } from './home.mjs';
 
@@ -114,6 +115,7 @@ async function main() {
     format: info.dataFormat,
     engineApp: info.engineApp,
     base: process.env.KITSUNA_UPDATE_BASE ?? info.updateBase ?? '',
+    fallback: process.env.KITSUNA_UPDATE_BASE == null ? directUpdate : null,
     log,
   });
   try { store.cleanup(); } catch (e) { log('清理旧数据失败 ' + e.message); }

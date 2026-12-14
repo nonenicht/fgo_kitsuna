@@ -25,7 +25,7 @@
 - `lib/app/battle/models/ai.dart`：场地 AI 读取和核对（按 Atlas 一起给的 relatedAis 检查后续脚本，未知跳转不当作结束）。
 - `lib/app/battle/functions/damage.dart`：手动活动特攻和额外常驻加成（`kitsunaEventPower`、`kitsunaBuffs`）进对应乘区，按变色后的卡算。
 - `lib/app/battle/models/skill.dart`：手动活动加成时跳过从者活动被动里的直接威力加成（`skipEventPower`）；记录技能来源（`buttonSource`）；无界面选择记 `unobservedDecision`。
-- `lib/app/battle/models/svt_entity.dart`：给活动额外被动传 `skipEventPower`。读取战斗职阶时，使用 `lastBattleClass`，无覆盖时回到原职阶。
+- `lib/app/battle/models/svt_entity.dart`：给活动额外被动和本次选中的赠礼技能传 `skipEventPower`。我方开场时记录实际活动编号，使限灵基的活动追加特性能在被动激活前生效。读取战斗职阶时，使用 `lastBattleClass`，无覆盖时回到原职阶。
 - `lib/app/battle/models/buff.dart`：无界面移植。每次按原顺序生成有效增益快照，按指令纹章、被动、主动的逆序查找最后一个有效非零职阶覆盖。技能和出牌可能改变状态，不跨调用保存结果。
 - `lib/app/battle/utils/buff_utils.dart`：单项查询直接按当次动作的正负增益类型筛选，减少临时集合分配。保留增益的先后顺序。
 - `lib/app/battle/models/user.dart`：出击实例上的 `kitsunaBuffs`、`kitsunaManualEvent`、`kitsunaEventPower`、`fieldReleases` 字段和复制。

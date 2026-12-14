@@ -3,7 +3,9 @@ import {SearchHistory} from './search-history.jsx';
 import { ManualEditor } from './manual-battle.jsx';
 import { ReferenceEditor } from './reference-view.jsx';
 import { PointBuffSettings } from './point-buffs.jsx';
+import { EventBondLine } from './event-bond.jsx';
 import { describePoints,pointEvent } from '../solver/pointBuffs.js';
+import { eventChoicesFor } from '../core/input.js';
 import { DEFAULT_BATTLE_OPTIONS, EXTRA_LABELS, describeExtra, normalizeBattleOptions, parseRandom } from '../solver/battleOptions.js';
 import {phaseOf} from '../core/quest.js';
 import variants from './enemy-variants.json';
@@ -212,6 +214,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     if (ids.some(id => !legal.some(x => x.id === id))) throw Error('可借名单含当前关卡不能编入的角色，请移除后重试');
     battleOptions = normalizeBattleOptions({
       fieldReleases:choices,pointBuffs:s.questPointBuffs?.[quest?.id],
+      eventBondChoices:eventChoicesFor(data,quest,s),
       extraBuffs:Object.fromEntries(Object.entries(bonusDraft).map(([id,row])=>[id,
         Object.fromEntries(Object.entries(row).map(([key,v])=>[key,Number(v)]))])),
       probability:params.probability===""?NaN:+params.probability,random:parseRandom(params.random),coverage:practicalQuest?100:+params.coverage,
@@ -1008,6 +1011,7 @@ export function BattleTeam({ data, e, support, params }) {
     const isSup = c.kind === 'support';
     const id = isSup ? support : c.id;
     const sv = svById(id);
+    const row = c.kind === 'own' && e.scoreDetails?.rows?.find(r => r.id === id);
     return <div class={'cell ' + (isSup ? 'support' : 'own')}>
       <div class="row gap">
         <Face sv={sv} size={44} />
@@ -1021,9 +1025,10 @@ export function BattleTeam({ data, e, support, params }) {
         {ce != null && ceById(ce) ? <CEName ce={ceById(ce)} /> : <span class="muted">{ce != null ? ceLabel(data, ce) : '不带礼装'}</span>}
         {c.ceBuilds?.[k]?.locked && <span class="muted"> · 锁定 · {ceStatsText(c.ceBuilds[k])}</span>}
       </div>)}
+      {row && <div class="small">羁绊 {row.bond}<EventBondLine row={row} /></div>}
       {params && i < 3 && <div class="muted small">{params.manualEvent
-        ? '旧版手动活动加成 +' + (params.eventBonus?.[id] ?? 0) + '%'
-        : '额外加成 · ' + (describeExtra(params.extraBuffs?.[id]) || '无')}</div>}
+        ? '旧版手动攻击加成 +' + (params.eventBonus?.[id] ?? 0) + '%'
+        : '手动战斗加成 · ' + (describeExtra(params.extraBuffs?.[id]) || '无')}</div>}
     </div>;
   };
   return <div class="grid6 result">

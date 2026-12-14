@@ -24,6 +24,7 @@ import { BondPool } from '../src/solver/bondPool.js';
 import { mysticCodeOptions } from '../src/solver/mystic.js';
 import { TIERS } from '../src/solver/tiers.js';
 import { normalizeBattleOptions, checkEngineOptions, validateBonusIds } from '../src/solver/battleOptions.js';
+import { eventChoicesFor } from '../src/core/input.js';
 import { jointSearch } from '../src/solver/search.js';
 import { verifyPlaybook, canAuditPlaybook } from '../src/solver/playbook-verify.js';
 import { phaseOf } from '../src/core/quest.js';
@@ -221,6 +222,9 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
   if (data.generatedAt !== version) throw Error('页面与本机游戏数据版本不同，请刷新后重试');
   const quest = data.quests.find(q => q.id === settings.questId);
   if (!quest) throw Error('请先选择关卡');
+  const eventChoices = eventChoicesFor(data,quest,settings);
+  delete battleOptions.eventBondChoices;
+  if (Object.keys(eventChoices).length) battleOptions.eventBondChoices = eventChoices;
   if (targetScope === 'ownGrand' && quest.kind !== 'grand') throw Error('普通本不能选择己方冠位首发榜');
   const phase = phaseOf(quest, settings.questPhase)[0];
   if (!quest.kind && !quest.r?.[phase]) {

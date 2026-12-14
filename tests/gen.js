@@ -82,11 +82,18 @@ export function randomInstance(seed) {
   if (r() < 0.15) { const empty = cells.map((c, i) => (c ? -1 : i)).filter((i) => i >= 0); if (empty.length > 2) cells[pick(empty)] = { kind: 'npc' }; }
   if (r() < 0.2) maxOwn = 1 + Math.floor(r() * 4);
   if (r() < 0.2) supportRow = r() < 0.7 ? 'front' : 'back';
-  return {
+  const inp = {
     maxOwn, supportRow,
     base: pick([2636, 3164, 3797, 4748]), grandQuest, grandId, costLimit: 15 + Math.floor(r() * 50),
     mode, targetId, topN: 3, servants, ceCost, ceEff, supEff, cells,
     supportSlots: grandQuest && r() < 0.5 ? 2 : 1,
     ownAuto, supAuto, pool: pool.filter((id) => !forced.includes(id)), forced,
   };
+  // 保留原种子生成的阵容和限制，再随机加入活动加成。其余用例沿用无活动字段的旧输入。
+  if (r() < 0.65) for (const id of ids) {
+    servants[id].eventSelf = pick([0, 0, 100, 200, 300, 500, 1000]);
+    servants[id].eventParty = pick([0, 0, 0, 25, 50, 100, 200]);
+    if (servants[id].forms.length > 1) pick(servants[id].forms).eventSelf = pick([0, 100, 200, 500]);
+  }
+  return inp;
 }

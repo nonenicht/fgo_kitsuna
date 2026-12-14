@@ -8,6 +8,7 @@ import { withRearRange } from './solver/practicalSettings.js';
 import { checkAppUpdate, checkClientUpdate, IS_CLIENT, FULL, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
 import { phaseOf } from './core/quest.js';
 import { QuestPicker, TeamGrid } from './ui/team.jsx';
+import { EventBondPanel } from './ui/event-bond.jsx';
 import { ServantSettings, CESettings, GrandSettings, CandidateSettings, BackupSettings } from './ui/settings.jsx';
 import { Results } from './ui/results.jsx';
 import { JointPanel } from './ui/joint.jsx';
@@ -203,6 +204,7 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
       <section class="card">
         <h2>1. 关卡</h2>
         <QuestPicker data={data} value={s.questId} phase={s.questPhase} onChange={(id, ph) => update({ questId: id, questPhase: ph })} />
+        <EventBondPanel {...{data, quest, s, update}} />
         {quest && !quest.kind && <RestrInfo data={data} restr={restr} state={restrState[rkey]} />}
         {grandQuest && (
           <div class="small">

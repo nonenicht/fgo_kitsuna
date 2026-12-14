@@ -8,6 +8,8 @@ import { fork } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { syncSiteData, syncEngineData, buildManifest, compareVersion, MANIFEST } from '../scripts/client/data-sync.mjs';
 import { dataStore } from '../scripts/client/data-store.mjs';
+import { directUpdate } from '../scripts/client/direct-update.mjs';
+import { ATLAS_INFO, CHALDEA_VERSION } from '../scripts/check-upstream.mjs';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kitsuna-client-'));
 afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
@@ -124,6 +126,41 @@ describe('数据更新', () => {
     return { site, engine: chaldeaDir({ 'a.json': '{}' }, { timestamp: 100 }) };
   }
   const storeOf = (home, b, remote, o = {}) => dataStore({ home, bundledSite: b.site, bundledEngine: b.engine, format: 2, engineApp: '2.6.2', base: BASE, fetchImpl: fakeFetch(remote), ...o });
+
+  it('Pages 落后时补检复用不变的引擎文件，校验失败、版本不兼容时不切换', async () => {
+    for (const mode of ['changed','unchanged','invalid','incompatible']) {
+      const b = bundledPair(), home = tmp();
+      let builds = 0;
+      const hash = crypto.createHash('md5').update('{}').digest('hex').slice(0, 6);
+      const next = { timestamp: mode === 'unchanged' ? 100 : 200, minimalApp: mode === 'incompatible' ? '99' : '2',
+        files: { 'a.json': { minHash: hash, minSize: 2 } } };
+      fs.writeFileSync(path.join(b.engine, 'version.json'), JSON.stringify({ ...next, timestamp: 100 }));
+      const atlas = { hash: 'new', timestamp: 9 };
+      const pages = { ...JSON.parse(fs.readFileSync(path.join(b.site,'version.json'))), atlas };
+      fs.writeFileSync(path.join(b.site,'version.json'), JSON.stringify(pages));
+      const fetchImpl = async url => {
+        if (url === CHALDEA_VERSION) return Response.json(next);
+        if (url === ATLAS_INFO) return Response.json({ JP: atlas });
+        if (url === BASE + 'version.json') return Response.json(pages);
+        throw Error('重复下载 ' + url);
+      };
+      const generate = async ({out,engine}) => {
+        builds++;
+        expect(fs.readFileSync(path.join(engine,'a.json'),'utf8')).toBe('{}');
+        fs.mkdirSync(out);
+        const data = { ...pages, generatedAt:'2027', chaldea:{timestamp:200}, version:'cccccc', quests:[1], servants:[1], eventBond:{} };
+        fs.writeFileSync(path.join(out,'data.json'),JSON.stringify(data));
+        fs.writeFileSync(path.join(out,'version.json'),JSON.stringify({ ...data, sha256: mode === 'invalid' ? 'invalid' : sha(JSON.stringify(data)) }));
+      };
+      const store = storeOf(home,b,{}, { fetchImpl, fallback: o => directUpdate({...o,generate}) });
+      const [a,c] = await Promise.all([store.update(),store.update()]);
+      expect(a).toBe(c);
+      expect(builds).toBe(['changed','invalid'].includes(mode) ? 1 : 0);
+      expect(store.site().version.chaldea.timestamp).toBe(mode === 'changed' ? 200 : 100);
+      expect(store.engine().manifest.timestamp).toBe(store.site().version.chaldea.timestamp);
+      expect(store.current().bundled).toBe(mode !== 'changed');
+    }
+  });
 
   it('两份数据一起切换；启动时清掉旧目录；自带的更新或格式不同时用自带的', async () => {
     const home = tmp(), b = bundledPair();

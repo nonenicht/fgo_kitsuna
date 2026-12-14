@@ -85,12 +85,15 @@ export function evaluateLayout(inp, layout) {
   if (inp.costLimit != null && cost > inp.costLimit) problems.push(`cost ${cost} 超过上限 ${inp.costLimit}`);
 
   const nB15 = own.filter((m) => inp.servants[m.id].b15 > 0).length;
+  // 只从己方实际入队的从者收取全队加成。已封顶者可以提供加成，但自身不再获绊。
+  const eventParty = own.reduce((sum, m) => sum + (inp.servants[m.id].eventParty ?? 0), 0);
   const supFront = supportRow === 'front';
   const rows = own.map((m) => {
     const sv = inp.servants[m.id];
     const traits = new Set(sv.forms[m.form ?? 0].t);
     const pos = (m.row === 'front' ? FRONT_BONUS : 0) + (supFront ? SUPPORT_FRONT_BONUS : 0);
-    let pct = BOND15_BONUS * nB15, flat = 0;
+    const eventSelf = (sv.eventSelf ?? 0) + (sv.forms[m.form ?? 0].eventSelf ?? 0);
+    let pct = BOND15_BONUS * nB15 + eventSelf + eventParty, flat = 0;
     for (const { eff, wearer } of effs) {
       if (eff.to === 'self' && wearer !== m.id) continue;
       if (!condMatches(eff.cond, traits)) continue;
@@ -98,7 +101,9 @@ export function evaluateLayout(inp, layout) {
     }
     const earns = sv.b15 !== 1;
     const bond = earns ? bondOf(inp.base, pos, pct, flat) : 0;
-    return { id: m.id, row: m.row, pos, pct, flat, bond, earns };
+    return { id: m.id, row: m.row, pos, pct, flat, bond, earns,
+      ...(eventSelf && { eventSelf }), ...(eventParty && { eventParty }),
+      ...(sv.eventParty && { providesParty: sv.eventParty }) };
   });
   let total = 0, target = 0, others = 0;
   for (const r of rows) { total += r.bond; if (r.id === inp.targetId) target += r.bond; else others += r.bond; }

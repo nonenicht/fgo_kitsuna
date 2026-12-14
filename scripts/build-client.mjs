@@ -95,6 +95,7 @@ await esbuild({
   absWorkingDir: ROOT,
   entryPoints: {
     main: r('scripts', 'client', 'main.mjs'),
+    'data-rebuild': r('scripts', 'build-data.mjs'),
     'solver-worker': r('scripts', 'local-solver-worker.mjs'),
     bondWorker: r('src', 'solver', 'bondWorker.js'),
     // 新实战计算的羁绊上限线程（src/solver/practicalRun.js 用 new URL('./practicalBondWorker.js') 找它）
@@ -102,12 +103,13 @@ await esbuild({
   },
   outdir: path.join(OUT, 'app'),
   bundle: true, platform: 'node', format: 'esm', target: 'node22',
+  supported: { 'top-level-await': false }, // bootstrap.cjs 同步加载，构建期拦住无法启动的包
   // 打包后源文件不在了，断点续算要用的代码指纹先算好写进去
   define: { __KITSUNA_CODE__: JSON.stringify(codeDigest()) },
   loader: { '.jsx': 'jsx' }, jsx: 'automatic', jsxImportSource: 'preact',
   logLevel: 'warning', legalComments: 'none',
 });
-for (const f of ['main.js', 'solver-worker.js', 'bondWorker.js', 'practicalBondWorker.js']) {
+for (const f of ['main.js', 'data-rebuild.js', 'solver-worker.js', 'bondWorker.js', 'practicalBondWorker.js']) {
   if (/__require\(/.test(fs.readFileSync(path.join(OUT, 'app', f), 'utf8'))) throw Error(f + ' 里有 CommonJS 的 require，打包后不能用');
 }
 fs.writeFileSync(path.join(OUT, 'app', 'package.json'), JSON.stringify({ type: 'module' }));

@@ -16,7 +16,7 @@ import { MANIFEST, compareVersion, readJson, syncEngineData, syncSiteData } from
  *   engineApp    引擎对应的 Chaldea 程序版本
  *   base         更新地址（GitHub Pages 的 data/，末尾带 /）；空字符串表示不更新
  */
-export function dataStore({ home, bundledSite, bundledEngine, format, engineApp, base, fetchImpl, log = () => {} }) {
+export function dataStore({ home, bundledSite, bundledEngine, format, engineApp, base, fetchImpl, fallback, log = () => {} }) {
   const root = path.join(home, 'Data'), siteRoot = path.join(root, 'site'), engineRoot = path.join(root, 'engine');
   const stateFile = path.join(root, 'current.json');
   const inside = (dir, parent) => !!dir && path.resolve(dir).startsWith(path.resolve(parent) + path.sep);
@@ -48,7 +48,10 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
   /** 现在用的一对 { site: { dir, version }, engine: { dir, manifest } }。启动子进程时一次取齐，不要分两次取。 */
   function current() {
     const own = bundled(), got = downloaded(own);
-    return got && String(got.site.version.generatedAt) > String(own.site.version.generatedAt ?? '') ? got : own;
+    if (!got) return own;
+    const a = got.site.version, b = own.site.version;
+    if (a.chaldea?.timestamp < b.chaldea?.timestamp || a.atlas?.timestamp < b.atlas?.timestamp) return own;
+    return String(a.generatedAt) > String(b.generatedAt ?? '') ? got : own;
   }
 
   // 删掉不再用的旧目录和没下载完、没切换的目录。只在启动时调用（同一时间只有一个客户端在运行）。
@@ -121,7 +124,21 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
       commit({ site: site.dir, engine: engineDir });
       log('网页数据和引擎数据一起切换到 Chaldea ' + want);
       return out;
-    })();
+    })().then(async out => {
+      if (!fallback || !base || out.site.status === 'format' || out.site.reason === 'needApp') return out;
+      try {
+        const pair = await fallback({ cur: current(), siteRoot, engineRoot, engineApp, format, fetchImpl, log });
+        if (pair?.site.status === 'updated') {
+          commit({ site: pair.site.dir, engine: pair.engine.bundled ? null : pair.engine.dir });
+          log('启动补检切换到 Chaldea ' + pair.engine.manifest.timestamp);
+          return pair;
+        }
+        if (pair && out.site.status !== 'updated') return pair;
+      } catch (e) {
+        log('启动补检未完成，保留现有数据：' + e.message);
+      }
+      return out;
+    });
     return running;
   }
 

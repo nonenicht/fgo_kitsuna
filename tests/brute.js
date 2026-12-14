@@ -64,6 +64,7 @@ export function bruteForce(inp) {
       own.forEach((i, k) => { out[i] = { kind: 'own', id: cells[i].id, form: forms[k], ces: [null, null] }; });
       slots.forEach(([i, s], k) => { out[i].ces[s] = assign[k]; });
       out[supIdx] = { kind: 'support', ces: sup.slice() };
+      // 活动自身及全队加成都交给求值器按实际出战成员计算，穷举时不按加成合并候选。
       const ev = evaluateLayout(inp, { cells: out });
       count++;
       if (ev.problems.length) return;

@@ -178,7 +178,7 @@ Future<void> serve(List<String> args) async {
   final sw = Stopwatch()..start();
   ApiCacheManager.cacheDir = args.length > 1 ? args[1] : null;
   db.gameData = GameDataLoader.instance.loadFromDir(args[0]);
-  stdout.writeln(jsonEncode({'ready': true, 'replayProtocol': 1, 'fastTrial': true, 'proveNp': 1, 'proveHands': 1, 'boundNp': 1, 'manualEvent':1, 'extraBuffs':1, 'suggestWaves':1,'rearTeam':1,'battleForms':1,'probability':1,'pointBuffs':1,'repeatSkills':1,'enemyVariants':1,'fieldAi':1,'fieldReleases':1,'traceHands':1,'simpleRules':1,'auditPolicy':1, 'loadMs': sw.elapsedMilliseconds}));
+  stdout.writeln(jsonEncode({'ready': true, 'replayProtocol': 1, 'fastTrial': true, 'proveNp': 1, 'proveHands': 1, 'boundNp': 1, 'manualEvent':1,'eventBondChoices':1, 'extraBuffs':1, 'suggestWaves':1,'rearTeam':1,'battleForms':1,'probability':1,'pointBuffs':1,'repeatSkills':1,'enemyVariants':1,'fieldAi':1,'fieldReleases':1,'traceHands':1,'simpleRules':1,'auditPolicy':1, 'loadMs': sw.elapsedMilliseconds}));
   final quests = <String, QuestPhase>{};
   await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
     if (line.trim().isEmpty) continue;

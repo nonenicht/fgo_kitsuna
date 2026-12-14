@@ -8,14 +8,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { workerData } from 'node:worker_threads';
 import { summarizeRestrictions } from '../src/core/quest.js';
 import { DATA_FORMAT } from '../src/dataFormat.js';
+import { buildEventBondFromParts } from './event-bond.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CACHE_DIR = path.join(ROOT, '.cache');
-const ENGINE_CACHE = process.env.KITSUNA_CACHE || (process.platform==='win32' ? 'D:/dev/engine-cache' : null);
-const QUEST_CACHE = process.env.KITSUNA_QUEST_CACHE || path.join(CACHE_DIR,'quest');
-const OUT_DIR = process.env.KITSUNA_DATA_OUT || path.join(ROOT, 'public', 'data');
+const localRefresh = workerData?.refresh;
+const CACHE_DIR = localRefresh?.cache ?? path.join(ROOT, '.cache');
+const ENGINE_CACHE = localRefresh ? null : process.env.KITSUNA_CACHE || (process.platform==='win32' ? 'D:/dev/engine-cache' : null);
+const QUEST_CACHE = (!localRefresh && process.env.KITSUNA_QUEST_CACHE) || path.join(CACHE_DIR,'quest');
+const OUT_DIR = localRefresh?.out ?? (process.env.KITSUNA_DATA_OUT || path.join(ROOT, 'public', 'data'));
 const OFFLINE = process.argv.includes('--offline');
 const USE_CACHE = OFFLINE || process.argv.includes('--cache');
 const ATLAS = 'https://api.atlasacademy.io';
@@ -30,10 +33,10 @@ async function fetchJson(url, cacheName, tries = 4) {
   if (OFFLINE) throw Error('离线缓存缺失 '+cacheName);
   for (let i = 1; ; i++) {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': 'fgo-kitsuna-data-builder' } });
+      const res = await fetch(url, { signal: AbortSignal.timeout(120000), headers: { 'User-Agent': 'fgo-kitsuna-data-builder' } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
-      if (cacheFile) { fs.mkdirSync(path.dirname(cacheFile), { recursive: true }); fs.writeFileSync(cacheFile, text); }
+      if (cacheFile && !localRefresh) { fs.mkdirSync(path.dirname(cacheFile), { recursive: true }); fs.writeFileSync(cacheFile, text); }
       return JSON.parse(text);
     } catch (e) {
       if (i >= tries) throw new Error(`下载失败 ${url}: ${e.message}`);
@@ -120,7 +123,15 @@ function buildCEs(equips, ceNames) {
 const ATTRIBUTE_TRAIT = { sky: 200, earth: 201, human: 202, star: 203, beast: 204 };
 const ATTRIBUTE_TRAITS = new Set(Object.values(ATTRIBUTE_TRAIT));
 
-function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames, relevant) {
+function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames, relevant, eventBond) {
+  const byForm = new Map();
+  for (const rates of Object.values(eventBond)) for (const [id, rate] of Object.entries(rates)) {
+    for (const part of [rate, ...(rate.additional ?? [])]) {
+      if (!part.limits) continue;
+      if (!byForm.has(+id)) byForm.set(+id, []);
+      byForm.get(+id).push(new Set(part.limits));
+    }
+  }
   const basicById = new Map(basic.map((s) => [s.id, s]));
   const wikiByNo = new Map(wikiSvts.map((w) => [w.collectionNo, w]));
   const list = nice.filter((s) => (s.type === 'normal' || s.type === 'heroine') && s.collectionNo > 0);
@@ -163,13 +174,20 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       const cn = costumeNames[c.shortName]?.CN;
       forms.push({ label: `灵衣：${cn || c.shortName}`, costume: +cid, traits: [...t, ...addAll] });
     }
-    // 按“与羁绊礼装有关的特性”合并形态
-    const groups = new Map();
+    // 先保留原有分组首项的下标，再把活动限定再临拆出的新组选项追加在末尾。
+    const groups = new Map(), split = new Map();
+    const limits = byForm.get(s.id) ?? [];
     for (const f of forms) {
       const rel = [...new Set(f.traits.filter((x) => relevant.has(x)))].sort((a, b) => a - b);
       const key = rel.join(',');
-      if (!groups.has(key)) groups.set(key, { t: rel, labels: [], appearances: [] });
-      const group = groups.get(key);
+      const band = limits.map(set => Number(set.has(f.lc))).join('');
+      if (!groups.has(key)) groups.set(key, { t: rel, labels: [], appearances: [], band });
+      let group = groups.get(key);
+      if (group.band !== band) {
+        const sub = key + ':' + band;
+        if (!split.has(sub)) split.set(sub, { t: rel, labels: [], appearances: [] });
+        group = split.get(sub);
+      }
       group.labels.push(f.label);
       // 羁绊等价的外观在战斗中仍可能有差异。灵衣用 Atlas battleCharaId。
       group.appearances.push(f.lc != null ? { lc: f.lc } : { costume: f.costume });
@@ -184,7 +202,7 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       align: base.filter((x) => x >= 300 && x < 320),
       gender: base.includes(1) ? 'm' : base.includes(2) ? 'f' : 'o',
       traits: [...allTraits].sort((a, b) => a - b),
-      forms: [...groups.values()].map((g) => ({ label: compressLabels(g.labels), t: g.t, appearances: g.appearances })),
+      forms: [...groups.values(), ...split.values()].map((g) => ({ label: compressLabels(g.labels), t: g.t, appearances: g.appearances })),
       face: s.extraAssets?.faces?.ascension?.['1'] ?? null,
       ...iconsOf(s),
       ...(evTraits.size ? { evTraits: [...evTraits].sort((a, b) => a - b) } : {}),
@@ -245,6 +263,10 @@ async function buildQuests(wars, names, phaseDetails) {
   const now = Date.now() / 1000;
   // 1. 各阶段的基础羁绊
   const bondOf = phaseBonds(phaseDetails);
+  // 补检只复用关卡摘要、阶段和基础羁绊均未改变的记录。正式发布始终完整重建。
+  const prior = localRefresh ? new Map(JSON.parse(fs.readFileSync(localRefresh.previous, 'utf8')).quests.map(q => [q.id, q])) : null;
+  const fingerprint = q => crypto.createHash('sha256').update(JSON.stringify(q)).digest('hex').slice(0, 24);
+  const reused = new Map();
   const missing = new Set();
   const cachedNice = new Set(USE_CACHE && fs.existsSync(path.join(CACHE_DIR,'quest'))
     ? fs.readdirSync(path.join(CACHE_DIR,'quest')) : []);
@@ -277,6 +299,15 @@ async function buildQuests(wars, names, phaseDetails) {
   let done = 0;
   await mapLimit(keys, 4, async (k) => {
     const { q, phase } = need.get(k);
+    const old = prior?.get(q.id);
+    const oldBond = old?.ph.find(([p]) => p === phase)?.[1];
+    if (old?.r?.[phase] && old.source === fingerprint(q) && oldBond > 0 &&
+        (!bondOf.has(k) || bondOf.get(k) === oldBond)) {
+      if (!bondOf.has(k)) bondOf.set(k, oldBond);
+      reused.set(k, old.r[phase]);
+      return;
+    }
+    if (localRefresh && bondOf.get(k) === 0) return;
     // Full engine responses already contain JP restrictions. Reuse their raw
     // payload locally, including during a regular build, without a second copy.
     const hash=engineName(k),name=q.id+'_'+phase+'.json';
@@ -291,7 +322,7 @@ async function buildQuests(wars, names, phaseDetails) {
     try {
       details.set(k, await fetchJson(`${ATLAS}/nice/JP/quest/${q.id}/${phase}`, `quest/${q.id}_${phase}.json`));
     } catch (e) {
-      if (OFFLINE) throw e;
+      if (OFFLINE || localRefresh) throw e;
       warn(`关卡 ${q.id} 第 ${phase} 阶段取不到：${e.message}`);
     }
     if (++done % 200 === 0) console.log(`  … ${done}/${keys.length}`);
@@ -320,7 +351,9 @@ async function buildQuests(wars, names, phaseDetails) {
       for (const [p] of ph) {
         const d = details.get(`${q.id}/${p}`);
         if (d) (qq.r ??= {})[p] = summarizeRestrictions(d);
+        else if (reused.has(q.id+'/'+p)) (qq.r ??= {})[p] = reused.get(q.id+'/'+p);
       }
+      if (qq.r) qq.source = fingerprint(q);
       const kind = special.get(q.id);
       if (kind) {
         const rs = qq.r?.[last[0]];
@@ -359,7 +392,7 @@ async function fetchText(url, cacheName) {
   const file = path.join(CACHE_DIR, cacheName);
   if (USE_CACHE && fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
   if (OFFLINE) throw Error('离线缓存缺失 '+cacheName);
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`下载失败 ${url}: HTTP ${res.status}`);
   const text = await res.text();
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -406,7 +439,7 @@ async function main() {
     fetchJson(`${ATLAS}/export/JP/nice_war.json`, 'nice_war.json'),
   ]);
   console.log('读取 Chaldea 数据…');
-  const LOCAL = process.env.KITSUNA_DATA;
+  const LOCAL = localRefresh?.engine ?? process.env.KITSUNA_DATA;
   const ver = LOCAL ? JSON.parse(fs.readFileSync(path.join(LOCAL, 'version.json'), 'utf8'))
     : await fetchJson(`${CHALDEA}/version.json`, 'chaldea_version.json');
   const files = Object.keys(ver.files);
@@ -433,7 +466,32 @@ async function main() {
   const ces = buildCEs(equips, mapping.ce_names ?? {});
   const relevant = new Set();
   for (const c of ces) for (const e of [c.bond?.base, c.bond?.mlb]) for (const g of e?.cond ?? []) g.forEach((t) => relevant.add(t));
-  const servants = buildServants(nice, basic, wikiSvts, mapping.svt_names ?? {}, mapping.costume_names ?? {}, mapping.enums?.svt_class ?? {}, relevant);
+  const baseSkills = (await load('baseSkills')).flat();
+  const events = (await load('events')).flat();
+  const eventBondShopNames = {};
+  const eventBond = buildEventBondFromParts({
+    servants: (await load('servants')).flat(), baseSkills,
+    baseFunctions: (await load('baseFunctions')).flat(), events,
+    constData: (await load('constData'))[0],
+    // 按可选被动的顺序标注赠礼。卡色来自技能原文，不根据名额编号推断。
+    onShopSkill(eventId, slot, skillId) {
+      const skill = baseSkills.find(s => s.id === skillId);
+      const name = mapping.skill_names?.[skill?.name]?.CN || skill?.name || '技能 ' + skillId;
+      const card = skill?.unmodifiedDetail?.match(/([A-Za-z]+)カード/)?.[1];
+      (eventBondShopNames[eventId] ??= {})[slot] = card ? name + ' · ' + card : name;
+    },
+  });
+  // 由商店解锁的被动按兑换页区分。只用同一栏的通用标题，不把某一骑的赠礼名当成整栏名字。
+  for (const { id, shop } of events) {
+    if (!eventBond[id] || eventBondShopNames[id]) continue;
+    const slots = new Set(Object.values(eventBond[id]).flatMap(r => r.shopSlots ?? []));
+    for (const slot of slots) {
+      const names = new Set((shop ?? []).filter(item => item.slot === slot && item.purchaseType === 'lotteryShop')
+        .map(item => item.name).filter(Boolean));
+      if (names.size === 1) (eventBondShopNames[id] ??= {})[slot] = [...names][0];
+    }
+  }
+  const servants = buildServants(nice, basic, wikiSvts, mapping.svt_names ?? {}, mapping.costume_names ?? {}, mapping.enums?.svt_class ?? {}, relevant, eventBond);
   console.log('读取关卡详情…');
   const { quests, wars: warInfo, spots, missingBondPhases } = await buildQuests(wars, {
     questNames: mapping.quest_names ?? {}, warNames: mapping.war_names ?? {}, spotNames: mapping.spot_names ?? {}, eventNames: mapping.event_names ?? {},
@@ -467,7 +525,7 @@ async function main() {
 
   // 魔术礼装：三个技能的图标编号（实战打法用图标显示，见 iconsOf）、中文名、男女主角的立绘
   // （结果里鼠标移到礼装名上显示，和从者礼装的卡面一样，SPEC 第 10 节 2026-12-07）
-  const skillIcon = new Map((await load('baseSkills')).flat().map((b) => [b.id, skillIconNo(b.icon)]));
+  const skillIcon = new Map(baseSkills.map((b) => [b.id, skillIconNo(b.icon)]));
   const mysticCodes = {};
   for (const m of (await load('mysticCodes')).flat()) {
     const fig = m.extraAssets?.masterFigure;
@@ -478,7 +536,7 @@ async function main() {
   }
 
   const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
-  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
+  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, eventBond, eventBondShopNames, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
   const version = crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 12);
   // format：格式版本；chaldea：用到的 Chaldea 数据版本（桌面版的引擎数据要和它一致）
   const chaldea = { timestamp: ver.timestamp, minimalApp: ver.minimalApp };

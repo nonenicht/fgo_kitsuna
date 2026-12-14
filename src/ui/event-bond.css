@@ -1,0 +1,15 @@
+details.event-bond { margin-top: 8px; padding-bottom: 4px; }
+.event-bond .fold-note { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 14px; }
+.event-bond-shop { background: var(--own); border-radius: 6px; padding: 8px 10px 2px; }
+.event-bond-shop label { display: flex; flex: 1 1 18em; flex-direction: column; gap: 3px; min-width: 0; max-width: 100%; }
+.event-bond-shop select { min-width: 0; max-width: 100%; }
+.event-bond-rates { margin: 0; max-height: 17rem; overflow: auto; }
+.event-bond-rates > div { display: grid; grid-template-columns: minmax(9em, 18%) 1fr; gap: 3px 12px; padding: 6px 0; }
+.event-bond-rates > div + div { border-top: 1px solid var(--line); }
+.event-bond-rates dt { color: var(--accent); font-weight: 600; }
+.event-bond-rates dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.event-bond-line { color: var(--accent); font-weight: 600; }
+@media (max-width: 560px) {
+  .event-bond-rates > div { grid-template-columns: 1fr; }
+  .event-bond-shop label { flex-basis: 100%; }
+}

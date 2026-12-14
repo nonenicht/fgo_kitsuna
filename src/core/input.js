@@ -2,6 +2,21 @@
 import { ceEffect } from './bond.js';
 import { restrAllows, phaseOf } from './quest.js';
 
+// 两个计算器共用同一份兑换选择。不同活动各自保存，只向引擎传递当前关卡的有效名额。
+export function eventChoicesFor(data, q, settings) {
+  const event = data.wars?.[q?.w]?.ev;
+  const rates = data.eventBond?.[event];
+  const source = settings?.eventBondChoices?.[event];
+  if (!rates || !Array.isArray(source)) return {};
+  const seen = new Set();
+  const slots = source.map((id, i) => {
+    if (!Number.isSafeInteger(id) || !rates[id]?.shop || !rates[id].shopSlots?.includes(i+1) || seen.has(id)) return 0;
+    seen.add(id);
+    return id;
+  });
+  return seen.size ? { [event]: slots } : {};
+}
+
 export const DEFAULT_SETTINGS = {
   questId: null,
   questPhase: null,      // 多阶段关卡选的是第几阶段；缺省为最后一个有羁绊的阶段
@@ -14,6 +29,7 @@ export const DEFAULT_SETTINGS = {
   ownedCE: {},           // 同上
   ceMlb: {},             // { id: false } 表示未满破；缺省为满破
   bond15: {},            // { id: 1 已到上限 | 2 仍可获得羁绊 }
+  eventBondChoices: {},  // 活动编号 → 已在商店解锁羁绊加成的从者编号
   allowB15: true,        // 是否允许程序往队里加绊15从者
   candidates: {},        // { 关卡分类键: [从者 id] }；没有键表示全部从者
   forms: {},             // { 从者 id: 形态下标 }；缺省为自动
@@ -160,11 +176,26 @@ export function buildInput(data, s, restr = null) {
   const candSet = cand ? new Set(cand) : null;
   const pool = [];
   const servants = {};
+  const eventId = data.wars?.[q.w]?.ev;
+  const rates = eventId ? data.eventBond?.[eventId] : null;
+  const unlocked = new Set(eventChoicesFor(data, q, s)[eventId]);
   const addSvt = (sv) => {
     if (servants[sv.id]) return;
     const fi = s.forms[sv.id];
-    const forms = fi != null && sv.forms[fi] ? [sv.forms[fi]] : sv.forms;
-    servants[sv.id] = { id: sv.id, cost: sv.cost, b15: s.bond15[sv.id] ?? 0, forms, formIdxMap: fi != null && sv.forms[fi] ? [fi] : sv.forms.map((_, i) => i) };
+    let forms = fi != null && sv.forms[fi] ? [sv.forms[fi]] : sv.forms;
+    const rate = rates?.[sv.id];
+    const eventSelf = (rate?.limits ? 0 : rate?.self ?? 0) + (unlocked.has(sv.id) ? rate?.shop ?? 0 : 0);
+    if (rate?.limits || rate?.additional) {
+      // 生成数据时已经按活动限定灵基拆组。未注明适用阶段的外观不推定有加成。
+      const parts = rate.limits ? [rate] : rate.additional;
+      forms = forms.map(f => {
+        const part = f.appearances?.length && parts.find(p => f.appearances.every(a => p.limits.includes(a.lc)));
+        return part ? { ...f, eventSelf: part.self } : f;
+      });
+    }
+    servants[sv.id] = { id: sv.id, cost: sv.cost, b15: s.bond15[sv.id] ?? 0, forms,
+      ...(eventSelf && {eventSelf}), ...(rate?.party && {eventParty: rate.party}),
+      formIdxMap: fi != null && sv.forms[fi] ? [fi] : sv.forms.map((_, i) => i) };
   };
   for (const sv of data.servants) {
     const isFixed = lockedIds.has(sv.id) || forced.includes(sv.id);

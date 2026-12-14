@@ -26,8 +26,17 @@ function checkPercent(v) {
 
 export function normalizeBattleOptions(options = {},questId) {
   if (!options || typeof options !== 'object' || Array.isArray(options) ||
-      Object.keys(options).some(k => k!=='pointBuffs' && k!=='fieldReleases' && !Object.hasOwn(DEFAULT_BATTLE_OPTIONS, k))) throw Error('请检查战斗判定参数名称');
+      Object.keys(options).some(k => k!=='eventBondChoices' && k!=='pointBuffs' && k!=='fieldReleases' && !Object.hasOwn(DEFAULT_BATTLE_OPTIONS, k))) throw Error('请检查战斗判定参数名称');
   const result = { ...DEFAULT_BATTLE_OPTIONS, ...options };
+  const choices = options.eventBondChoices ?? {};
+  if (!object(choices)) throw Error('活动兑换名额不正确');
+  delete result.eventBondChoices;
+  for (const [event, slots] of Object.entries(choices)) {
+    checkId(event);
+    if (!Array.isArray(slots) || slots.some(id => !Number.isSafeInteger(id) || id < 0) ||
+        new Set(slots.filter(Boolean)).size !== slots.filter(Boolean).length) throw Error('活动兑换名额重复或无效');
+    if (slots.some(Boolean)) (result.eventBondChoices ??= {})[event] = slots.slice();
+  }
   const flags=options.fieldReleases??{};
   if(!object(flags)||Object.entries(flags).some(([k,v])=>!(/^\d+$/.test(k)&&String(+k)===k&&Number.isSafeInteger(+k)&&typeof v==='boolean')))
     throw Error('场地条件须使用有效编号和明确的满足或不满足选项');
@@ -92,6 +101,7 @@ export function applyBattleBoards(sv,grandQuest,options) {
 }
 
 export function checkEngineOptions(ready, proveHands, options) {
+  if(options.eventBondChoices && ready.some(r=>r.eventBondChoices!==1))throw Error('请更新引擎以支持活动兑换加成');
   if(Object.keys(options.pointBuffs??{}).length && ready.some(r=>r.pointBuffs!==1))
     throw Error('请更新引擎以支持活动点数档次校验');
   if(options.fieldReleases&&ready.some(r=>r.fieldReleases!==1))throw Error('请更新引擎以支持场地条件');

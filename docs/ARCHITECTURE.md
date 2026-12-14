@@ -105,7 +105,7 @@ SPEC.md                    需求与全部决定
 ```
 Atlas Academy（游戏数据、关卡、图片） ┐
 Chaldea（中文名）                      ├─ scripts/build-data.mjs ─→ public/data/data.json + version.json
-OpenCC（日文汉字→简体字表）            ┘            （GitHub Actions 每小时检查一次，上游有更新才重新生成，发布到 GitHub Pages）
+OpenCC（日文汉字→简体字表）            ┘            （GitHub Actions 每小时多次检查，上游有更新才重新生成，发布到 GitHub Pages）
 
 网页版：打开就读同站点的 data/data.json
 客户端：先用本机缓存（IndexedDB）或 exe 里自带的数据启动，再去 Pages 比 version.json，有新的就下载替换
@@ -358,11 +358,19 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 - 结果（`src/ui/results.jsx`）：每套方案显示 6 格、每骑的羁绊和加成明细；“等价从者”可以点选替换（`evaluateLayout` 现场复算 cost 和羁绊）；礼装名鼠标移上去（手机上点一下）显示卡面（`CEName`）。
 - 注意：`Plan` 里的小组件（`ResultCell`、`AltSvts` 等）是在 `Plan` 函数里定义的，每次渲染都是新函数，**自己的 state 会被重置**；需要保留的状态（展开、替换）放在 `Plan` 里。
 
+### 活动从者的羁绊与战斗效果（v1.3.0）
+
+`scripts/event-bond.mjs` 以关卡所属活动为索引，关联 Chaldea 的从者被动、技能、函数、适用特性、商店条件与可选被动表。网页数据格式 5 保存 `eventBond` 与 `eventBondShopNames`。限定再临按实际外观拆分，保留原分组的首个索引。未知倍率、无法判断的额外条件不计为常驻收益。若上游新增效果类型，仍需检查解析器和引擎支持。
+
+`eventChoicesFor` 校验当前活动名额、所属从者和重复兑换。羁绊计算、战斗设置和重放采用同一份选择。Dart 的 `prepareEventPassives` 按技能位处理优先级，区分助战与赠礼，额外技能在每次出击单独生成。活动伤害由战斗引擎按技能结算，不能从羁绊百分比推算。手填活动点数等进度条件仍由玩家提供。
+
 ## 12. 客户端与发布
+
+- GitHub Pages 是主更新源。定时调度可能延迟，客户端启动还会比较公开的上游版本。若发现上游领先，`scripts/client/direct-update.mjs` 使用内置工作线程重建数据，复用未变化的引擎文件和关卡摘要。基础羁绊、关卡摘要或阶段有变化时重新取详情。该过程不读取账号，也不需要 GitHub 凭据。版本或摘要不匹配时保留上一对数据。显式指定自定义更新源时尊重原设置。
 
 - `src/data.js`：网页版直接读 `./data/data.json`。桌面版也读 `./data/data.json`，但这个文件由本机服务给出，是自带的和自动更新下载的两份里较新的那份。页面打开后问 `/__client/update` 有没有换新，有就重新读并切换（第 20 节）。旧的 Tauri 外壳和它的缓存逻辑已删除。
 - 程序新版本：桌面版查 GitHub Releases 的最新标签，比 `package.json` 的版本新就提示下载，不自动更新。仓库名构建时由 `VITE_GITHUB_REPO` 注入。
-- `.github/workflows/pages.yml`：推送到 main、手动运行，或每小时第 23 分的定时检查发现上游有更新（`scripts/check-upstream.mjs`：比较 Chaldea `version.json` 的 `timestamp`、Atlas `/info` 日服的 `hash` 和网站上 `version.json` 记下的这两项，任一不同才继续；上游取不到时这次不生成，下个小时再查）→ `npm ci` → `node scripts/fetch-engine-data.mjs .cache/engine-data`（下载完整 Chaldea 数据，生成 `manifest.json`）→ 带 `KITSUNA_DATA=.cache/engine-data` 跑 `npm run data`（网页数据和引擎数据用同一份 Chaldea 快照）→ `npm test` → `vite build` → 把 `.cache/engine-data` 复制到 `dist/data/engine` → 发布 Pages。
+- `.github/workflows/pages.yml`：推送到 main、手动运行，或每小时第 13、33、53 分的定时检查发现上游有更新（`scripts/check-upstream.mjs`：比较 Chaldea `version.json` 的 `timestamp`、Atlas `/info` 日服的 `hash` 和网站上 `version.json` 记下的这两项，同时核对格式与引擎清单。上游不可用时重试并报告失败，拒绝回退）→ `npm ci` → `node scripts/fetch-engine-data.mjs .cache/engine-data`（下载完整 Chaldea 数据，生成 `manifest.json`）→ 带 `KITSUNA_DATA=.cache/engine-data` 跑 `npm run data`（网页数据和引擎数据用同一份 Chaldea 快照）→ `npm test` → `vite build` → 把 `.cache/engine-data` 复制到 `dist/data/engine` → 发布 Pages。
 - `.github/workflows/release.yml`：推送 `v*` 标签 → Windows 上装 Node 26（生成 exe 要用 `node --build-sea`）和 Dart 3.14 → `dart pub get` → 检查标签和 `package.json` 版本一致 → 下载引擎数据、生成网页数据 → `node scripts/build-client.mjs --zip`（引擎用 dart 现编）→ zip 上传到 Releases。手动运行时只上传成构建产物。
 - **发版步骤**：改 `package.json`（和 `package-lock.json`，用 `npm version x.y.z --no-git-tag-version`）的版本号 → 在 `README.md` 的“更新记录”最上面写这一版（只写正式发布的版本，分“新功能”“修正”）→ 提交推送 → `git tag vx.y.z` → `git push origin vx.y.z`。不再需要改 `src-tauri/Cargo.toml`。
 
@@ -494,7 +502,7 @@ data/engine/                自带的引擎数据：Chaldea dist + 我们自己�
 - **结果状态**：`site.status` 为 `updated` 表示两份一起换好了；`held` 表示网页数据下好了但配套的引擎数据没拿到（`reason` 是引擎数据那边的状态：`needApp`、`mismatch`、`none` 或 `error`），两份都先不换；`latest`、`none`、`format`、`error`、`off` 都不换。
 - **选哪对**（`current()`）：自带的一对和下载的一对里，取网页数据 `generatedAt` 较新、而且确实配套的那一对。下载的那一对缺文件、格式不对（换了新版客户端）、引擎数据要求的程序版本太高、或者不配套，都当作没有，用自带的。
 - **页面**：`checkClientUpdate` 拿到 `site: updated` 后重新读 `data/data.json`，比当前新就切换，并提示“数据已自动更新”“引擎数据已一起更新”。`held` 时按原因提示“需要新版客户端”“引擎数据没下载成功”或“网站上的数据正在更新”，都说明这次先不换。GitHub Pages 上数据格式比本程序旧时不提示。
-- **GitHub Pages 上的数据**：由 `pages.yml` 生成（第 12 节）。每小时检查一次上游，有更新才重新生成（用户 2026-12-09）。桌面版每次打开都去取，所以上游更新后一般一小时左右、再打开一次 App 就能拿到。`data.json` 和 `version.json` 带 `format`、`chaldea`（用到的 Chaldea 版本）；`version.json` 另有 `sha256` 和 `atlas`（生成时 Atlas 日服数据的 `hash`、`timestamp`，每小时检查用）。
+- **GitHub Pages 上的数据**：由 `pages.yml` 生成（第 12 节）。每小时多次检查上游，有更新才重新生成（用户 2026-12-09）。桌面版每次打开都去取，所以上游更新后一般一小时左右、再打开一次 App 就能拿到。`data.json` 和 `version.json` 带 `format`、`chaldea`（用到的 Chaldea 版本）；`version.json` 另有 `sha256` 和 `atlas`（生成时 Atlas 日服数据的 `hash`、`timestamp`，每小时检查用）。
 
 - **引擎程序本身**（Laplace 代码，编进 `kitsuna-engine.exe`）不会自动更新。新数据要求的程序版本高于本引擎时，上面的 `needApp` 让两份数据都先不换。GitHub 每天生成数据时 `scripts/check-engine-version.mjs` 会检查这件事，需要升级就开一个提醒。升级做法和本地改过的 Chaldea 文件清单见 `engine/UPSTREAM.md`，`engine/tool/upstream-diff.mjs` 核对清单是否完整。
 

@@ -28,6 +28,7 @@ import { applyAccount, engineServant } from '../account/toplogin.js';
 import { TIERS, TIER_NAMES, applyTier } from './tiers.js';
 
 import { normalizeBattleOptions, applyBattleBoards, meetsCoverage } from './battleOptions.js';
+import { eventChoicesFor } from '../core/input.js';
 import { referenceInput,prefixPlan } from './reference.js';
 import {reserveSkills,settleBranches} from './margins.js';
 import {equipment} from './resourceOrder.js';
@@ -370,7 +371,7 @@ export async function jointSearch(o) {
   const goalTiers = targetTier === 'all' ? tiers : tiers.filter(t=>t===targetTier);
   if (!goalTiers.length) throw Error('所选培养档不在本次搜索内');
   const hands=o.proveHands===true;
-  const battleOptions=normalizeBattleOptions(o.battleOptions,quest.id);
+  const battleOptions=normalizeBattleOptions({...o.battleOptions,eventBondChoices:eventChoicesFor(data,quest,s)},quest.id);
   // o.practical：实战计算（本机服务固定传）。只认简明打法，入榜的打法要有完整的出牌程序（validHands）。
   const rules={...battleOptions,hands,...(o.simpleRules&&{simpleRules:true}),...(o.practical&&{simpleOnly:true})};
   const eventSkills=new Map();

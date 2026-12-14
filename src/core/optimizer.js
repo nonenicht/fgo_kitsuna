@@ -6,7 +6,8 @@
 //   costLimit      cost 上限
 //   mode           'team' | 'target'；target 模式下 targetId 是目标从者
 //   topN           要几套方案
-//   servants       { id: { id, cost, b15: 0普通|1绊15已到上限|2绊15仍可获得, forms:[{label, t:[特性]}] } }
+//   servants       { id: { id, cost, b15: 0普通|1绊15已到上限|2绊15仍可获得, forms:[{label, t:[特性]}], eventSelf, eventParty } }
+//                  eventSelf 和 eventParty 是活动自身、全队加成（千分数，缺省为 0），每个形态还可另有 eventSelf
 //   ceCost         { 礼装id: cost }
 //   ceEff          { 礼装id: 己方装备时的效果 | null }（已按满破与否算好）
 //   supEff         { 礼装id: 助战装备时的效果 | null }（午茶 ×3 已算好）
@@ -30,7 +31,7 @@
 // 算法概要（详见 README）：
 //   1. 全队型礼装装在谁身上效果都一样，所以先枚举“礼装组合”（按效果和 cost 合并成类，按数量枚举），
 //      包括助战礼装和助战站位；
-//   2. 礼装组合确定后，每骑从者的百分比就确定了；把 cost、绊15状态、命中的礼装都相同的从者合成一组，
+//   2. 礼装组合确定后，把绊15状态、活动加成、命中的礼装都相同的从者合成一组，
 //      在组之间做带上界剪枝的深度优先搜索选人；
 //   3. 叶子上精确计算（含取整），站位穷举；
 //   4. 用上界剪枝：上界 ≤ 当前第 N 名时不再展开。
@@ -64,7 +65,7 @@ export function optimize(inp, opts = {}) {
 // ---------------------------------------------------------------- 预处理
 
 function prepare(inp) {
-  const P = { inp, conds: [], condIndex: new Map() };
+  const P = { inp, conds: [], condIndex: new Map(), remainingCE: [] };
   const condIdx = (cond) => {
     if (!cond) return -1;
     const k = JSON.stringify(cond);
@@ -92,9 +93,9 @@ function prepare(inp) {
     const sv = inp.servants[id];
     if (!sv) return { error: `未知从者 ${id}` };
     const cellForm = inp.cells.find((c) => c?.kind === 'own' && c.id === id)?.form;
-    const forms = sv.forms.map((f, i) => ({ i, mask: formMask(f.t) }))
+    const forms = sv.forms.map((f, i) => ({ i, mask: formMask(f.t), eventSelf: (sv.eventSelf ?? 0) + (f.eventSelf ?? 0) }))
       .filter((f) => cellForm == null || f.i === cellForm);
-    P.svt[id] = { id, cost: sv.cost, b15: sv.b15, forms };
+    P.svt[id] = { id, cost: sv.cost, b15: sv.b15, forms, eventParty: sv.eventParty ?? 0 };
   }
 
   // 格子
@@ -189,13 +190,13 @@ function prepare(inp) {
   }
   P.supClasses = [...supClasses.values()].sort((a, b) => classPriority(b) - classPriority(a));
 
-  // 可选从者按（cost, 绊15状态, 形态掩码集合）合成原子组
+  // 可选从者按（cost, 绊15状态, 活动自身和全队加成, 形态掩码集合）合成原子组
   const atoms = new Map();
   for (const id of inp.pool ?? []) {
     if (P.locked.some((l) => l.id === id) || P.forced.includes(id)) continue;
     const s = P.svt[id];
-    const key = [s.cost, s.b15, s.forms.map((f) => f.mask).sort((a, b) => a - b).join(',')].join('|');
-    if (!atoms.has(key)) atoms.set(key, { cost: s.cost, b15: s.b15, masks: [...new Set(s.forms.map((f) => f.mask))], ids: [] });
+    const key = [s.cost, s.b15, s.eventParty, s.forms.map((f) => f.mask + ':' + f.eventSelf).sort().join(',')].join('|');
+    if (!atoms.has(key)) atoms.set(key, { cost: s.cost, b15: s.b15, eventParty: s.eventParty, forms: s.forms, ids: [] });
     atoms.get(key).ids.push(id);
   }
   P.allPool = [...(inp.pool ?? [])].filter((id) => !P.locked.some((l) => l.id === id) && !P.forced.includes(id));
@@ -208,10 +209,13 @@ function prepare(inp) {
 // 支配某骑，那么用到它的方案总能换成一骑没用上的支配者而不变差，所以它不必参与搜索。
 // 同一原子组里也只保留 k 骑参与搜索（等价的其余从者在输出时作为“可替换”列出）。
 function reduceAtoms(atoms, k) {
-  const covers = (A, B) => B.masks.every((mb) => A.masks.some((ma) => (ma & mb) === mb));
+  const covers = (A, B) => B.forms.every((b) => A.forms.some((a) =>
+    (a.mask & b.mask) === b.mask && a.eventSelf >= b.eventSelf));
   const statusOk = (A, B) => A.b15 === B.b15 || (A.b15 === 2 && B.b15 === 0);
   const dominates = (A, B) => {
     if (A === B || !statusOk(A, B) || A.cost > B.cost) return false;
+    // 自身和全队加成不能互相抵消。即使已封顶，全队加成也必须保留。
+    if (A.eventParty < B.eventParty) return false;
     // 封顶从者都提供梦火加成。同 Cost 的不同组若互相支配，可能被同时删光。
     if (B.b15 === 1) return A.cost < B.cost;
     if (!covers(A, B)) return false;
@@ -348,7 +352,9 @@ function upperBound(P, st, ctx, i, r, budget) {
   const nC = P.conds.length;
   const cls = P.ownClasses;
   // 每个条件掩码下，剩余类别里最好的 r 张百分比 / 固定值（粗略：把固定值折算成对应的上界）
-  const memo = new Map();
+  // 剩余礼装的上界只取决于起始类别、剩余格数和形态掩码。同一次求解的各分支可共用。
+  const bySlots = P.remainingCE[i] ??= [];
+  const memo = bySlots[r] ??= new Map();
   const bestRem = (mask) => {
     if (memo.has(mask)) return memo.get(mask);
     const pcts = [], flats = [];
@@ -396,28 +402,54 @@ function upperBound(P, st, ctx, i, r, budget) {
 
 // 上界的共同部分：每骑按“后排”算，再加上前排格数那么多个最大的“前排增量”。
 // 羁绊对百分比单调不减，所以用乐观的百分比算出来的一定不小于真实值。
-//   lockedList: 已锁定站位的成员 [{p,f,row,id,b15}]
-//   freeList:   一定上场、站位由程序定的成员 [{p,f,id,b15}]
-//   remList:    还能选的候选 [{p,f,b15,count}]，最多再选 left 骑
+//   p 已含活动自身加成。全队加成按确定成员和剩余名额单独计算。
+//   lockedList: 已锁定站位的成员 [{p,f,row,id,b15,eventParty}]
+//   freeList:   一定上场、站位由程序定的成员 [{p,f,id,b15,eventParty}]
+//   remList:    还能选的候选 [{p,f,b15,eventParty,count,cost}]，最多再选 left 骑
 //   budget:     选人还能用的 cost；用拉格朗日松弛把 cost 约束也算进上界：
 //               对任意 λ ≥ 0，Σ价值 ≤ λ·budget + Σ(前 left 个) max(0, 价值 − λ·cost)
 const LAMBDAS = [0, 40, 80, 150, 250, 400, 700, 1200];
-function boundScore(P, st, mKnown, selfMax, lockedList, freeList, remList, left, budget = Infinity, perLamOut = null) {
+function boundScore(P, st, selfMax, lockedList, freeList, remList, left, budget = Infinity, perLamOut = null) {
   const inp = P.inp;
   const B = inp.base;
   const supPos = st.sup.row === 'front' ? SUPPORT_FRONT_BONUS : 0;
   const ff = st.sup.ff + (P.anyFront ?? 0);
   const isT = (id) => inp.mode === 'target' && id != null && id === inp.targetId;
   const lams = budget === Infinity ? [0] : LAMBDAS;
+  const known = partyBonus(lockedList) + partyBonus(freeList);
   let nB = 0;
-  for (const g of remList) if (g.b15 > 0 && g.cost <= budget) nB += g.count;
+  const party15 = [], partyOther = [];
+  for (const g of remList) {
+    if (g.cost > budget) continue;
+    if (g.b15 > 0) nB += g.count;
+    if (!g.eventParty) continue;
+    const rates = g.b15 > 0 ? party15 : partyOther;
+    for (let k = 0; k < g.count && k < left; k++) rates.push(g.eventParty);
+  }
+  // 全队模式把候选提供的全队加成折算为该候选的额外价值，选人时一起计入费用约束。
+  // Σ位置取整后的基础值不超过 partyBase。全部新增倍率合并计，第二次取整每骑至多多 1 点。
+  const weightParty = inp.mode !== 'target' && party15.length + partyOther.length > 0;
+  const teamSize = lockedList.length + freeList.length + left;
+  let partyBase = 0;
+  if (weightParty) {
+    const front = lockedList.filter(x => x.row === 'front').length + Math.min(ff, freeList.length + left);
+    partyBase = front * bondOf(B, FRONT_BONUS + supPos, 0, 0) + (teamSize - front) * bondOf(B, supPos, 0, 0);
+  }
+  // 指定目标时分别取两类候选中全队加成最高的几骑，允许他们与个人收益最高的人不同。
+  const topParty = (rates, n) => {
+    let sum = 0;
+    for (let k = 0; k < n && k < rates.length; k++) sum += rates[k];
+    return sum;
+  };
+  if (!weightParty && party15.length > 1) party15.sort((a, b) => b - a);
+  if (!weightParty && partyOther.length > 1) partyOther.sort((a, b) => b - a);
   let best = -Infinity;
   if (perLamOut) for (let i = 0; i < lams.length; i++) perLamOut[i] = -Infinity;
   // 按“再加几骑绊15”分情况取最大：每种情况下 +25% 的数量是确定的，上界紧很多
   for (let mAdd = 0; mAdd <= Math.min(left, nB); mAdd++) {
-    const extra = BOND15_BONUS * (mKnown + mAdd);
+    const extra = known + BOND15_BONUS * mAdd + (weightParty ? 0 : topParty(party15, mAdd) + topParty(partyOther, left - mAdd));
     const val = (p, f, front) => bondOf(B, (front ? FRONT_BONUS : 0) + supPos, p + extra, f + selfMax);
-    let tgt = 0, oth = 0;
+    let tgt = 0, oth = weightParty ? teamSize : 0;
     const gains = [];
     for (const x of lockedList) {
       if (x.b15 === 1) continue;
@@ -434,14 +466,15 @@ function boundScore(P, st, mKnown, selfMax, lockedList, freeList, remList, left,
     const nv = [], nc = [], bv15 = [], bc15 = [];
     for (const g of remList) {
       if (g.cost > budget) continue;
+      const partyGain = partyBase && g.eventParty ? Math.ceil(partyBase * g.eventParty / 1000) : 0;
       if (g.b15 > 0) {
         const earn = g.b15 === 2;
         const bv = earn ? val(g.p, g.f, false) : 0;
         const gain = earn && ff > 0 ? val(g.p, g.f, true) - bv : 0;
-        for (let k = 0; k < g.count && k < mAdd; k++) { bv15.push(bv); bc15.push(g.cost); if (earn && ff > 0) gains.push(gain); }
+        for (let k = 0; k < g.count && k < mAdd; k++) { bv15.push(bv + partyGain); bc15.push(g.cost); if (earn && ff > 0) gains.push(gain); }
       } else if (nLeft > 0) {
         const bv = val(g.p, g.f, false), gain = ff > 0 ? val(g.p, g.f, true) - bv : 0;
-        for (let k = 0; k < g.count && k < nLeft; k++) { nv.push(bv); nc.push(g.cost); if (ff > 0) gains.push(gain); }
+        for (let k = 0; k < g.count && k < nLeft; k++) { nv.push(bv + partyGain); nc.push(g.cost); if (ff > 0) gains.push(gain); }
       }
     }
     if (ff > 0) gains.sort((x, y) => y - x);
@@ -462,6 +495,13 @@ function boundScore(P, st, mKnown, selfMax, lockedList, freeList, remList, left,
     if (score > best) best = score;
   }
   return best;
+}
+
+// 所有己方成员都提供全队加成，包括已封顶者。
+function partyBonus(members) {
+  let sum = 0;
+  for (const m of members) sum += m.eventParty + (m.b15 > 0 ? BOND15_BONUS : 0);
+  return sum;
 }
 
 // 恰好取 k 个：Σ 前 k 个 (v − λ·cost)（可以是负数）
@@ -506,17 +546,19 @@ function selfFlatMaxOf(P, st) {
 
 // 不考虑 cost 的选人上界（礼装枚举阶段用）
 function teamUpperBound(P, st, ctx, pf, budget, perLamOut = null) {
-  const fixedIds = [...P.locked.map((l) => l.id), ...P.forced];
-  const fixedB15 = fixedIds.filter((id) => P.svt[id].b15 > 0).length;
-  const best = (masks) => {
+  const best = (s, row, count) => {
     let bp = 0, bf = 0;
-    for (const m of masks) { const [p, f] = pf(m); if (p > bp) bp = p; if (f > bf) bf = f; }
-    return [bp, bf];
+    for (const form of s.forms) {
+      const [p, f] = pf(form.mask);
+      bp = Math.max(bp, p + form.eventSelf);
+      bf = Math.max(bf, f);
+    }
+    return { p: bp, f: bf, b15: s.b15, eventParty: s.eventParty, id: s.id, row, count, cost: s.cost };
   };
-  const lockedList = P.locked.map((l) => { const [p, f] = best(P.svt[l.id].forms.map((x) => x.mask)); return { p, f, row: l.row, id: l.id, b15: P.svt[l.id].b15 }; });
-  const freeList = P.forced.map((id) => { const [p, f] = best(P.svt[id].forms.map((x) => x.mask)); return { p, f, id, b15: P.svt[id].b15 }; });
-  const remList = P.atoms.map((a) => { const [p, f] = best(a.masks); return { p, f, b15: a.b15, count: a.ids.length, cost: a.cost }; });
-  return boundScore(P, st, fixedB15, selfFlatMaxOf(P, st), lockedList, freeList, remList, ctx.maxPicks, budget, perLamOut);
+  const lockedList = P.locked.map((l) => best(P.svt[l.id], l.row));
+  const freeList = P.forced.map((id) => best(P.svt[id]));
+  const remList = P.atoms.map((a) => best(a, null, a.ids.length));
+  return boundScore(P, st, selfFlatMaxOf(P, st), lockedList, freeList, remList, ctx.maxPicks, budget, perLamOut);
 }
 
 // ---------------------------------------------------------------- 选人
@@ -530,8 +572,9 @@ function searchTeam(P, st, ctx, counts, nCE, ceCostSum, optCost, top, stats) {
   const bestForm = (forms) => {
     let best = null;
     for (const f of forms) {
-      const [p, fl] = pctFlatFor(st.acc, f.mask ?? f, nC);
-      if (!best || p > best.p || (p === best.p && fl > best.f)) best = { p, f: fl, mask: f.mask ?? f, form: f };
+      const [ce, fl] = pctFlatFor(st.acc, f.mask, nC);
+      const p = ce + f.eventSelf;
+      if (!best || p > best.p || (p === best.p && fl > best.f)) best = { p, f: fl, mask: f.mask, form: f };
     }
     return best;
   };
@@ -539,14 +582,15 @@ function searchTeam(P, st, ctx, counts, nCE, ceCostSum, optCost, top, stats) {
   let activeMask = 0;
   for (let i = 0; i < nC; i++) if (st.acc.c[i] || st.acc.cf[i]) activeMask |= 1 << i;
 
-  // 分组：（绊15, 命中掩码）。同组从者羁绊完全相同，cost 只要放得下就无所谓（用户确认），
+  // 分组：（绊15, 命中掩码, 活动自身和全队加成）。同组从者羁绊完全相同，cost 只要放得下就无所谓（用户确认），
   // 所以组内按 cost 从低到高取，方案里列出全部可替换的从者。
   const groups = new Map();
   for (const a of P.atoms) {
-    const b = bestForm(a.masks.map((m) => ({ mask: m })));
+    const b = bestForm(a.forms);
     const hit = b.mask & activeMask;
-    const key = a.b15 + '|' + hit;
-    if (!groups.has(key)) groups.set(key, { b15: a.b15, hit, mask: b.mask, p: b.p, f: b.f, members: [] });
+    const eventSelf = b.form.eventSelf, eventParty = a.eventParty;
+    const key = [a.b15, hit, eventSelf, eventParty].join(':');
+    if (!groups.has(key)) groups.set(key, { key, b15: a.b15, hit, eventSelf, eventParty, mask: b.mask, p: b.p, f: b.f, members: [] });
     const g = groups.get(key);
     for (const id of a.ids) g.members.push([a.cost, id]);
     g.mask |= b.mask; // 组内各骑命中条件的并集：只用于判断“再加一张礼装是否一定有人受益”
@@ -561,21 +605,21 @@ function searchTeam(P, st, ctx, counts, nCE, ceCostSum, optCost, top, stats) {
     for (const c of g.costs) g.prefix.push(g.prefix[g.prefix.length - 1] + c);
     g.cost = g.costs[0];
   }
-  // 排序：单骑价值高的在前；绊15 组放最前面：先决定带几骑绊15，后面的上界里 +25% 的数量就是确定的
-  for (const g of G) g.key = g.b15 === 1 ? -1 : g.p * 10 + g.f;
-  G.sort((x, y) => (y.b15 > 0) - (x.b15 > 0) || y.key - x.key || x.cost - y.cost);
+  // 先确定绊15和活动全队加成，收紧后续上界；同档里先试单骑价值高的组。
+  for (const g of G) g.priority = g.b15 === 1 ? -1 : g.p * 10 + g.f;
+  G.sort((x, y) => (y.b15 > 0) - (x.b15 > 0) || y.eventParty - x.eventParty || y.priority - x.priority || x.cost - y.cost);
 
   // 固定成员
   const fixed = [];
   for (const l of P.locked) {
     const s = P.svt[l.id];
     const b = bestForm(s.forms);
-    fixed.push({ id: l.id, b15: s.b15, p: b.p, f: b.f, formIdx: b.form.i, row: l.row, slot: l.slot1, slot2: l.slot2, fixedRow: true, hit: b.mask & activeMask, mask: b.mask });
+    fixed.push({ id: l.id, b15: s.b15, eventParty: s.eventParty, p: b.p, f: b.f, formIdx: b.form.i, row: l.row, slot: l.slot1, slot2: l.slot2, fixedRow: true, hit: b.mask & activeMask, mask: b.mask });
   }
   for (const id of P.forced) {
     const s = P.svt[id];
     const b = bestForm(s.forms);
-    fixed.push({ id, b15: s.b15, p: b.p, f: b.f, formIdx: b.form.i, row: null, slot: true, slot2: P.isGrandQuest && id === P.grandId, fixedRow: false, hit: b.mask & activeMask, mask: b.mask });
+    fixed.push({ id, b15: s.b15, eventParty: s.eventParty, p: b.p, f: b.f, formIdx: b.form.i, row: null, slot: true, slot2: P.isGrandQuest && id === P.grandId, fixedRow: false, hit: b.mask & activeMask, mask: b.mask });
   }
   const fixedSlots = fixed.filter((x) => x.slot).length;
 
@@ -608,14 +652,12 @@ function searchTeam(P, st, ctx, counts, nCE, ceCostSum, optCost, top, stats) {
 }
 
 function teamPartialUB(P, st, G, gi, pickCounts, left, fixed, budgetLeft) {
-  let m = fixed.filter((x) => x.b15 > 0).length;
-  for (let j = 0; j < gi; j++) if (G[j].b15 > 0) m += pickCounts[j];
   const lockedList = fixed.filter((x) => x.fixedRow);
   const freeList = fixed.filter((x) => !x.fixedRow);
-  for (let j = 0; j < gi; j++) for (let k = 0; k < pickCounts[j]; k++) freeList.push({ p: G[j].p, f: G[j].f, b15: G[j].b15, id: null });
+  for (let j = 0; j < gi; j++) for (let k = 0; k < pickCounts[j]; k++) freeList.push(G[j]);
   const remList = [];
-  for (let j = gi; j < G.length; j++) for (const c of G[j].costs) remList.push({ p: G[j].p, f: G[j].f, b15: G[j].b15, count: 1, cost: c });
-  return boundScore(P, st, m, selfFlatMaxOf(P, st), lockedList, freeList, remList, left, budgetLeft);
+  for (let j = gi; j < G.length; j++) for (const c of G[j].costs) remList.push({ p: G[j].p, f: G[j].f, b15: G[j].b15, eventParty: G[j].eventParty, count: 1, cost: c });
+  return boundScore(P, st, selfFlatMaxOf(P, st), lockedList, freeList, remList, left, budgetLeft);
 }
 
 // 叶子：精确计算。
@@ -627,7 +669,7 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
   const B = inp.base;
   const members = fixed.map((x) => ({ ...x }));
   for (let j = 0; j < G.length; j++) {
-    for (let c = 0; c < pickCounts[j]; c++) members.push({ group: j, b15: G[j].b15, p: G[j].p, f: G[j].f, hit: G[j].hit, mask: G[j].mask, slot: true, slot2: false, fixedRow: false, row: null });
+    for (let c = 0; c < pickCounts[j]; c++) members.push({ group: j, b15: G[j].b15, eventSelf: G[j].eventSelf, eventParty: G[j].eventParty, p: G[j].p, f: G[j].f, hit: G[j].hit, mask: G[j].mask, slot: true, slot2: false, fixedRow: false, row: null });
   }
   // 站程序选从者格子的人，普通礼装位已经放了指定的礼装
   const normalSlots = members.filter((m) => m.slot).length - ctx.W;
@@ -649,8 +691,7 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
   };
   pickWearers(0, new Set(), []);
 
-  const m15 = members.filter((m) => m.b15 > 0).length;
-  const extra = BOND15_BONUS * m15;
+  const extra = partyBonus(members);
   const supPos = st.sup.row === 'front' ? SUPPORT_FRONT_BONUS : 0;
   const lockedSelf = new Map();
   for (const x of P.lockedOwnCE) if (x.eff?.to === 'self' && x.wearer != null) lockedSelf.set(x.wearer, (lockedSelf.get(x.wearer) ?? 0) + x.eff.v);
@@ -739,14 +780,14 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
   for (const [i, c] of st.supPick.classes) for (let k = 0; k < c; k++) effKeys.push(effKey(P.supClasses[i].eff));
   ceCounts.forEach((c, i) => { for (let k = 0; k < c; k++) effKeys.push(effKey(P.ownClasses[i].eff)); });
   const id = effKeys.sort().join(',') + '/' +
-    members.map((m) => (m.id != null ? 'F' + m.id : 'G' + G[m.group].b15 + ':' + G[m.group].hit)).sort().join(',');
+    members.map((m) => (m.id != null ? 'F' + m.id : 'G' + G[m.group].key)).sort().join(',');
   top.offer(best.score, id, () => ({
     score: best.score, tgt: best.tgt, oth: best.oth, cost: best.cost,
     supRow: st.sup.row, supPick: st.supPick.classes.slice(), ceCounts: ceCounts.slice(),
     rewardClass: best.R,
     members: members.map((m, i) => ({ ...m, front: best.detail[i].front, bond: best.detail[i].bond, selfClass: best.selfNormal[i], groupIds: m.group != null ? G[m.group].ids : null,
       anyCell: best.wear.includes(i) ? P.any[best.wear.indexOf(i)].cell : null })),
-    pickCounts: pickCounts.slice(), m15,
+    pickCounts: pickCounts.slice(),
     acc: { u: st.acc.u, uf: st.acc.uf, c: Array.from(st.acc.c), cf: Array.from(st.acc.cf) },
   }));
 }
@@ -799,32 +840,41 @@ function materialize(P, inp, r) {
     m.id = ids[k];
     m.alts = null; // 下面按完整候选池重新计算
   }
-  // 可替换的从者：完整候选池里绊15状态、在本方案用到的条件上的命中都相同、且没上场的（cost 不管，界面上放得下就能换）
+  // 可替换的从者要能用同一形态同时匹配本方案的礼装命中和活动自身加成。
   {
     const nC = P.conds.length;
     let active = 0;
     for (let i = 0; i < nC; i++) if (r.acc.c[i] || r.acc.cf[i]) active |= 1 << i;
-    const hitOf = (id) => {
-      let best = null;
-      for (const f of P.svt[id].forms) {
-        const [p, fl] = pctFlatFor(r.acc, f.mask, nC);
-        if (!best || p > best.p || (p === best.p && fl > best.f)) best = { p, f: fl, hit: f.mask & active };
+    const matchingForm = (s, m) => {
+      let match;
+      for (const f of s.forms) {
+        if ((f.mask & active) === m.hit && f.eventSelf === m.eventSelf) {
+          match ??= f;
+          continue;
+        }
+        // 允许并列最优形态，即使两骑的形态顺序不同。不能靠主动换成较差的形态凑等价。
+        const [ce, flat] = pctFlatFor(r.acc, f.mask, nC);
+        const p = ce + f.eventSelf;
+        if (p > m.p || (p === m.p && flat > m.f)) return null;
       }
-      return best.hit;
+      return match;
     };
     const inTeam = new Set(members.map((m) => m.id));
     for (const m of members) {
       if (m.group == null) continue;
-      const s = P.svt[m.id];
-      m.alts = P.allPool.filter((id) => !inTeam.has(id) && P.svt[id].b15 === s.b15 && hitOf(id) === m.hit)
-        .sort((a, b) => P.svt[a].cost - P.svt[b].cost);
-      m.altForms = Object.fromEntries(m.alts.map((id) => [id, pickForm(P, P.svt[id], m).i]));
+      m.formIdx = matchingForm(P.svt[m.id], m).i;
+      m.alts = [];
+      m.altForms = {};
+      for (const id of P.allPool) {
+        const s = P.svt[id];
+        if (inTeam.has(id) || s.b15 !== m.b15 || s.eventParty !== m.eventParty) continue;
+        const f = matchingForm(s, m);
+        if (!f) continue;
+        m.alts.push(id);
+        m.altForms[id] = f.i;
+      }
+      m.alts.sort((a, b) => P.svt[a].cost - P.svt[b].cost);
     }
-  }
-  // 形态：取命中掩码对应的形态
-  for (const m of members) {
-    const s = P.svt[m.id];
-    if (m.formIdx == null) m.formIdx = pickForm(P, s, m).i;
   }
   // 2. 助战礼装：各类取具体 id
   const supCEs = [];
@@ -917,9 +967,4 @@ function materialize(P, inp, r) {
     c.ces = c.ces.map((x) => (x && typeof x === 'object' ? x.auto.id : x));
   }
   return { score: r.score, tgt: r.tgt, oth: r.oth, cost: r.cost, layout: { cells }, alts: altInfo, unplaced: queue.length };
-}
-
-function pickForm(P, s, m) {
-  // 组内成员只在“本方案用到的条件”上相同，所以按命中集合 hit 找形态（最优形态在用到的条件上正好命中 hit）
-  return s.forms.find((f) => (f.mask & m.hit) === m.hit) ?? s.forms[0];
 }

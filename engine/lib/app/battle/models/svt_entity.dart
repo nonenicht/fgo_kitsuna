@@ -399,6 +399,7 @@ class BattleServantData {
   }
 
   Future<void> initScript(BattleData battleData) async {
+    if (isPlayer) eventId = battleData.niceQuest?.war?.eventReal?.id;
     await loadAi(battleData);
 
     if (niceEnemy != null) {
@@ -537,7 +538,7 @@ class BattleServantData {
       for (final skillId in playerSvtData!.allowedExtraSkills) {
         final skill = await battleData.loadSkill(skillId, showLoading: false);
         final skillInfo = BattleSkillInfoData(skill, type: SkillInfoType.svtOtherPassive);
-        await skillInfo.activate(battleData, activator: this);
+        await skillInfo.activate(battleData, activator: this, skipEventPower: playerSvtData!.kitsunaManualEvent);
       }
     }
   }

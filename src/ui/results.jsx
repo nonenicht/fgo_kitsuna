@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { evaluateLayout } from '../core/bond.js';
 import { Face, svtName, CEName, pct } from './common.jsx';
+import { EventBondLine } from './event-bond.jsx';
 
 export function Results({ data, run }) {
   if (!run) return null;
@@ -93,6 +94,7 @@ function Plan({ data, inp, r, rank, teapot }) {
           <div class="bond">
             <b>{row.bond * mul}</b>
             <span class="muted small">位置 +{pct(row.pos)} · 百分比 +{pct(row.pct)} · 固定 +{row.flat}{teapot ? ' · ×2' : ''}</span>
+            <EventBondLine row={row} />
           </div>
         )}
         {alt?.svtAlts?.length > 0 && <AltSvts i={i} orig={r.layout.cells[i].id} ids={alt.svtAlts} cur={c.id} />}

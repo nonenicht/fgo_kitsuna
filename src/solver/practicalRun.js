@@ -180,7 +180,7 @@ export function referenceFloor(o, st) {
   const at = front.findIndex((m) => m.kind === 'support');
   const borrow = at >= 0 ? ids[at] : null;
   const { variants } = referenceCells(ref, cells);
-  const best = referenceBond({ data, account, quest: o.quest, settings: o.bondSettings, scope: st.scope, supports: st.supports, variants, ids, borrow });
+  const best = referenceBond({ data, account, quest: o.quest, settings: o.bondSettings, scope: st.scope, supports: st.supports, variants, ids, borrow, build: st.searchBuild });
   if (!best) throw Error('参考打法：这三人在前排时凑不出合法的编成，请看 cost 上限、关卡编成限制和编队里的锁定');
   return { ids, borrow, score: best.score, bond: best.bond, layout: best.layout, support: best.support,
     note: '没有验证打法；后排和没选的礼装由羁绊计算挑。榜上只列羁绊比它高、验证过的结果' };
@@ -280,8 +280,12 @@ export async function runPractical(o) {
   const plans = reading.plans.map((p) => ({ key: planKey(p), label: planLabel(p), on: !off.has(planKey(p)) }));
   mark(`读本 ${plans.length} 套方案`);
 
-  // 后台按每个候选三人组求羁绊，不需要单人表。
-  const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports }, log });
+  // 后台剪枝和实际编成必须按相同的再临或灵衣计算，含逐人调整后的再临。
+  const frontForms = Object.fromEntries(ids.map(id => {
+    const { battleForm, limitCount } = searchBuild(id);
+    return [id, { battleForm, limitCount }];
+  }));
+  const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports, frontForms }, log });
   try {
     let backupsDirty=false, sentBackup=false;
     const bond = bondRace({ data, account, quest, options: opts, settings: o.bondSettings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,

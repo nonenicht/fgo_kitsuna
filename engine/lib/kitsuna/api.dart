@@ -14,6 +14,7 @@
 //     "attack": { "target": 0, "cards": [ { "svt": 0, "np": true }, { "svt": 1, "card": 2, "critical": true } ] } }
 //   skills 里 target 是己方目标位置（单体技能用），attack.target 是敌方目标位置。card 是这骑从者的第几张指令卡（0–4）。
 import 'quest_source.dart';
+import 'event_passives.dart';
 import 'rear_catalog.dart' show validateFieldProgress;
 import 'package:chaldea/app/battle/utils/battle_utils.dart' show BattleUtils;
 import 'package:chaldea/app/battle/models/battle.dart';
@@ -221,6 +222,7 @@ Future<BattleData> startBattle(QuestPhase quest, List team, Map? mysticCode, {Ma
       }
       player.kitsunaBuffs = Map.unmodifiable(values);
     }
+    prepareEventPassives(player, quest.war?.eventReal, o['eventBondChoices']);
     return player;
   }
   // Kitsuna 的战斗模型固定前三格。构造角色之前投影，确保开场、手牌、证明、
@@ -515,8 +517,8 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
     for (final s in battle.onFieldAllyServants) {
       final p = s?.playerSvtData;
       if (p == null || s == null || p.kitsunaManualEvent) continue;
-      final skills =
-          NiceSkill.getSvtEventSkills(
+      final skills = <BaseSkill>[
+          ...NiceSkill.getSvtEventSkills(
             eventSkills: p.extraPassives,
             eventId: event,
             svtId: s.svtId,
@@ -526,7 +528,9 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
             (k) =>
                 !p.disabledExtraSkills.contains(k.id) &&
                 k.extraPassive.any((a) => a.getValidEventIds().contains(event)),
-          );
+          ),
+          for (final id in p.allowedExtraSkills) ?db.gameData.baseSkills[id],
+      ];
       if (skills.isNotEmpty)
         eventSkills.add({
           'svtId': s.svtId,

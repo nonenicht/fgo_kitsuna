@@ -103,18 +103,18 @@ export function hintPlanOf(route,ids,order){
  * ids：三人在组队里的编号（单独编号的助战是 SUPPORT_BASE + 真实编号）；borrow：借的那位的编号，助战在后排为 null。
  * 返回 { score, bond, layout, support, ... } 或 null（凑不出合法的编成）。
  */
-export function referenceBond({data,account,quest,settings={},scope='global',supports={},variants=[],ids,borrow=null}){
+export function referenceBond({data,account,quest,settings={},scope='global',supports={},variants=[],ids,borrow=null,build}){
   let best=null;
   for(const cells of variants){
-    const race=bondRace({data,account,quest,options:{},settings:{...settings,cells},scope,supports,build:()=>null});
+    const race=bondRace({data,account,quest,options:{},settings:{...settings,cells},scope,supports,build});
     const r=race.bestFront(ids,borrow);
     if(r&&(!best||r.score>best.score))best=r;
   }
   return best;
 }
 // 只算一个三人组的羁绊上限（给后台线程用）。和 bondRace 里的算法是同一份。
-export function bondUpper({data,account,quest,settings={},scope='global',supports={}}){
-  const race=bondRace({data,account,quest,options:{},settings,scope,supports,build:()=>null});
+export function bondUpper({data,account,quest,settings={},scope='global',supports={},build}){
+  const race=bondRace({data,account,quest,options:{},settings,scope,supports,build});
   return {upper:race.upperNow,screen:race.screenUpper};
 }
 // upperAsync(ids) 给了的话，剪枝用的上限交给它在后台算，没算出来之前不剪（见 ensure / beaten）。
@@ -224,22 +224,21 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   const arrangements=ids=>frontArrangements(ids,s.cells,scope,supports).filter(a=>
     a.cells.slice(0,3).every(c=>c.kind==='support'||(s.ownedSvt?.[c.id]!==false&&!rearOwn.has(c.id))));
 
-  // 找打法时前排三人用的是哪个再临形态（基准是满破，再临 4），羁绊就按这个形态算：
-  // 有的从者不同再临技能不一样（例：U-奥尔加玛丽 再临 0–2 和 3–4），换了形态原来的打法就不能照搬。
-  // 用户自己指定了形态的不动。wants 不给就按再临 4。
-  function pinForms(order,wants){
-    const forms={...(s.forms??{})};
-    order.forEach((id,i)=>{
-      const groups=byId.get(id)?.forms;
-      if(forms[id]!=null||!groups||groups.length<2)return;
-      const want=wants?.[i]??4,g=groups.findIndex(f=>f?.appearances?.some(x=>x.lc===want));
-      if(g>=0)forms[id]=g;
+  // 前排按找打法时的出击形态算礼装和活动加成，保留用户指定的形态。
+  // 只锁己方这一格。借来的同名从者不限制己方后排，结果也保留原形态下标，换人时能复算。
+  function pinForms(cells){
+    return cells.map((c,i)=>{
+      if(i>=3||c?.kind!=='own'||c.form!=null||s.forms?.[c.id]!=null)return c;
+      const groups=byId.get(c.id)?.forms;
+      if(!groups||groups.length<2)return c;
+      const want=wantForm(build?.(c.id)??account.servants[c.id]);
+      const form=groups.findIndex(f=>f?.appearances?.some(x=>(x.lc??x.costume)===want));
+      return form<0?c:{...c,form};
     });
-    return forms;
   }
   // raw / input 是羁绊求值用的编号（锁了未满破的助战礼装是临时编号），layout 换回实际礼装；unprep 把 raw 换回来
-  function solve(a,n=1,wants=null){
-    const p=prepareSupport(ctx.data,{...s,forms:pinForms(a.order,wants),cells:a.cells,topN:n,supportMlb:supportMlbOf(a.cells)});
+  function solve(a,n=1){
+    const p=prepareSupport(ctx.data,{...s,cells:pinForms(a.cells),topN:n,supportMlb:supportMlbOf(a.cells)});
     const b=buildInput(p.data,p.settings,restr);
     if(b.error)return null;
     const res=optimize(b.inp); // 剪枝需要可靠的羁绊上界，单次配装计算不设时限。

@@ -4,7 +4,8 @@ import {skillLabel} from './hand-strategy.js';
 import {AUDIT_MODEL,canAuditPlaybook} from '../solver/playbook-verify.js';
 import {Help} from './help.jsx';
 import {localJob,queueSummary,pin,useRefine,updateSide} from './refine-store.js';
-import {eventBonus} from './common.jsx';
+import {eventBonus,pct} from './common.jsx';
+import {EventBondLine} from './event-bond.jsx';
 
 export function Equipment({data,account,s,update,disabled,eventId=null}){
   const [q,setQ]=useState('');
@@ -52,8 +53,10 @@ export function ScoreDetails({entry:e}){
   return <details><summary>羁绊明细 · 全队 {d.total} · 总 Cost {d.cost} · 每骑的练度、纹章和单卡强化</summary>
     {e.layout.map((c,i)=>{
       if(!c)return null;
-      const row=d.rows.find(r=>r.id===c.id),v=e.battleTeam?.[i];
+      const row=c.kind==='own'&&d.rows.find(r=>r.id===c.id),v=e.battleTeam?.[i];
       return <section><b>{i+1} 号 · {row?'羁绊 '+row.bond:'助战'}</b>
+        {row&&row.pct!=null&&<div class="small muted">位置 +{pct(row.pos)} · 百分比 +{pct(row.pct)} · 固定 +{row.flat}</div>}
+        {row&&<EventBondLine row={row}/>}
         {v&&<div>{v.grand?"冠位 · ":""}{v.battleForm==null?"":v.battleForm<=4?"再临外观 "+v.battleForm+" · ":"灵衣 "+v.battleForm+" · "}Lv.{v.lv} · 宝具 {v.tdLv} · 技能 {v.skillLvs?.join('/')} · Append {v.appendLvs?.join('/')}
           <div>芙芙 ATK {v.atkFou} / HP {v.hpFou} · 纹章编号 {v.commandCodes?.map(x=>x??'无').join(' / ')||'无'} · 单卡 ATK {v.cardStrengthens?.join('/')||'无'}</div>
           {[v.ce,v.equip3].filter(Boolean).map(x=><div>礼装 {x.id} · Lv.{x.lv} · {x.limitBreak?'满破':'未满破'}</div>)}

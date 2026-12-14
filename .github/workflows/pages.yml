@@ -1,5 +1,5 @@
 # 从 Atlas Academy / Chaldea 重新生成数据，并把网页版发布到 GitHub Pages。
-# 每小时检查一次上游（用户 2026-12-09：上游有时下午才更新，每天一次不够）。
+# 每小时安排三次轻量检查，降低单次调度延迟或跳过的影响。
 # 定时运行时先比较上游和网站上的版本，没有更新就不生成、不发布；推送 main 和手动运行时照常生成。
 # 网页版和桌面版都从这里取最新数据：
 #   data/data.json、version.json   网页数据
@@ -10,8 +10,13 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '23 * * * *' # 每小时第 23 分（避开整点高峰）。GitHub 忙时会推迟几分钟到几十分钟
+    - cron: '13,33,53 * * * *'
   workflow_dispatch:
+    inputs:
+      check_only:
+        description: '按定时任务检查，仅在数据变化时发布'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,9 +39,9 @@ jobs:
         with:
           node-version: 22
       - id: gate
-        name: 上游有没有更新（定时运行才检查，推送和手动运行照常生成）
+        name: 检查上游和已发布的网页、引擎数据
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.check_only }}" = "true" ]; then
             node scripts/check-upstream.mjs
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
