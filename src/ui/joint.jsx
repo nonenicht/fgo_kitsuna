@@ -6,6 +6,7 @@ import { PointBuffSettings } from './point-buffs.jsx';
 import { EventBondLine } from './event-bond.jsx';
 import { describePoints,pointEvent } from '../solver/pointBuffs.js';
 import { eventChoicesFor } from '../core/input.js';
+import { bondWindow } from '../core/campaign-bond.js';
 import { DEFAULT_BATTLE_OPTIONS, EXTRA_LABELS, describeExtra, normalizeBattleOptions, parseRandom } from '../solver/battleOptions.js';
 import {phaseOf} from '../core/quest.js';
 import variants from './enemy-variants.json';
@@ -256,6 +257,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       // 候选从者按“这个关卡”的设置（SPEC 第 10 节 2026-12-10）；没设过时按面数定默认（2026-12-11）
       const sq = withQuestCandidates(s, { data, account, quest, questCategory, waves });
       const settings = Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(k => [k, sq[k]]));
+      settings.bondAsOf = bondWindow(data, quest).from;
+      settings.bondVersion = data.generatedAt;
       Object.assign(settings,{practicalCodes:s.practicalCodes,actualAppearance:!!s.actualAppearance,topN:s.battleTopN??s.topN,enemyHash,costumes:s.costumes??[],battleForms:s.battleForms??{},rankMode:'party',battleCEs:s.battleCEs??[],training:s.training??{}});
       
       const reference=s.referenceByQuest?.[fieldKey];
@@ -274,6 +277,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     if(previous){setManual({p:previous,source});return;}
     if(!account||!quest)return;
     if(practicalRun?.quest?.id===quest.id && practicalRun.quest.phase===phaseOf(quest,s.questPhase)[0] &&
+       practicalRun.ctx?.request?.settings?.bondAsOf===bondWindow(data,quest).from &&
+       practicalRun.ctx?.request?.settings?.bondVersion===data.generatedAt &&
        (practicalRun.quest.enemyHash??null)===(enemyHash??null)){
       setManual({p:practicalRun,source});return;
     }
@@ -331,7 +336,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
         if (msg.result) {
           if(!received&&!resume)update({checkpointId,checkpointHistory:[...new Set([checkpointId,s.checkpointId,...(s.checkpointHistory??[])].filter(Boolean))]});
           received = true;
-          setRun({ profileName:account.profileName,account:snapshot,result: msg.result, settings: s, locks, imported: account.importedAt, targetTier, unlimited, minutes: +minutes,
+          setRun({ profileName:account.profileName,account:snapshot,result: msg.result, settings: { ...s, bondAsOf:settings.bondAsOf, bondVersion:settings.bondVersion }, locks, imported: account.importedAt, targetTier, unlimited, minutes: +minutes,
             searchSettings: settings, restr });
         }
         if (msg.type === 'done') setStatus(msg.result.substitutesCancelled ? '已停止替代助战复核，保留搜索结果' :
@@ -529,6 +534,12 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     {!practicalQuest && <ClearRoutes data={data} id={s.checkpointId} ids={s.checkpointHistory} runLocal={runLocal} busy={busy}/>}
     {!practicalQuest && <SearchHistory key={s.checkpointId??'old'} data={data} initial={s.checkpointId}/>}
     <div role="status">{status}</div>
+    {(practicalRun?.ctx?.request?.settings ?? run?.settings)?.bondAsOf != null && (() => {
+      const saved = practicalRun?.ctx?.request?.settings ?? run.settings;
+      const oldQuest = data.quests.find(q => q.id === saved.questId);
+      return (saved.bondVersion !== data.generatedAt || saved.bondAsOf !== bondWindow(data, oldQuest).from) &&
+        <p class="warn">游戏数据或羁绊加成时段已更新。本轮排行和剪枝仍按开算时的条件，请重新开算查看当前排名。</p>;
+    })()}
     {run?.result?.stats?.history&&<SearchHistory key={run.result.stats.history.id+'-live'} data={data} live={run.result.stats.history}/>}
     {err && <p class="warn" role="alert">{err}</p>}
     <PracticalResults data={data} s={s} update={update} quest={quest} run={practicalRun} />

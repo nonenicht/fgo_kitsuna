@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MANIFEST, compareVersion, readJson, syncEngineData, syncSiteData } from './data-sync.mjs';
 
+const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
 /**
  * @param {object} o
  *   home         本机目录（%LOCALAPPDATA%\FGO_Kitsuna）
@@ -75,15 +77,20 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
     fs.renameSync(tmp, stateFile);
   }
 
-  let running = null;
+  let running = null, cached = null;
   /**
-   * 检查并下载新数据，两份都齐了才一起切换。同一时间只跑一次。
+   * 检查并下载新数据，两份都齐了才一起切换。并发请求共用同一次检查。
+   * 从检查开始计时，一小时内复用结果。系统时钟回拨后允许重新检查。
    * 返回 { site, engine }，每项是 { status, ... }。site 的 status：
    *   off / none / latest / format：不换；error：检查失败，不换；
    *   held：网页数据下好了，但配套的引擎数据没拿到（reason 写原因），两份都先不换；updated：两份一起换好了。
    */
   function update() {
     if (running) return running;
+    const startedAt = Date.now();
+    if (cached && startedAt >= cached.startedAt && startedAt - cached.startedAt < CHECK_INTERVAL_MS) {
+      return Promise.resolve(cached.result);
+    }
     running = (async () => {
       if (!base) return { site: { status: 'off' }, engine: { status: 'off' } };
       const cur = current();
@@ -138,7 +145,10 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
         log('启动补检未完成，保留现有数据：' + e.message);
       }
       return out;
-    });
+    }).then(result => {
+      cached = { startedAt, result };
+      return result;
+    }).finally(() => { running = null; });
     return running;
   }
 

@@ -73,7 +73,7 @@ export async function checkClientUpdate(current) {
   const { site, engine } = await res.json();
   const notes = [];
   let data = null;
-  if (site?.status === 'updated') {
+  if (site?.status === 'updated' || (site?.generatedAt && site.generatedAt > current.generatedAt)) {
     const d = await fetchJson('./data/data.json');
     if (newer(d, current)) data = d;
     // 更新比页面先完成时，页面一开始读到的就是新数据，也要告诉用户

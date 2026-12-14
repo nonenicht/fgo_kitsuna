@@ -15,7 +15,7 @@ export function questCat(q, data) {
 }
 export function questStatus(q, now = Date.now() / 1000) {
   if (q.o != null && now < q.o) return { text: '未开放', open: false };
-  if (q.c != null && now >= q.c) return { text: '已关闭', open: false };
+  if (q.c != null && Math.floor(now) > q.c) return { text: '已关闭', open: false };
   const rep = { repeatLast: '可反复打', resetInterval: '定期重置' }[q.ac] ?? '一次性';
   return { text: rep, open: true };
 }

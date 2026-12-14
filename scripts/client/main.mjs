@@ -133,7 +133,10 @@ async function main() {
     clientInfo: { version: info.version, capture: !!capture, dataHome: true },
     capture,
     home: homeApi({ resolved, programDir: rootDir, log }),
-    update: () => store.update(),
+    update: async () => {
+      const result = await store.update();
+      return { ...result, site: { ...result.site, version: store.current().site.version } };
+    },
     onAlive: () => { lastAlive = Date.now(); },
     onActive: (b) => { solving = b; lastAlive = Date.now(); },
     log,

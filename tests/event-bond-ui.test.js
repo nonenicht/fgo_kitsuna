@@ -26,6 +26,78 @@ const elements = (node, type) => walk(node).filter(x => x.type === type);
 const text = node => walk(node).filter(x => typeof x !== 'object').join('');
 const change = (select, value) => select.props.onChange({ currentTarget: { value: String(value) } });
 
+const from = Date.parse('2026-01-01T00:00:00+09:00') / 1000;
+const to = from + 86400 - 1;
+const liveQuest = { id: 701, w: 9, o: from - 100, c: to + 100 };
+const campaign = { id: 23, name: '新年纪念', from, to, rate: 300, ids: [1], group: 7, quests: [{ questId: 0 }] };
+
+describe('同期羁绊加成', () => {
+  it('无主活动的关卡也按日服时间生效，起止秒都在范围内', () => {
+    const d = { ...data, bondCampaigns: [campaign] };
+    const render = now => EventBondPanel({ data: d, quest: liveQuest, s: {}, now });
+    expect(render(from - 1)).toBeNull();
+    for (const now of [from, to]) {
+      const panel = render(now);
+      expect(text(panel)).toContain('新年纪念');
+      expect(text(panel)).toContain('日服时间');
+      expect(text(panel)).toContain('2026-01-01 00:00:00 至 2026-01-01 23:59:59');
+      expect(text(panel)).not.toContain('主活动');
+      expect(elements(panel, 'dt').map(text)).toEqual(['自身 +30%']);
+      expect(elements(panel, 'dd').map(text)).toEqual(['甲']);
+      expect(elements(panel, 'select')).toHaveLength(0);
+    }
+    expect(render(to + 1)).toBeNull();
+  });
+
+  it('同组取高、不同组分别计入，并列出重叠的活动名与每骑合计', () => {
+    const d = { ...data, bondCampaigns: [campaign,
+      { ...campaign, id: 24, name: '庆典', rate: 500 },
+      { ...campaign, id: 25, name: '特别奖励', rate: 50, group: 8 },
+    ] };
+    const panel = EventBondPanel({ data: d, quest: liveQuest, s: {}, now: from });
+    for (const label of ['新年纪念', '庆典', '特别奖励', '同组只计最高值，不同组分别计入'])
+      expect(text(panel)).toContain(label);
+    expect(elements(panel, 'dt').map(text)).toEqual(['自身 +55%']);
+  });
+
+  it('未限制从者的同期加成只列一行全体从者', () => {
+    const { ids, ...all } = campaign;
+    const panel = EventBondPanel({ data: { ...data, bondCampaigns: [all] }, quest: liveQuest, s: {}, now: to });
+    expect(elements(panel, 'dd').map(text)).toEqual(['全体从者']);
+  });
+
+  it('主活动和同期加成同组时显示较高值，保留其他组的加成', () => {
+    const d = { ...data, eventBond: { 12: { 1: { self: 250, maxGroups: { 7: { '*': 250 } } } } },
+      bondCampaigns: [campaign, { ...campaign, id: 26, group: 8, rate: 50 }] };
+    const panel = EventBondPanel({ data: d, quest: { ...liveQuest, w: 3 }, s: {}, now: from });
+    expect(elements(panel, 'dt').map(text)).toEqual(['自身 +35%']);
+  });
+
+  it('无主活动且只有未支持的同期条件时仍显示警告，不显示为已计入', () => {
+    const d = { ...data, bondCampaigns: [{ ...campaign, unsupported: true }] };
+    const panel = EventBondPanel({ data: d, quest: liveQuest, s: {}, now: from });
+    expect(text(panel)).toContain('新年纪念');
+    expect(text(panel)).toContain('暂未计入');
+    expect(text(panel)).not.toContain('自动计入');
+    expect(elements(panel, 'dt')).toEqual([]);
+  });
+
+  it('关卡结束后只显示主活动，保留赠礼，不提供历史时段切换', () => {
+    const d = { ...data, wars: { 3: { ev: 12, cn: '冬日祭', jp: '冬祭り' } }, bondCampaigns: [campaign] };
+    const q = { ...liveQuest, w: 3, c: from + 100 };
+    const render = now => EventBondPanel({ data: d, quest: q, s: { eventBondChoices: { 12: [1] } }, now });
+    const live = render(from);
+    for (const label of ['主活动', '冬日祭', '冬祭り', '新年纪念', '商店已选 1/2'])
+      expect(text(live)).toContain(label);
+    const closed = render(to);
+    expect(text(closed)).toContain('关卡已结束');
+    expect(text(closed)).toContain('冬日祭');
+    expect(text(closed)).not.toContain('新年纪念');
+    expect(elements(closed, 'select').map(x => x.props.value)).toEqual([1, 0]);
+    expect(elements(closed, 'dt').map(text)).toContain('自身 +25%');
+  });
+});
+
 describe('活动羁绊显示', () => {
   it('按倍率列出姓名、适用再临和待确认效果，非活动关卡不显示', () => {
     const panel = EventBondPanel({ data, quest, s: {} });

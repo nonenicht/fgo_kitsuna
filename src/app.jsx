@@ -4,6 +4,7 @@ import { effective, settingsPatch } from './account/profile.js';
 import './profile.css';
 import { useSettings } from './store.js';
 import { buildInput, questCategory } from './core/input.js';
+import { bondWindow } from './core/campaign-bond.js';
 import { withRearRange } from './solver/practicalSettings.js';
 import { checkAppUpdate, checkClientUpdate, IS_CLIENT, FULL, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
 import { phaseOf } from './core/quest.js';
@@ -64,15 +65,29 @@ export function App({ initialData }) {
   const [notice, setNotice] = useState(null);
   const [appUpdate, setAppUpdate] = useState(null);
 
-  // 桌面版：取本机服务启动时下载新数据的结果；检查程序新版本
+  // 长期开着的桌面版也检查上游。本机服务合并并发并缓存一小时。
   useEffect(() => {
     if (!IS_CLIENT || initialData.unavailable) return;
-    checkClientUpdate(initialData).then(({ data: d, notes }) => {
-      if (d) setData(d);
-      const msg = [d && `数据已自动更新（${d.generatedAt.slice(0, 10)}）`, ...notes].filter(Boolean).join('；');
-      if (msg) setNotice(msg);
-    }).catch((e) => setNotice(`检查数据更新失败：${e.message}（继续使用本地数据）`));
+    let current = initialData, due = 0, busy = false, disposed = false;
+    const check = async () => {
+      if (busy || Date.now() < due) return;
+      busy = true;
+      due = Date.now() + 3600000;
+      try {
+        const { data: d, notes } = await checkClientUpdate(current);
+        if (disposed) return;
+        if (d) { current = d; setData(d); }
+        const msg = [d && `数据已自动更新（${d.generatedAt.slice(0, 10)}）`, ...notes].filter(Boolean).join('；');
+        if (msg) setNotice(msg);
+      } catch (e) {
+        if (!disposed) setNotice(`检查数据更新失败：${e.message}（继续使用本地数据）`);
+      } finally { busy = false; }
+    };
+    check();
+    const timer = setInterval(check, 60000);
+    window.addEventListener('focus', check);
     checkAppUpdate().then(setAppUpdate).catch(() => {});
+    return () => { disposed = true; clearInterval(timer); window.removeEventListener('focus', check); };
   }, []);
 
   const quest = data.quests.find((q) => q.id === s.questId) ?? null;
@@ -133,6 +148,27 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
 
   // 编成限制：白纸化地球、冠位战用数据里的；其他关卡用预先取到的，或者现场向 Atlas 取
   const phaseNo = quest ? phaseOf(quest, s.questPhase)[0] : null;
+  // 到生效秒或结束的下一秒就刷新。唤醒休眠中的电脑也立即校正，不用等下载。
+  const [, tick] = useState(0);
+  const now = Math.floor(Date.now() / 1000);
+  const windowStart = bondWindow(data, quest, now).from;
+  useEffect(() => {
+    let timer;
+    const schedule = () => {
+      clearTimeout(timer);
+      const { from, next } = bondWindow(data, quest);
+      if (from !== windowStart) { tick(v => v + 1); return; }
+      if (Number.isFinite(next)) timer = setTimeout(schedule, Math.min(2147483647, Math.max(1, next * 1000 - Date.now())));
+    };
+    schedule();
+    window.addEventListener('focus', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', schedule);
+      document.removeEventListener('visibilitychange', schedule);
+    };
+  }, [data, quest, windowStart]);
   const rkey = quest ? `${quest.id}/${phaseNo}` : null;
   const [restrMap, setRestrMap] = useState(cachedRestr);
   const [restrState, setRestrState] = useState({}); // { [rkey]: 'loading' | 错误信息 }
@@ -173,7 +209,8 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
       if (c?.kind !== 'own' && c?.kind !== 'ownAny') continue;
       for (const k of lockedCESlots(c, lockCtx)) ceMlb[c.ces[k]] = ceStatsOf(c, k).limitCount >= 4;
     }
-    const b = buildInput(data, { ...rs, ceMlb }, restr);
+    const bondAsOf = bondWindow(data, quest).from;
+    const b = buildInput(data, { ...rs, ceMlb, bondAsOf }, restr);
     if (b.error) { setErr(b.error); return; }
     // 助战格锁定、没满破的礼装按没满破算（SPEC 第 10 节 2026-12-11）。这个编号只给锁定的那一位用，从自动挑的名单里拿掉
     const supCell = s.cells.find((c) => c?.kind === 'support');
@@ -192,7 +229,8 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
       setBusy(false);
       w.terminate();
       if (!ev.data.ok) { setErr('计算出错：' + ev.data.error); return; }
-      setRun({ inp: b.inp, res: ev.data.res, teapot: s.teapot, quest: b.quest, bond: b.bond, phase: b.phase, notes: b.notes });
+      setRun({ inp: b.inp, res: ev.data.res, teapot: s.teapot, quest: b.quest, bond: b.bond, phase: b.phase, notes: b.notes,
+        bondAsOf, version: data.generatedAt });
     };
     w.onerror = (e) => { setBusy(false); setErr('计算出错：' + e.message); };
     w.postMessage({ id: 1, inp: b.inp });
@@ -204,7 +242,7 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
       <section class="card">
         <h2>1. 关卡</h2>
         <QuestPicker data={data} value={s.questId} phase={s.questPhase} onChange={(id, ph) => update({ questId: id, questPhase: ph })} />
-        <EventBondPanel {...{data, quest, s, update}} />
+        <EventBondPanel {...{data, quest, s, update, now}} />
         {quest && !quest.kind && <RestrInfo data={data} restr={restr} state={restrState[rkey]} />}
         {grandQuest && (
           <div class="small">
@@ -271,6 +309,8 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
       <section>
         {run && FULL && <h2>仅羁绊结果 · 未验证通关</h2>}
         {run&&onFavorite&&<button onClick={()=>onFavorite(run)}>收藏本次羁绊结果</button>}
+        {run && (run.version !== data.generatedAt || run.bondAsOf !== bondWindow(data, run.quest, now).from) &&
+          <p class="warn">游戏数据或加成时段已更新。下方保留开算时的羁绊，重新计算可查看当前结果。</p>}
         <Results data={data} run={run} />
       </section>
 

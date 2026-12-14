@@ -37,7 +37,8 @@ describe('从 Chaldea 分表提取活动羁绊', () => {
     const unit = { ...svt(987654, passive(1), passive(2, { num: 17 })), traitAdd: [{ eventId: 21, limitCount: 3, trait: [{ id: 31 }] }] };
     const out = build([unit], [skill(1, effect(1, 170, { OnlyMaxFuncGroupId: 52 })),
       skill(2, effect(4, 430, { OnlyMaxFuncGroupId: 52 }))]);
-    expect(out[21][unit.id]).toEqual({ self: 170, additional: [{ self: 260, limits: [3] }] });
+    expect(out[21][unit.id]).toMatchObject({ self: 170, additional: [{ self: 260, limits: [3] }],
+      maxGroups: { 52: { '*': 170, 3: 430 } } });
   });
   it('按活动、从者和作用对象取倍率，排除常驻被动、礼装、其他活动、变身副本和仅限主线的技能', () => {
     const out = build([
@@ -64,7 +65,9 @@ describe('从 Chaldea 分表提取活动羁绊', () => {
       skill(3, effect(1, 300, { OnlyMaxFuncGroupId: 3 })),
     ]);
     expect(out[21]).toEqual({
-      11: { self: 300 }, 12: { self: 300 }, 13: { self: 500 }, 14: { unconfirmed: true },
+      11: expect.objectContaining({ self: 300, maxGroups: { 3: expect.objectContaining({ '*': 300 }) } }),
+      12: expect.objectContaining({ self: 300, maxGroups: { 3: expect.objectContaining({ '*': 300 }) } }),
+      13: { self: 500 }, 14: { unconfirmed: true },
     });
   });
 

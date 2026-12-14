@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fork } from 'node:child_process';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { syncSiteData, syncEngineData, buildManifest, compareVersion, MANIFEST } from '../scripts/client/data-sync.mjs';
 import { dataStore } from '../scripts/client/data-store.mjs';
 import { directUpdate } from '../scripts/client/direct-update.mjs';
@@ -148,7 +148,7 @@ describe('数据更新', () => {
         builds++;
         expect(fs.readFileSync(path.join(engine,'a.json'),'utf8')).toBe('{}');
         fs.mkdirSync(out);
-        const data = { ...pages, generatedAt:'2027', chaldea:{timestamp:200}, version:'cccccc', quests:[1], servants:[1], eventBond:{} };
+        const data = { ...pages, generatedAt:'2027', chaldea:{timestamp:200}, version:'cccccc', quests:[1], servants:[1], eventBond:{}, bondCampaigns:[] };
         fs.writeFileSync(path.join(out,'data.json'),JSON.stringify(data));
         fs.writeFileSync(path.join(out,'version.json'),JSON.stringify({ ...data, sha256: mode === 'invalid' ? 'invalid' : sha(JSON.stringify(data)) }));
       };
@@ -162,6 +162,35 @@ describe('数据更新', () => {
     }
   });
 
+  it('一小时内复用结果，到点并发复检只发一次请求，失败后下轮能恢复', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+    try {
+      const remote = siteFiles({ sha256: 'a'.repeat(64) });
+      const fetchImpl = fakeFetch(remote);
+      const s = storeOf(tmp(), bundledPair(), remote, { fetchImpl });
+      const first = await s.update();
+      expect(first.site.status).toBe('error');
+      expect(s.current().bundled).toBe(true);
+      Object.assign(remote, siteFiles(), remoteEngine(chaldeaDir({ 'a.json': '{}' }, { timestamp: 200 })));
+      clock.mockReturnValue(3599999);
+      expect(await s.update()).toBe(first);
+      expect(fetchImpl.calls.filter(u => u === BASE + 'version.json')).toHaveLength(1);
+      clock.mockReturnValue(3600000);
+      const next = s.update();
+      expect(s.update()).toBe(next);
+      const result = await next;
+      expect(result.site.status).toBe('updated');
+      expect(s.site().version.chaldea.timestamp).toBe(200);
+      expect(s.engine().manifest.timestamp).toBe(200);
+      expect(fetchImpl.calls.filter(u => u === BASE + 'version.json')).toHaveLength(2);
+      clock.mockReturnValue(7200000);
+      expect((await s.update()).site.status).toBe('latest');
+      expect(fetchImpl.calls.filter(u => u === BASE + 'version.json')).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('两份数据一起切换；启动时清掉旧目录；自带的更新或格式不同时用自带的', async () => {
     const home = tmp(), b = bundledPair();
     const remote = { ...siteFiles(), ...remoteEngine(chaldeaDir({ 'a.json': '{"x":1}' }, { timestamp: 200 })) };
@@ -172,7 +201,7 @@ describe('数据更新', () => {
     expect(r.engine.status).toBe('updated');
     const cur = s.current();
     expect([cur.site.version.version, cur.site.version.chaldea.timestamp, cur.engine.manifest.timestamp]).toEqual(['abc123', 200, 200]);
-    expect(await s.update()).toBe(r); // 同一进程只检查一次
+    expect(await s.update()).toBe(r); // 同一小时内复用结果
     // 留一个没下载完的临时目录和一个旧目录，启动时清掉
     fs.mkdirSync(path.join(home, 'Data', 'site', '.part-x'));
     fs.mkdirSync(path.join(home, 'Data', 'engine', '50'));

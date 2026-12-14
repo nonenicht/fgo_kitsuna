@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { workerData } from 'node:worker_threads';
 import { summarizeRestrictions } from '../src/core/quest.js';
 import { DATA_FORMAT } from '../src/dataFormat.js';
-import { buildEventBondFromParts } from './event-bond.mjs';
+import { buildBondCampaigns, buildEventBondFromParts } from './event-bond.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const localRefresh = workerData?.refresh;
@@ -283,7 +283,7 @@ async function buildQuests(wars, names, phaseDetails) {
     if (w.id === 401 && q.consume === 40 && q.afterClear === 'repeatLast') kind = 'ordeal';
     if (GRAND_WARS(w) && /冠位研鑽戦/.test(q.name) && q.consume === 40 && q.afterClear === 'repeatLast') kind = 'grand';
     if (kind) special.set(q.id, kind);
-    const openNow = q.openedAt <= now && now < q.closedAt;
+    const openNow = q.openedAt <= now && Math.floor(now) <= q.closedAt;
     const repeatable = q.afterClear === 'repeatLast' || q.afterClear === 'resetInterval';
     if (kind || (openNow && repeatable)) need.set(`${q.id}/${last}`, { q, phase: last });
     const history=repeatable && (w.eventId || warCategory(w)==='event') && ['90+','90++'].includes(q.recommendLv);
@@ -373,6 +373,7 @@ async function buildQuests(wars, names, phaseDetails) {
     }
     const wjp = (w.longName || w.name).replace(/\n/g, ' ').trim();
     warsOut[w.id] = { jp: wjp, cat: warCategory(w) };
+    if (w.groups?.length) warsOut[w.id].groups = w.groups.map(g => g.id);
     // 活动编号：选这个活动的关卡时，礼装列表把本活动的加成礼装排在最前面（SPEC 第 10 节 2026-12-07）
     if (w.eventId > 0) warsOut[w.id].ev = w.eventId;
     const wcn = cnOf(warNames, w.longName) ?? cnOf(warNames, w.name) ?? cnOf(eventNames, w.eventName);
@@ -469,7 +470,9 @@ async function main() {
   const baseSkills = (await load('baseSkills')).flat();
   const events = (await load('events')).flat();
   const eventBondShopNames = {};
+  const bondCampaigns = buildBondCampaigns(events);
   const eventBond = buildEventBondFromParts({
+    campaigns: bondCampaigns,
     servants: (await load('servants')).flat(), baseSkills,
     baseFunctions: (await load('baseFunctions')).flat(), events,
     constData: (await load('constData'))[0],
@@ -536,7 +539,7 @@ async function main() {
   }
 
   const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
-  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, eventBond, eventBondShopNames, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
+  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, eventBond, bondCampaigns, eventBondShopNames, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
   const version = crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 12);
   // format：格式版本；chaldea：用到的 Chaldea 数据版本（桌面版的引擎数据要和它一致）
   const chaldea = { timestamp: ver.timestamp, minimalApp: ver.minimalApp };

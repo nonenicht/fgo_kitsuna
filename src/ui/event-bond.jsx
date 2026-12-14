@@ -1,5 +1,6 @@
 import { className, pct, questEvent, svtName } from './common.jsx';
 import { eventChoicesFor } from '../core/input.js';
+import { resolveEventBond } from '../core/campaign-bond.js';
 import './event-bond.css';
 
 // 只读这次计算的明细。不能用当前设置重算旧结果，也不能把己方同名从者的加成显示在助战身上。
@@ -41,18 +42,23 @@ function describeRates(data, rates) {
   }
   return {
     groups: [...groups.values()].sort((a, b) => b.value - a.value),
-    automatic: members.filter(sv => rates[sv.id].self || rates[sv.id].party).length,
+    automatic: members.filter(sv => rates[sv.id].self || rates[sv.id].party || rates[sv.id].additional?.length).length,
     slots: [...slots.entries()].sort(([a], [b]) => a - b),
     unknown,
   };
 }
 
-export function EventBondPanel({ data, quest, s, update }) {
+// 日服时间固定为 UTC+9。保留最后一秒，避免把结束日期显示成隔天。
+const jst = seconds => new Date((seconds + 9 * 3600) * 1000).toISOString().slice(0, 19).replace('T', ' ');
+
+export function EventBondPanel({ data, quest, s, update, now }) {
+  if (!quest) return null;
   const eventId = questEvent(data, quest);
-  const rates = eventId && data.eventBond?.[eventId];
-  if (!rates) return null;
-  const { groups, automatic, slots, unknown } = describeRates(data, rates);
-  if (!groups.length && !slots.length && !unknown.length) return null;
+  const { rates, active, historical, warnings } = resolveEventBond(data, quest, s, now);
+  const { groups, automatic, slots, unknown } = describeRates(data, rates ?? {});
+  if (!groups.length && !slots.length && !unknown.length && !active.length && !warnings.length) return null;
+  const war = data.wars?.[quest.w];
+  const primary = Boolean(eventId && data.eventBond?.[eventId]);
   const labels = data.eventBondShopNames?.[eventId];
   const choices = eventChoicesFor(data, quest, s)[eventId] ?? [];
   const count = choices.filter(Boolean).length;
@@ -69,14 +75,35 @@ export function EventBondPanel({ data, quest, s, update }) {
     next[slot - 1] = id;
     save(next);
   };
-  return <details key={eventId} class="fold event-bond">
+  return <details key={quest.id ?? eventId} class="fold event-bond">
     <summary>活动羁绊
       <span class="fold-note">
         {automatic > 0 && <span>按编队自动计入 · {automatic} 骑适用</span>}
+        {active.length > 0 && <span>同期生效 {active.length} 项</span>}
+        {historical && primary && <span>已结束 · 仅主活动</span>}
         {slots.length > 0 && <span>商店已选 {count}/{slots.length}</span>}
         {unknown.length > 0 && <span class="warn">另有 {unknown.length} 骑待确认</span>}
+        {warnings.length > 0 && <span class="warn">有条件待核对</span>}
       </span>
     </summary>
+    {primary && <div class="event-bond-primary">
+      <b>主活动</b> {war.cn || war.jp || eventId}
+      {war.cn && war.jp && war.cn !== war.jp && <span class="muted small">（{war.jp}）</span>}
+    </div>}
+    {active.length > 0 && <div class="event-bond-campaigns">
+      <b>同期羁绊加成</b> <span class="small muted">日服时间</span>
+      <ul>
+        {active.map(({ id, name, rate, from, to }, i) => <li key={id + '/' + i}>
+          <span><strong>+{pct(rate)}</strong> {name || '活动 ' + id}</span>
+          <span class="small muted">{jst(from)} 至 {jst(to)}</span>
+        </li>)}
+      </ul>
+      {(primary || active.length > 1) && <div class="small">
+        同一从者符合多项加成时，同组只计最高值，不同组分别计入。下方显示每骑的合计加成。
+      </div>}
+    </div>}
+    {historical && primary && <div class="small muted">关卡已结束，只计算主活动的羁绊加成。</div>}
+    {warnings.map((message, i) => <div key={i} class="small warn">{message}</div>)}
     <div class="small muted">只计算入队的己方从者，含后排。助战不提供活动羁绊加成。战斗加成不影响羁绊。</div>
     {slots.length > 0 && <div class="event-bond-shop">
       <b>商店解锁</b> <span class="small">只选已兑换的从者，每骑最多一次。留空不计入该项。</span>
@@ -93,7 +120,7 @@ export function EventBondPanel({ data, quest, s, update }) {
       </div>
     </div>}
     {groups.length > 0 && <dl class="event-bond-rates">
-      {groups.map(({ label, names }) => <div key={label}><dt>{label}</dt><dd>{names.join('、')}</dd></div>)}
+      {groups.map(({ label, names }) => <div key={label}><dt>{label}</dt><dd>{names.length === data.servants.length ? '全体从者' : names.join('、')}</dd></div>)}
     </dl>}
     {unknown.length > 0 && <div class="small warn">
       以下从者另有生效条件或倍率待确认的效果，暂不计入这些效果。{unknown.join('、')}

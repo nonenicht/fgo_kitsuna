@@ -1,5 +1,11 @@
 details.event-bond { margin-top: 8px; padding-bottom: 4px; }
 .event-bond .fold-note { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 14px; }
+.event-bond-primary { overflow-wrap: anywhere; }
+.event-bond-campaigns { padding: 8px 10px; background: var(--own); border-radius: 6px; }
+.event-bond-campaigns ul { list-style: none; margin: 4px 0; padding: 0; }
+.event-bond-campaigns li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding: 4px 0; overflow-wrap: anywhere; }
+.event-bond-campaigns li + li { border-top: 1px solid var(--line); }
+.event-bond-campaigns strong { color: var(--accent); margin-right: 4px; }
 .event-bond-shop { background: var(--own); border-radius: 6px; padding: 8px 10px 2px; }
 .event-bond-shop label { display: flex; flex: 1 1 18em; flex-direction: column; gap: 3px; min-width: 0; max-width: 100%; }
 .event-bond-shop select { min-width: 0; max-width: 100%; }

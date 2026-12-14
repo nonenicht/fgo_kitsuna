@@ -37,6 +37,28 @@ const route = {
 };
 const pass = async () => ({ ok: true, plan: { ...route, proof: 'cards-v2', fixedWeakHand: true } });
 const active = () => false;
+const singleWaveEngine = { async request(req) {
+  if (req.mode === 'probe') return { ok: true, damage: 1 };
+  return { ok: true, status: 'pass', kind: 'npOnly', waves: 1, replayVerified: true,
+    plan: [{ wave: 1, skills: [], nps: [0] }] };
+} };
+
+async function workerUpper({ data, account, quest, settings, supports, frontForms }, ids) {
+  const dataFile = join(tmpdir(), 'kitsuna-' + randomUUID() + '.json');
+  await writeFile(dataFile, JSON.stringify(data), { flag: 'wx' });
+  let worker;
+  try {
+    worker = new Worker(new URL('../src/solver/practicalBondWorker.js', import.meta.url),
+      { workerData: { dataFile, quest, settings, account, supports, frontForms } });
+    await once(worker, 'message');
+    worker.postMessage({ id: 1, ids });
+    const [reply] = await once(worker, 'message');
+    return reply.upper;
+  } finally {
+    await worker?.terminate();
+    await unlink(dataFile);
+  }
+}
 
 function byAscension() {
   const d = structuredClone(data);
@@ -60,13 +82,8 @@ describe('活动羁绊与实战搜索', () => {
   });
 
   it('单面本独立计算两关的初始上界、实战榜首和证明分数', async () => {
-    const engine = { async request(req) {
-      if (req.mode === 'probe') return { ok: true, damage: 1 };
-      return { ok: true, status: 'pass', kind: 'npOnly', waves: 1, replayVerified: true,
-        plan: [{ wave: 1, skills: [], nps: [0] }] };
-    } };
     for (const [questId, score] of [[91, 7860], [92, 5750]]) {
-      const r = await jointSearch({ data, account, questId, engine, tiers: ['current'], topN: 1, mysticCodes: [] });
+      const r = await jointSearch({ data, account, questId, engine: singleWaveEngine, tiers: ['current'], topN: 1, mysticCodes: [] });
       expect(r.initialUpper).toBe(score);
       expect(r.tiers.current.results[0]).toMatchObject({ bond: score, scoreDetails: { total: score } });
       expect(r.tiers.current.rankBounds[0]).toMatchObject({ upper: score, proven: true });
@@ -117,20 +134,7 @@ describe('活动羁绊与实战搜索', () => {
     await race.accept(ids, route, null, pass, active, ids.map(opts.build));
     const score = 2640 * 1e7 + 5460;
     expect(race.report().best).toMatchObject({ score, bond: 2640, scoreDetails: { total: 8100 } });
-    const dataFile = join(tmpdir(), 'kitsuna-' + randomUUID() + '.json');
-    await writeFile(dataFile, JSON.stringify(d), { flag: 'wx' });
-    let worker;
-    try {
-      worker = new Worker(new URL('../src/solver/practicalBondWorker.js', import.meta.url),
-        { workerData: { dataFile, quest, settings, account, frontForms } });
-      await once(worker, 'message');
-      worker.postMessage({ id: 1, ids });
-      const [reply] = await once(worker, 'message');
-      expect(reply.upper).toBe(score);
-    } finally {
-      await worker?.terminate();
-      await unlink(dataFile);
-    }
+    expect(await workerUpper({ ...opts, frontForms }, ids)).toBe(score);
   });
 
   it('参考分、剪枝、实际编成和手动核验按同一分数排榜', async () => {
@@ -149,5 +153,64 @@ describe('活动羁绊与实战搜索', () => {
     expect(practicalEntry({ ...args, win: res.win })).toMatchObject({ score: 7860, bond: 7860 });
     expect(race.beaten([1, 2, 4])).toBe(false);
     expect(race.beaten([1, 3, 6])).toBe(true);
+  });
+});
+
+describe('同期羁绊与实战搜索', () => {
+  const campaign = { id: 61, name: '纪念活动', from: 1000, to: 1100, rate: 500, group: 4, quests: [{ questId: 0 }] };
+
+  it('无主活动时按同期加成优化指定从者，助战前排的后台上界能越过参考分', async () => {
+    const ids = [1, 2, 6];
+    const d = { ...data, bondCampaigns: [{ ...campaign, ids: [6] }] };
+    const settings = { mode: 'target', targetId: 6, bondAsOf: 1000 };
+    const opts = { ...args, data: d, quest: { id: 92, phase: 1 }, settings, supports: { 2: { ...build(2), ce: 'auto' } } };
+    // 5 号在后排提供绊 15 的 25%。6 号另有 50%，助战前排时本人 1240 × 1.75，
+    // 高于助战后排的 1200 × 1.75，即使全队总分从 6350 降到 6320 也应排在前面。
+    const front = 2170 * 1e7 + 4150, back = 2100 * 1e7 + 4250;
+    const ref = referenceBond({ ...opts, ids, variants: [Array(6).fill(null)] });
+    expect(ref).toMatchObject({ score: back, scoreDetails: { total: 6350 } });
+    const bounds = [];
+    const race = bondRace({ ...opts, floor: ref.score, upperAsync: async team => {
+      const score = await workerUpper(opts, team);
+      bounds.push(score);
+      return score;
+    } });
+    await race.ensure(ids);
+    expect(bounds).toEqual([front]);
+    expect(race.beaten(ids)).toBe(false);
+    expect(race.upperNow(ids)).toBe(front);
+    expect(bondUpper({ ...opts, scope: 'back' }).upper(ids)).toBe(back);
+    expect(bondUpper({ ...opts, settings: { ...settings, bondAsOf: 999 } }).upper(ids)).toBe(1550 * 1e7 + 4150);
+    await race.accept(ids, route, null, pass, active, ids.map(build));
+    const top = race.report().best;
+    expect(top).toMatchObject({ support: 2, score: front, bond: 2170, scoreDetails: { total: 6320 } });
+    expect(top.scoreDetails.rows.find(r => r.id === 6)).toMatchObject({ row: 'front', eventSelf: 500, bond: 2170 });
+    // 同一份同期加成给后排的目标也生效，但不够超过参考分。
+    const rear = [1, 2, 3];
+    expect(race.bestFront(rear, 2).scoreDetails.rows.find(r => r.id === 6)).toMatchObject({ row: 'back', bond: 1820 });
+    await race.ensure(rear);
+    expect(race.beaten(rear)).toBe(true);
+  });
+
+  it('单面本主活动与同期加成同组取高、不同组叠加，关卡结束后只用主活动', async () => {
+    const d = structuredClone(data);
+    d.quests[0].c = 1000;
+    d.eventBond[42][1].maxGroups = { 4: { '*': 500 } };
+    d.bondCampaigns = [
+      { ...campaign, ids: [1], rate: 700 },
+      { ...campaign, ids: [1], id: 62, group: 5, rate: 100 },
+    ];
+    // 1 号在前排。自身从 50% 提高到 max(50%,70%)+10%，全队增加 1200 × 30%。
+    for (const [bondAsOf, eventSelf, score] of [[1000, 800, 8220], [1001, 500, 7860]]) {
+      const settings = { bondAsOf };
+      const r = await jointSearch({ data: d, account, questId: quest.id, settings,
+        engine: singleWaveEngine, tiers: ['current'], topN: 1, mysticCodes: [] });
+      expect(r.initialUpper).toBe(score);
+      expect(r.tiers.current.rankBounds[0]).toMatchObject({ upper: score, proven: true });
+      const winner = r.tiers.current.results[0];
+      expect(winner).toMatchObject({ bond: score, scoreDetails: { total: score } });
+      expect(winner.scoreDetails.rows.find(x => x.id === 1)).toMatchObject({ eventSelf, row: 'front' });
+      expect(bondUpper({ ...args, data: d, settings }).upper([1, 2, 4])).toBe(score);
+    }
   });
 });

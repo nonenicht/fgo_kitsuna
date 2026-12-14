@@ -19,7 +19,7 @@ export function codeDigest(){
   // 2026-12-11 删了只给多面分支用的 checkQueue、relay、waveTeams、dispatch（旧搜索只管冠位战和单面本）
   const code=['gearRules','depth','marginal','practicalSchedule','requestTiming','family','teamPlans','temporal','margins','resourceOrder','mystic','reference','experience','adaptive','appearances','bondPool','bondSymmetry','locks','bondObjective','search','training','projectLayouts','inventory','supportLayouts','supportConfig','tiers','battleOptions','ceStats']
     .map(n=>hash(readFileSync(new URL(n+'.js',import.meta.url))));
-  for(const n of ['core/input','core/optimizer','core/bond','account/toplogin'])
+  for(const n of ['core/input','core/optimizer','core/bond','core/campaign-bond','account/toplogin'])
     code.push(hash(readFileSync(new URL('../'+n+'.js',import.meta.url))));
   code.push(hash(readFileSync(new URL('../../scripts/clear-routes.mjs',import.meta.url))));
   return digest(code);

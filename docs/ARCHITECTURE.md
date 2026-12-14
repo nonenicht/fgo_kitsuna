@@ -1,5 +1,15 @@
 # 开发者文档：程序结构与逻辑
 
+### 2026-12-14　日服同期羁绊
+
+网页数据格式 6。构建和桌面补检都从 Chaldea 的 events 分片提取 `campaigns.target = questFriendship`，不依赖活动名、地图名或从者编号。日服时间使用 Unix 秒，结束秒包括在内。目标为空表示不限定从者。关卡精确阶段优先于整关，整关优先于通配 0。另有限定或排除时不能把通配当成所有关卡都适用。已结束的关卡只用主活动。
+
+乘算值减去 1000 转为千分比，加算值直接使用。按每骑每种再临合并，主活动和同期同一 `OnlyMaxFuncGroupId` 只补正差额 `max(0, 同期组内最大值 − 主活动该组值)`，其余已知独立来源相加。全队项和兑换选择仍单算。归并结果作为 `eventSelf` 进入现有羁绊公式，不能在取整后再加一次。实际编成、上界和排名共用这份输入。
+
+零倍率不得直接用技能说明中的数字填补。若说明明确同开取高，同一主活动有同名、说明正文相同的正常自身技能，且同期全关卡名单与唯一数值相符，才还原主活动值。重叠期代发只算一次。见[小龙活动公告](https://news.fate-go.jp/2025/my_little_dragon/)与[巡灵公告](https://news.fate-go.jp/2025/feasts_newyear_cp/)。另有[临时补发](https://news.fate-go.jp/2025/0108emno/)的无分组记录。两次全关同倍率发放的短期名单若严格包含长期名单，重叠部分暂按一次并提示。此项为保守推断，不能从名单证明所有活动都不叠加。未知脚本提示待确认，不按无条件奖励计算。
+
+客户端按小时复检，规则本身到点生效。开算时将当前区间的起点记为 `bondAsOf`，传给后台线程、断点及手动核验。区间或版本变化提示重算，不把两个时段的排名或上界混用。
+
 2026-12-11 · 旧搜索（`search.js` 的 `jointSearch`）删掉了多面分支（SPEC 第 10 节 2026-12-11）。普通多面本早已走新实战计算（第 22 节），APP 走不到那段代码。旧搜索现在只管冠位战和单面本，行为不变；试伤读出多面就报错“旧搜索只支持单面关卡”。删掉的模块：`waveTeams.js`（各面分工）、`relay.js`（队友轮转）、`checkQueue.js`（多面复核排队）、`engine/tool/adaptive-smoke.mjs`。`search.js` 里一起删掉的：多面实战的封组（`seal`、`replayWinner`）、组内调度（`practicalSchedule.js` 的 `scheduler`）、组内重排和换礼装、纯宝具分支和联合打法、位置变体、“转手动”（`fastCertificateOnly`、`manualDepth`、S1 累计 60 秒）、`practicalTargetRank` / `practicalScope` / `expandPool`。清场记录和手动复核（`routeStore`）照旧给冠位战和单面本用。下面各节提到这些的地方是历史记录。
 
 2026-12-11 · 接着删掉多面分支留下的无用代码。`dispatch.js` 整个删了。`practicalSchedule.js` 只留 `workerCount`、`mergeListeners`；`depth.js` 只留 `margin`、`bondTracker`；`family.js` 只留 `reviewKey`、`challengeBank`（组内重排 `replans` 等删了）；`teamPlans.js` 删了 `combinePlans`。引擎 `simple.dart` 删了“转手动”（`fastCertificateOnly` → `manualDepth`）和多面拼接（请求里的 `teamPlans`）。`certifyHands` 的输入键给 `teamPlans` 留了 null 占位，旧断点照样对得上。

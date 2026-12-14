@@ -1,6 +1,7 @@
 // 把界面上的设置 + 数据组装成优化器的输入（见 optimizer.js 顶部说明）。
 import { ceEffect } from './bond.js';
 import { restrAllows, phaseOf } from './quest.js';
+import { resolveEventBond } from './campaign-bond.js';
 
 // 两个计算器共用同一份兑换选择。不同活动各自保存，只向引擎传递当前关卡的有效名额。
 export function eventChoicesFor(data, q, settings) {
@@ -177,7 +178,7 @@ export function buildInput(data, s, restr = null) {
   const pool = [];
   const servants = {};
   const eventId = data.wars?.[q.w]?.ev;
-  const rates = eventId ? data.eventBond?.[eventId] : null;
+  const { rates } = resolveEventBond(data, q, s);
   const unlocked = new Set(eventChoicesFor(data, q, s)[eventId]);
   const addSvt = (sv) => {
     if (servants[sv.id]) return;
