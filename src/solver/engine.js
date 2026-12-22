@@ -3,6 +3,7 @@
 import { workerClock } from './requestTiming.js';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export class EnginePool {
   /**
@@ -75,13 +76,63 @@ export class EnginePool {
   }
 
   /** 发一个请求（verify / probe），返回结果 */
-  request(req) {
+  request(req) { return this.#submit(req, false); }
+
+  #submit(req, first) {
     if (this.cancelled) return Promise.resolve(cancelledReply());
     if (this.failure) return Promise.reject(this.failure);
     return new Promise((resolve, reject) => {
-      this.queue.push({ req: { ...req, id: this.nextId++ }, resolve, reject });
+      const entry = { req: { ...req, id: this.nextId++ }, resolve, reject };
+      if (first) this.queue.unshift(entry);
+      else this.queue.push(entry);
       this.#pump();
     });
+  }
+
+  // 活动核验一次只在同一队尾放一份。取消排队时不影响普通请求。
+  // 已发给引擎的则让它完成，避免为了一份核验杀掉主搜索的进程。
+  async borrow(req, signal, {activityOnly=false, more=false}={}) {
+    // 活动优先本身以实际核验为目标。普通联动不占用这个通道。
+    // 主搜索满载时，按上一次实际占用（不含排队）让出时间，连续借用目标不超过整个池的 1/5。
+    // 主搜索暂停或已有空闲进程时立即复用，不空等。没有联动请求时不启动计时器。
+    while (!activityOnly && !this.idle && this.nextBorrowAt > performance.now() && !this.stopping && !this.failure) {
+      if (signal.aborted) return cancelledReply();
+      try { await delay(Math.min(100, this.nextBorrowAt - performance.now()), null, { signal }); }
+      catch (e) { if (signal.aborted) return cancelledReply(); throw e; }
+    }
+    if (signal.aborted || this.stopping) return cancelledReply();
+    const id = this.nextId;
+    // 单引擎且页面还有待核验项时，接续一小批短重放。否则每两次重放之间会插进
+    // 一份耗时数秒的试跑。只给下一次往返留一个很短的窗口，页面断开也能自动让回去。
+    const first = activityOnly && !!this.handoff;
+    if (first) {
+      clearTimeout(this.handoff);
+      this.handoff = null;
+    } else this.series = 0;
+    const task = this.#submit({ ...req, [workerClock]: () => {
+      const start = performance.now();
+      return reply => {
+        const end = performance.now();
+        const n = Math.max(1, this.workers.filter(w => !w.retiring).length);
+        this.nextBorrowAt = activityOnly ? 0 : end + (end - start) * Math.max(0, 5 / n - 1);
+        // 即使只剩一个阶段，原打法未过时同一阶段也可能紧跟换卡或调技能的重放。
+        // 成功的末段、普通联动、深搜和传输错误均不因此多等待一轮。
+        const retry = req.mode === 'planCheck' && reply?.ok === true && reply.plan?.ok === false;
+        if (activityOnly && (more || retry) && n===1 && !this.stopping && !signal.aborted && ++this.series < 6) {
+          this.handoff = setTimeout(() => {
+            this.handoff = null;
+            this.#pump();
+          }, 120);
+        }
+      };
+    } }, first);
+    const drop = () => {
+      const index = this.queue.findIndex(job => job.req.id === id);
+      if (index >= 0) this.queue.splice(index, 1)[0].resolve(cancelledReply());
+    };
+    signal.addEventListener('abort', drop, { once: true });
+    try { return await task; }
+    finally { signal.removeEventListener('abort', drop); }
   }
 
   /**
@@ -106,7 +157,7 @@ export class EnginePool {
   }
 
   #pump() {
-    if (this.cancelled) return;
+    if (this.cancelled || this.handoff) return;
     for (const w of this.workers) {
       if (!w.ready || w.busy || w.retiring || !this.queue.length) continue;
       const job = this.queue.shift();
@@ -121,6 +172,7 @@ export class EnginePool {
   }
 
   stop() {
+    clearTimeout(this.handoff);
     this.stopping = true;
     for (const w of this.workers) {
       w.proc.stdin.end();
@@ -136,6 +188,7 @@ export class EnginePool {
    */
   cancel() {
     if (this.cancelled) return 0;
+    clearTimeout(this.handoff);
     this.cancelled = this.stopping = true;
     let n = 0;
     for (const w of this.workers) {

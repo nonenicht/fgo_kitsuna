@@ -5,9 +5,10 @@
 //   两对里取网页数据较新、而且确实配套的那一对。
 import fs from 'node:fs';
 import path from 'node:path';
-import { MANIFEST, compareVersion, readJson, syncEngineData, syncSiteData } from './data-sync.mjs';
+import { MANIFEST, compareVersion, isNewSnapshot, readJson, syncEngineData, syncSiteData } from './data-sync.mjs';
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const RETRY_MS = 5 * 60 * 1000;
 
 /**
  * @param {object} o
@@ -52,8 +53,7 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
     const own = bundled(), got = downloaded(own);
     if (!got) return own;
     const a = got.site.version, b = own.site.version;
-    if (a.chaldea?.timestamp < b.chaldea?.timestamp || a.atlas?.timestamp < b.atlas?.timestamp) return own;
-    return String(a.generatedAt) > String(b.generatedAt ?? '') ? got : own;
+    return isNewSnapshot(a, b) ? got : own;
   }
 
   // 删掉不再用的旧目录和没下载完、没切换的目录。只在启动时调用（同一时间只有一个客户端在运行）。
@@ -80,15 +80,15 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
   let running = null, cached = null;
   /**
    * 检查并下载新数据，两份都齐了才一起切换。并发请求共用同一次检查。
-   * 从检查开始计时，一小时内复用结果。系统时钟回拨后允许重新检查。
+   * 从检查开始计时，成功缓存一小时，失败五分钟后重试。手动检查与再次打开会绕过缓存。
    * 返回 { site, engine }，每项是 { status, ... }。site 的 status：
    *   off / none / latest / format：不换；error：检查失败，不换；
    *   held：网页数据下好了，但配套的引擎数据没拿到（reason 写原因），两份都先不换；updated：两份一起换好了。
    */
-  function update() {
+  function update({ force = false } = {}) {
     if (running) return running;
     const startedAt = Date.now();
-    if (cached && startedAt >= cached.startedAt && startedAt - cached.startedAt < CHECK_INTERVAL_MS) {
+    if (!force && cached && startedAt >= cached.startedAt && startedAt < cached.result.nextCheckAt) {
       return Promise.resolve(cached.result);
     }
     running = (async () => {
@@ -132,20 +132,26 @@ export function dataStore({ home, bundledSite, bundledEngine, format, engineApp,
       log('网页数据和引擎数据一起切换到 Chaldea ' + want);
       return out;
     })().then(async out => {
-      if (!fallback || !base || out.site.status === 'format' || out.site.reason === 'needApp') return out;
+      // 即使旧站点还在发布其他格式，也允许用本机随包生成器从数据源生成本版所需格式。
+      if (!fallback || !base || out.site.reason === 'needApp') return out;
       try {
         const pair = await fallback({ cur: current(), siteRoot, engineRoot, engineApp, format, fetchImpl, log });
         if (pair?.site.status === 'updated') {
           commit({ site: pair.site.dir, engine: pair.engine.bundled ? null : pair.engine.dir });
           log('启动补检切换到 Chaldea ' + pair.engine.manifest.timestamp);
+          pair.githubStatus = out.site.status;
           return pair;
         }
         if (pair && out.site.status !== 'updated') return pair;
       } catch (e) {
-        log('启动补检未完成，保留现有数据：' + e.message);
+        out.fallbackFailed = true;
+        log('补检未完成，保留现有数据：' + e.message);
       }
       return out;
     }).then(result => {
+      const ok = ['updated', 'latest', 'off'].includes(result.site.status) && !result.fallbackFailed;
+      result.checkedAt = startedAt;
+      result.nextCheckAt = startedAt + (ok ? CHECK_INTERVAL_MS : RETRY_MS);
       cached = { startedAt, result };
       return result;
     }).finally(() => { running = null; });

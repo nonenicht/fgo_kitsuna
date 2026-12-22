@@ -35,7 +35,7 @@
 //      在组之间做带上界剪枝的深度优先搜索选人；
 //   3. 叶子上精确计算（含取整），站位穷举；
 //   4. 用上界剪枝：上界 ≤ 当前第 N 名时不再展开。
-import { bondOf, condMatches, FRONT_BONUS, SUPPORT_FRONT_BONUS, BOND15_BONUS, scoreOf } from './bond.js';
+import { bondOf, condMatches, formCost, FRONT_BONUS, SUPPORT_FRONT_BONUS, BOND15_BONUS, scoreOf } from './bond.js';
 
 const SCORE_SCALE = 1e7;
 
@@ -48,17 +48,27 @@ export function optimize(inp, opts = {}) {
   const deadline = opts.timeLimitMs ? t0 + opts.timeLimitMs : Infinity;
   let timedOut = false;
 
-  for (const sup of P.supportOptions) {
-    // 助战礼装组合（类别多重集）
-    enumerateSupport(P, sup, (supPick) => {
-      if (timedOut) return;
-      const base = baseState(P, sup, supPick);
-      if (!base) return;
-      searchOwnCEs(P, base, 0, top, stats);
-      if (Date.now() > deadline) timedOut = true;
-    });
+  // 一骑在同一分支只出现一次。不同费用的形态共用排行榜、剪枝阈值和总时限。
+  function visit(ctx, depth) {
+    if (timedOut) return;
+    if (depth < P.costChoices.length) {
+      const [id, versions] = P.costChoices[depth];
+      for (const version of versions) visit({ ...ctx, svt: { ...ctx.svt, [id]: version } }, depth+1);
+      return;
+    }
+    prepareAtoms(ctx);
+    for (const sup of ctx.supportOptions) {
+      enumerateSupport(ctx, sup, (supPick) => {
+        if (timedOut) return;
+        const base = baseState(ctx, sup, supPick);
+        if (!base) return;
+        searchOwnCEs(ctx, base, 0, top, stats);
+        if (Date.now() > deadline) timedOut = true;
+      });
+    }
   }
-  const results = top.list().map((r) => materialize(P, inp, r));
+  visit(P, 0);
+  const results = top.list().map((r) => materialize(r.ctx, inp, r));
   return { results, stats: { ...stats, ms: Date.now() - t0, timedOut } };
 }
 
@@ -86,6 +96,7 @@ function prepare(inp) {
   };
   // 先把所有条件登记完，再算掩码
   P.svt = {};
+  P.costChoices = [];
   const svIds = new Set([...(inp.pool ?? []), ...(inp.forced ?? [])]);
   inp.cells.forEach((c) => { if (c?.kind === 'own') svIds.add(c.id); });
   if (P.conds.length > 30) return { error: '条件种类过多' };
@@ -93,10 +104,21 @@ function prepare(inp) {
     const sv = inp.servants[id];
     if (!sv) return { error: `未知从者 ${id}` };
     const cellForm = inp.cells.find((c) => c?.kind === 'own' && c.id === id)?.form;
-    const forms = sv.forms.map((f, i) => ({ i, mask: formMask(f.t), eventSelf: (sv.eventSelf ?? 0) + (f.eventSelf ?? 0) }))
+    const forms = sv.forms.map((f, i) => ({ i, cost: formCost(sv,i), mask: formMask(f.t), eventSelf: (sv.eventSelf ?? 0) + (f.eventSelf ?? 0) }))
       .filter((f) => cellForm == null || f.i === cellForm);
-    P.svt[id] = { id, cost: sv.cost, b15: sv.b15, forms, eventParty: sv.eventParty ?? 0 };
+    if (!forms.length) return { error: '从者形态不可用 ' + id };
+    const member = { id, cost: forms[0].cost, b15: sv.b15, forms, eventParty: sv.eventParty ?? 0 };
+    P.svt[id] = member;
+    if (forms.length > 1 && forms.some(f => f.cost !== member.cost)) {
+      const costs = [...new Set(forms.map(f => f.cost))].sort((a,b) => a-b);
+      // 同命中、同加成的高费形态没有独立收益。保留原始下标，避免与实际出战配置错位。
+      const versions = costs.map(cost => ({ ...member, cost, forms: forms.filter(f => f.cost === cost) }))
+        .filter(v => v.forms.some(f => !forms.some(g => g.cost < v.cost && g.mask === f.mask && g.eventSelf === f.eventSelf)));
+      if (versions.length === 1) P.svt[id] = versions[0];
+      else P.costChoices.push([id, versions]);
+    }
   }
+  P.allSvt = P.svt;
 
   // 格子
   P.locked = [];
@@ -151,8 +173,6 @@ function prepare(inp) {
     if (new Set(ids).size !== ids.length) return { error: '同一张礼装不能锁在两格' };
   }
   P.lockedCost = lockedCost;
-  P.lockedSvtCost = P.locked.reduce((s, l) => s + inp.servants[l.id].cost, 0);
-  P.forcedCost = P.forced.reduce((s, id) => s + inp.servants[id].cost, 0);
 
   // 己方可自动选择的礼装：按（cost, 效果）合并成类
   const lockedIds = new Set(P.lockedOwnCE.map((x) => String(x.id)));
@@ -190,19 +210,23 @@ function prepare(inp) {
   }
   P.supClasses = [...supClasses.values()].sort((a, b) => classPriority(b) - classPriority(a));
 
+  P.allPool = [...(inp.pool ?? [])].filter((id) => !P.locked.some((l) => l.id === id) && !P.forced.includes(id));
+  P.maxTeam = Math.min(5, inp.maxOwn ?? 5);
+  return P;
+}
+
+function prepareAtoms(P) {
+  P.lockedSvtCost = P.locked.reduce((s, l) => s + P.svt[l.id].cost, 0);
+  P.forcedCost = P.forced.reduce((s, id) => s + P.svt[id].cost, 0);
   // 可选从者按（cost, 绊15状态, 活动自身和全队加成, 形态掩码集合）合成原子组
   const atoms = new Map();
-  for (const id of inp.pool ?? []) {
-    if (P.locked.some((l) => l.id === id) || P.forced.includes(id)) continue;
+  for (const id of P.allPool) {
     const s = P.svt[id];
     const key = [s.cost, s.b15, s.eventParty, s.forms.map((f) => f.mask + ':' + f.eventSelf).sort().join(',')].join('|');
     if (!atoms.has(key)) atoms.set(key, { cost: s.cost, b15: s.b15, eventParty: s.eventParty, forms: s.forms, ids: [] });
     atoms.get(key).ids.push(id);
   }
-  P.allPool = [...(inp.pool ?? [])].filter((id) => !P.locked.some((l) => l.id === id) && !P.forced.includes(id));
   P.atoms = reduceAtoms([...atoms.values()], 5);
-  P.maxTeam = Math.min(5, inp.maxOwn ?? 5);
-  return P;
 }
 
 // 去掉被严格支配的从者：如果至少有 k 骑从者（cost 不更高、每个形态命中的条件都能被覆盖、绊15状态不更差）
@@ -782,6 +806,7 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
   const id = effKeys.sort().join(',') + '/' +
     members.map((m) => (m.id != null ? 'F' + m.id : 'G' + G[m.group].key)).sort().join(',');
   top.offer(best.score, id, () => ({
+    ctx: P,
     score: best.score, tgt: best.tgt, oth: best.oth, cost: best.cost,
     supRow: st.sup.row, supPick: st.supPick.classes.slice(), ceCounts: ceCounts.slice(),
     rewardClass: best.R,
@@ -849,9 +874,12 @@ function materialize(P, inp, r) {
       let match;
       for (const f of s.forms) {
         if ((f.mask & active) === m.hit && f.eventSelf === m.eventSelf) {
-          match ??= f;
-          continue;
+          if (!match || f.cost < match.cost) match = f;
         }
+      }
+      if (!match) return null;
+      for (const f of s.forms) {
+        if (f.cost > match.cost || f === match) continue;
         // 允许并列最优形态，即使两骑的形态顺序不同。不能靠主动换成较差的形态凑等价。
         const [ce, flat] = pctFlatFor(r.acc, f.mask, nC);
         const p = ce + f.eventSelf;
@@ -866,14 +894,14 @@ function materialize(P, inp, r) {
       m.alts = [];
       m.altForms = {};
       for (const id of P.allPool) {
-        const s = P.svt[id];
+        const s = P.allSvt[id];
         if (inTeam.has(id) || s.b15 !== m.b15 || s.eventParty !== m.eventParty) continue;
         const f = matchingForm(s, m);
         if (!f) continue;
         m.alts.push(id);
         m.altForms[id] = f.i;
       }
-      m.alts.sort((a, b) => P.svt[a].cost - P.svt[b].cost);
+      m.alts.sort((a, b) => formCost(inp.servants[a], m.altForms[a]) - formCost(inp.servants[b], m.altForms[b]));
     }
   }
   // 2. 助战礼装：各类取具体 id

@@ -163,8 +163,15 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
   const inp = built.inp;
   const ranked = optimize({ ...inp, topN }).results;
   const valueOf = (internalCells) => { const r = evaluateLayout(inp, { cells: internalCells }); return r.problems.length ? null : r.value; };
-  const decode = (internalCells) => prepared.restore(internalCells).map((c) => (c?.kind === 'own'
-    ? { ...c, ces: c.ces.map((v) => (v == null ? null : real(v)?.id ?? v)), ceBuilds: c.ces.map((v) => (v == null ? null : real(v) ?? null)) } : c));
+  const decode = (internalCells) => prepared.restore(internalCells).map((c, i) => {
+    // 重排礼装不改变前排出击外观。对外给出游戏数据里的原始形态下标。
+    const look = i < 3 ? entry.layout[i]?.battleForm ?? base.team[i]?.battleForm : null;
+    const out = look != null && c ? { ...c, battleForm: look } : c;
+    if (c?.kind !== 'own') return out;
+    const form = inp.servants[c.id]?.formIdxMap?.[c.form];
+    return { ...out, ...(form != null && { form }), ces: c.ces.map((v) => (v == null ? null : real(v)?.id ?? v)),
+      ceBuilds: c.ces.map((v) => (v == null ? null : real(v) ?? null)) };
+  });
   // 羁绊礼装大多谁戴都一样（全队生效）。羁绊计算器为了快，这种互换只列一种，所以按它的列表逐个编成“重新摆”：
   // 先按攻击力从高到低，最高的几张放前排、其余放后排，前排、后排各自全排列（前排最多 6 种）；
   // 再试其余摆法（没锁礼装的格子最多 5 个，最多 120 种）：“只给本人加”的礼装（例如攻击力 500 的英灵肖像：大流士三世）

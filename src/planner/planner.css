@@ -1,0 +1,29 @@
+.farm .card { margin-bottom:12px; }
+.farm-select { display:grid; grid-template-columns:minmax(165px,1fr) minmax(200px,3fr); gap:10px; margin:14px 0; }
+.farm-select>* { min-width:0; padding:7px 9px; }
+.farm-scroll { max-height:250px; overflow:auto; margin:8px 0; border:1px solid var(--line); border-radius:8px; }
+.farm-scroll table { width:100%; font-size:13px; border-collapse:collapse; text-align:right; }
+.farm-scroll th { position:sticky; top:0; background:var(--bg); }
+.farm-scroll td,.farm-scroll th { padding:7px 10px; white-space:nowrap; }
+.farm-scroll tr>*:first-child { text-align:left; }
+.farm-scroll .chosen td { background:var(--sel); color:var(--accent); font-weight:600; }
+.farm-scroll small { color:var(--muted); font-weight:400; }
+.farm-controls { border-left:3px solid var(--accent); }
+.farm button:disabled { cursor:default; opacity:.6; }
+.farm-output summary { cursor:pointer; color:var(--accent); }
+.farm-output h2 { margin:0; }
+.farm-grade { color:#176249; background:#e8f7ef; padding:4px 10px; font-size:13px; border-radius:16px; }
+.farm-metrics { display:flex; flex-wrap:wrap; gap:10px 30px; padding:12px 0; color:var(--accent); }
+.farm-metrics strong { font-size:22px; font-variant-numeric:tabular-nums; }
+.farm-action { background:var(--sup); border-left:3px solid var(--accent-2); padding:7px 12px; margin:6px 0; }
+.farm-block { border:1px solid var(--line); padding:12px; border-radius:8px; margin-bottom:10px; }
+.farm-block[open] summary { margin-bottom:8px; }
+.farm-lineup { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:10px; }
+.farm-slot { padding:10px; background:var(--own); border-radius:8px; overflow-wrap:anywhere; }
+.farm-slot.borrowed { background:var(--sup); }
+.farm-balances { display:flex; flex-wrap:wrap; gap:14px; margin:10px 0; }
+.farm-list[open] { max-height:225px; overflow:auto; }
+@media(max-width:700px) { .farm-select,.farm-lineup { grid-template-columns:1fr; } .farm-block {padding:8px;} }
+.farm-grade.pending { background:#fff3dd; color:#87480a; }
+.farm-timing { margin-top:8px; font-variant-numeric:tabular-nums; }
+.farm-diff { display:inline-block; margin-left:1em; color:var(--accent, #33679b); font-weight:500; }

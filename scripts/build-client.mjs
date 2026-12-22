@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { build as viteBuild } from 'vite';
 import { build as esbuild } from 'esbuild';
-import { DATA_FORMAT } from '../src/dataFormat.js';
+import { channel, DATA_FORMAT } from '../src/dataFormat.js';
 import { codeDigest } from '../src/solver/checkpoint.js';
 import { buildManifest, compareVersion, MANIFEST } from './client/data-sync.mjs';
 
@@ -79,7 +79,7 @@ if (!repo) {
     repo = /github\.com[:/]([^/]+\/[^/.]+)/.exec(url)?.[1];
   } catch { /* 没有 git 远端 */ }
 }
-const updateBase = repo ? `https://${repo.split('/')[0].toLowerCase()}.github.io/${repo.split('/')[1]}/data/` : '';
+const updateBase = repo ? `https://${repo.split('/')[0].toLowerCase()}.github.io/${repo.split('/')[1]}/data/` + channel(DATA_FORMAT) : '';
 step('构建网页' + (repo ? `（检查更新：${repo}）` : '（没有仓库名，不检查更新）'));
 process.env.VITE_GITHUB_REPO = repo ?? '';
 await viteBuild({ root: ROOT, configFile: r('vite.config.js'), logLevel: 'warn' });

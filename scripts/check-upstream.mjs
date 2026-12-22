@@ -4,7 +4,7 @@
 // 用法：node scripts/check-upstream.mjs [网站数据地址]，结果写进 $GITHUB_OUTPUT 的 changed=true/false。
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { DATA_FORMAT } from '../src/dataFormat.js';
+import { DATA_FORMAT, PUBLISHED_FORMATS, channel } from '../src/dataFormat.js';
 
 export const ATLAS_INFO = 'https://api.atlasacademy.io/info';
 export const CHALDEA_VERSION = 'https://data.chaldea.center/version.json';
@@ -48,15 +48,33 @@ export async function getJson(url, { fetchImpl = fetch, retries = 2, timeout = 1
   }
 }
 
+// 定时检查也验证旧客户端路径。发布过程中若只缓存到一半，下一轮会再次生成。
+export async function checkChannels(base, { build, ...opts } = {}) {
+  if (!base) return { changed: true, reason: '缺少站点地址' };
+  const rows = await Promise.all(PUBLISHED_FORMATS.map(async format => {
+    const root = base + channel(format);
+    const [pages, engine] = await Promise.all(['version.json', 'engine/manifest.json'].map(file =>
+      getJson(root + file, { ...opts, optional: true })));
+    return { format, pages, engine };
+  }));
+  const cur = rows.find(x => x.format === DATA_FORMAT);
+  const bad = rows.find(({ format, pages, engine }) => !pages || pages.format !== format ||
+    !/^[a-f0-9]{64}$/.test(pages.sha256) || pages.build !== cur.pages?.build || (build && pages.build !== build) ||
+    pages.generatedAt !== cur.pages?.generatedAt || pages.atlas?.hash !== cur.pages?.atlas?.hash ||
+    pages.chaldea?.timestamp !== cur.pages?.chaldea?.timestamp || !engine?.files?.['version.json'] ||
+    engine.timestamp !== pages.chaldea?.timestamp);
+  return { ...cur, changed: !!bad, reason: bad ? '检查兼容数据或网页代码，需补发格式 ' + bad.format : '' };
+}
+
 async function main() {
   const base = process.argv[2] || pagesBase(process.env.GITHUB_REPOSITORY);
-  const [pages, engine, chaldea, info] = await Promise.all([
-    base ? getJson(base + 'version.json', { optional: true }) : null,
-    base ? getJson(base + 'engine/manifest.json', { optional: true }) : null,
+  const [channels, chaldea, info] = await Promise.all([
+    checkChannels(base, { build: process.env.GITHUB_SHA }),
     getJson(CHALDEA_VERSION),
     getJson(ATLAS_INFO),
   ]);
-  const r = decide({ pages, engine, chaldea, atlas: info?.JP, format: DATA_FORMAT });
+  const upstream = decide({ ...channels, chaldea, atlas: info?.JP, format: DATA_FORMAT });
+  const r = upstream.failed || upstream.changed || !channels.changed ? upstream : channels;
   if (r.failed) throw Error(r.reason);
   console.log((r.changed ? '需要重新生成：' : '不用生成：') + r.reason);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${r.changed}\n`);

@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { fork, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createService } from './service.mjs';
+import { linkedEngine } from './linked-engine.mjs';
 import { dataStore } from './data-store.mjs';
 import { directUpdate } from './direct-update.mjs';
 import { captureRunner } from './capture.mjs';
@@ -130,11 +131,15 @@ async function main() {
   const service = createService({
     webRoot,
     siteData: () => store.site().dir,
-    clientInfo: { version: info.version, capture: !!capture, dataHome: true },
+    clientInfo: { version: info.version, capture: !!capture, dataHome: true, linkedEngine: true },
+    linked: linkedEngine({
+      options: () => ({ exe: engineExe, dataDir: store.current().engine.dir, cacheDir: engineCache }),
+      log,
+    }),
     capture,
     home: homeApi({ resolved, programDir: rootDir, log }),
-    update: async () => {
-      const result = await store.update();
+    update: async (options) => {
+      const result = await store.update(options);
       return { ...result, site: { ...result.site, version: store.current().site.version } };
     },
     onAlive: () => { lastAlive = Date.now(); },
@@ -175,7 +180,10 @@ async function main() {
 
   // ---------- 窗口 ----------
   const edge = findEdge();
+  const checkUpdates = (force = false) => store.update({ force }).catch((e) => log('数据更新出错 ' + e.message));
   openWindow = () => {
+    // 已有客户端时再次双击也主动检查。后台检查不依赖 Edge 是否挂起。
+    checkUpdates(true);
     // 测试用：KITSUNA_NO_WINDOW=1 时不开窗口，只起服务（靠页面心跳判断何时退出）
     if (process.env.KITSUNA_NO_WINDOW) return log('不开窗口（KITSUNA_NO_WINDOW）');
     if (edge) {
@@ -197,8 +205,7 @@ async function main() {
   };
   openWindow();
 
-  // 后台检查数据更新（页面打开后会来取结果）
-  store.update().catch((e) => log('数据更新出错 ' + e.message));
+  setInterval(() => checkUpdates(), 60000).unref?.();
 
   setInterval(() => {
     if (!solving && Date.now() - lastAlive > IDLE_MS) quit('页面已关闭（长时间没有心跳）');

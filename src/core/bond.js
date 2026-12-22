@@ -8,6 +8,11 @@ export const FRONT_BONUS = 200;      // 己方前排 +20%
 export const SUPPORT_FRONT_BONUS = 40; // 助战在前排时己方全体 +4%
 export const BOND15_BONUS = 250;     // 每骑己方绊15从者给全队 +25%（夢火の導き）
 
+// form 是当前 forms 数组的下标。零费用是有效值，不能回退到从者基础费用。
+export function formCost(sv, form) {
+  return sv.forms?.[form]?.cost ?? sv.cost;
+}
+
 export function bondOf(base, pos, pct, flat) {
   const step1 = Math.floor((base * (1000 + pos)) / 1000);
   return Math.floor((step1 * (1000 + pct)) / 1000) + flat;
@@ -64,11 +69,13 @@ export function evaluateLayout(inp, layout) {
 
   // 所有生效的礼装效果：[{eff, wearer}]
   const effs = [];
-  const usedOwn = new Set();
+  const usedOwn = new Set(), usedSvts = new Set();
   let cost = 0;
   for (const m of own) {
     const sv = inp.servants[m.id];
-    cost += sv.cost;
+    if (usedSvts.has(m.id)) problems.push('同一骑从者不能放两格');
+    usedSvts.add(m.id);
+    cost += formCost(sv, m.form ?? 0);
     const [ce1, ce2] = m.ces ?? [];
     if (ce1 != null) {
       cost += inp.ceCost[ce1];
@@ -101,7 +108,9 @@ export function evaluateLayout(inp, layout) {
     }
     const earns = sv.b15 !== 1;
     const bond = earns ? bondOf(inp.base, pos, pct, flat) : 0;
+    const form = sv.forms[m.form ?? 0];
     return { id: m.id, row: m.row, pos, pct, flat, bond, earns,
+      ...(form?.cost != null && { cost: form.cost, formLabel: form.label }),
       ...(eventSelf && { eventSelf }), ...(eventParty && { eventParty }),
       ...(sv.eventParty && { providesParty: sv.eventParty }) };
   });

@@ -15,10 +15,32 @@ List<CombatAction> _actions(BattleData b, List<int> chain, List<int> crit) => [
           ..critical = crit.contains(i),
       ),
 ];
-Future<void> _strictTurn(BattleData b, List<CombatAction> actions) => runZoned(
-  () => b.playerTurn(actions),
-  zoneValues: {#kitsunaZeroFaceIncome: true},
-);
+Future<void> _strictTurn(BattleData b, List<CombatAction> actions,
+    {bool lockedIncome = false}) {
+  if (lockedIncome) return _lockedTurn(b, actions);
+  return runZoned(
+    () => b.playerTurn(actions),
+    zoneValues: {#kitsunaZeroFaceIncome: true},
+  );
+}
+
+// 五张牌已确定时，按真正打出的顺序（含 EX）回收。Laplace 的每一击记的是
+// 千分星率，逐击舍去随机部分，不把多击小数相加当成必得星。
+Future<void> _lockedTurn(BattleData b, List<CombatAction> actions) async {
+  final start = b.recorder.records.length;
+  await b.playerTurn(actions);
+  if (b.isBattleWin) return;
+  int randomPart = 0;
+  for (final a in b.recorder.records.skip(start).whereType<BattleAttackRecord>()) {
+    if (!a.attacker.isPlayer) continue;
+    for (final t in a.targets) {
+      for (final rate in t.result.stars) {
+        randomPart += rate % 1000;
+      }
+    }
+  }
+  b.criticalStars = max(0, (b.criticalStars * 1000).round() - randomPart) / 1000;
+}
 
 bool _safeClear(BattleData b, int w) =>
     b.clearedBeforeEnemyTurn &&
@@ -117,6 +139,9 @@ Future<_Hit> _checkCards(
             ]);
   final deck = PlanDeck(b, plan);
   final forced = deck.forced;
+  final colors = fixed?['lockedColors'] as List?;
+  final explicit = colors != null && colors.isNotEmpty;
+  final lockedIncome = forced != null && np.length < 3;
   final groups = deck.groups;
   final ids = groups.expand((x) => x).toList();
   final stars = b.criticalStars.floor();
@@ -155,6 +180,10 @@ Future<_Hit> _checkCards(
   ].join('、');
   int hp = 0;
   _Hit miss() => _Hit(null, [], false, hp, 0, info);
+  if (explicit && (!lockedIncome || colors.length != 3 - np.length)) {
+    info['failureDetail'] = '指定的锁卡顺序需要确定的五张手牌，且张数须与普通卡位一致。';
+    return miss();
+  }
   if (np.isEmpty && !deck.faces) {
     if(details) info['failureDetail']='本面未满足纯普通卡路线的验证条件。';
     return miss();
@@ -175,7 +204,7 @@ Future<_Hit> _checkCards(
           return _Outcome(chain, crit, prior.floor, prior.state, true);
         if(exhausted())return null;
         count();
-        await _strictTurn(b, acts);
+        await _strictTurn(b, acts, lockedIncome: lockedIncome);
         if (np.length == 2 && uncertainState()) unsafePair = true;
         if (!_safeClear(b, w)) {
           if (details && chain.length == 3 && b.waveCount == w + 1 &&
@@ -258,6 +287,9 @@ Future<_Hit> _checkCards(
             results.map((r) => r.floor[j]).reduce(min),
         ],
         if (choices != null) 'choices': choices,
+        if (lockedIncome) 'lockedIncome': true,
+        if (lockedIncome && level == 'pick')
+          'lockedColors': [for (final i in first.chain) if (i >= 0) types[i]!],
       },
     );
   }
@@ -292,7 +324,7 @@ Future<_Hit> _checkCards(
     if (left != null && left.length == 2) two = left;
   }
   final repairTwo = plan['repairMulti'] == true && two != null;
-  final repairOld = plan['repairMulti'] == true && !single && b.nonnullEnemies.length > 1;
+  final repairOld = !explicit && plan['repairMulti'] == true && !single && b.nonnullEnemies.length > 1;
   final allowed = pinned==null ? shapes : <List<int>>[
     if (!(two != null && npFirst(pinned))) pinned,
     if (repairTwo) ...shapes.where((s) => middle(s) && s.join(',') != pinned.join(',')),
@@ -315,7 +347,7 @@ Future<_Hit> _checkCards(
   for (final shape in allowed) {
     if(exhausted())return miss();
     for (final target in targets) {
-      if (shape.first < 0 && !shape.skipWhile((i) => i < 0).any((i) => i < 0)) {
+      if (!lockedIncome && shape.first < 0 && !shape.skipWhile((i) => i < 0).any((i) => i < 0)) {
         final bare = await test(target, shape.where((i) => i < 0).toList());
         if (bare != null && np.length == 3)
           return pass('np', target, [bare], shape);
@@ -389,6 +421,7 @@ Future<_Hit> _checkCards(
         }
         for (int k = 0; k < groups.length; k++) {
           if (owner != null && groups[k].first ~/ 5 != owner) continue;
+          if (explicit && types[groups[k].first] != colors[picks.length]) continue;
           final n = picks.where((i) => i == k).length;
           if (n < groups[k].length)
             await fill([...chain, groups[k][n]], [...picks, k]);
@@ -414,6 +447,41 @@ Future<_Hit> _checkCards(
       if (rejected || records.isEmpty) continue;
       final good = records.where((x) => x.hit != null).toList();
       if (good.isEmpty) continue;
+      if (lockedIncome && (explicit || !anyOnly)) {
+        // 固定手牌可以主动选颜色和顺序。同一颜色仍须覆盖每种刻印、强化差异。
+        final byColor = <String, List<_Outcome?>>{};
+        for (final r in records) {
+          (byColor[r.picks.map(label).join(',')] ??= []).add(r.hit);
+        }
+        final wins = <_Hit>[];
+        final states = <String,Set<String>>{};
+        for (final entry in byColor.entries) {
+          final first = entry.value.first;
+          if (first == null || entry.value.any((x) => x?.state != first.state)) continue;
+          final hit = pass('pick', target, entry.value.cast<_Outcome>(), shape,
+              [entry.key.split(',')]);
+          // 同一后续状态且三个 NP、星数完全相同，保留一种即可。
+          if ((states[first.state] ??= {}).add(hit.info['floor'].toString())) {
+            wins.add(hit);
+          }
+        }
+        if (wins.isEmpty) continue;
+        final waves = plan['waves'] as List;
+        if (w + 1 >= waves.length || explicit) return wins.first;
+        final need = ((waves[w + 1] as Map)['np'] as List?) ?? const [];
+        int score(_Hit hit) {
+          final floor = hit.info['floor'] as List<int>;
+          int missing = 0;
+          for (final f in need.cast<int>()) {
+            missing += max(0, ConstData.constants.fullTdPoint - floor[f]);
+          }
+          // 先补下一面出手所需的 NP，再补暴击星。排序不删路，后续失败时可回退。
+          return min(floor[3], ((plan['critAll'] ?? 42) * 1000).round() as int)
+              - missing * 1000000;
+        }
+        wins.sort((a,b) => score(b).compareTo(score(a)));
+        return wins.first.withAlternatives(wins.skip(1).toList());
+      }
       if (good.length == records.length &&
           good.every((x) => x.hit!.state == good.first.hit!.state)) {
         return pass('any', target, good.map((x) => x.hit!).toList(), shape);

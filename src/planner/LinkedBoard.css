@@ -1,0 +1,28 @@
+.linked-options {
+  margin: 12px 0;
+  padding: 6px 14px;
+  background: var(--own);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.linked-goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px),1fr)); gap: 8px; margin: 8px 0; }
+.linked-goals label { display: grid; align-content: start; gap: 4px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+.linked-goals label.selected { border-color: var(--accent); color: var(--accent); }
+.linked-goals input { accent-color: var(--accent); vertical-align: middle; }
+.linked-goals label:has(input:disabled) { cursor: default; }
+.linked-options p { margin: 6px 0; }
+.linked-options button:disabled, .linked-output button:disabled { opacity: .55; cursor: default; }
+.linked-label { color: var(--accent); margin: 6px 0; }
+.linked-tabs { align-items: center; margin: 14px 0 0; gap: 8px; }
+.linked-output .linked-front { flex-basis: 100%; margin-left: 20px; }
+.linked-output .farm-metrics { gap: 6px 22px; padding-bottom: 0; align-items: baseline; }
+.linked-output .farm-metrics strong { font-size: 20px; }
+.linked-output .farm-block > summary > .chip { margin: 0 10px; }
+.linked-output .farm-block > summary { color: var(--ink); font-weight: 500; }
+.linked-output .farm-block > summary b { color: var(--accent); }
+.linked-output .farm-slot > .row { margin: 5px 0; }
+.linked-output .farm-slot > div:last-child { margin-top: 5px; }
+.linked-output .farm-block { background: var(--card); }
+.linked-output progress { accent-color: var(--accent); height: 8px; }
+.linked-output .farm-action { font-size: 13px; }
+.linked-output .farm-list { margin-bottom: 8px; }

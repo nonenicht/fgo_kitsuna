@@ -14,7 +14,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { verified } from './verifiedBond.js';
 import { ceAtkTable } from './ceFloors.js';
-import { ceAdjustable, ceAtkAt, clampCeLv, splitS, allocate } from './refineAtk.js';
+import { ceAdjustable, ceAtkAt, clampCeLv, splitS, allocate, sOf } from './refineAtk.js';
+import { checkWithColors, hasLockIncome } from './refineCards.js';
 export { realize, splitS, allocate, sOf, fouUp } from './refineAtk.js';
 
 /** 从者 1–120 级的 ATK：atkBase + (atkMax − atkBase) × curve ÷ 1000，取整（和引擎 SvtExpData.from 一样）。返回 { 编号: [第 1 级, …] } */
@@ -99,11 +100,19 @@ export function refineModel({ entry, curves, ceCurves = {} }) {
  * 普通技能、单卡强化、HP 芙芙、纹章、宝具等级照计算基准（battleTeam）。
  */
 export function teamOf({ entry, model }, state, i = -1, override = {}) {
+  const actualTiers=!!entry.activityStages||hasLockIncome(entry);
   return [0, 1, 2].map((k) => {
     const b = entry.battleTeam[k], m = model[k];
     if (!m.own) return b;
     const st = { ...state[k], ...(k === i ? override : {}) };
-    const own = st.s != null && (k === i && override.s != null || st.lv == null) ? splitS(m, st.s) : { lv: st.lv, atkFou: st.fou, ceLv: st.ceLv };
+    let own={lv:st.lv,atkFou:st.fou,ceLv:st.ceLv};
+    if(st.s!=null && (k===i&&override.s!=null || st.lv==null)){
+      // 全程降配及锁卡回收都按实际档位核验，避免连续 ATK 在分段比较时映射到另一档。
+      if(actualTiers){
+        const a=allocate(m,st.s);
+        own={lv:a.lv,atkFou:a.fou,ceLv:a.ceLv};
+      }else own=splitS(m,st.s);
+    }
     const out = { ...b, lv: own.lv, atkFou: own.atkFou, appendLvs: st.app.map((v, j) => Math.max(v, m.appMin[j])) };
     if (ceAdjustable(m) && b.ce) out.ce = { ...b.ce, lv: clampCeLv(m, own.ceLv ?? m.ceLvMin) };
     return out;
@@ -115,30 +124,36 @@ export function discreteState(model, state) {
   return state.map((x, i) => x && { ...allocate(model[i], x.s), app: [...x.app] });
 }
 
-/** 引擎判断：技能、目标、宝具照原打法，普通卡按最弱牌规则当场判断。ask(req) → 引擎回复。同一支队伍只问一次 */
+/** 技能、目标、宝具照原打法。自动锁卡可换颜色。相同配置合并在途请求。 */
 export function makeCheck({ entry, ask, onCheck = () => {} }) {
   const v = entry.verification;
   if (!v?.fixedPlan) throw Error('这条结果缺少照搬用的打法，请重新计算');
   const plan = v.fixedPlan;
   const base = { quest: v.request.quest, mysticCode: v.request.mysticCode, options: v.request.options };
   const memo = new Map();
-  const detail = async (front) => {
-    const key = JSON.stringify(front);
-    if (memo.has(key)) return memo.get(key);
+  const replay = async (front,plan) => {
     const t0 = performance.now();
     const q = await ask({ ...base, team: front, mode: 'planCheck', plan });
     check.ms += performance.now() - t0;
     check.sims += q?.plan?.sims ?? 0;
     if (!q?.ok) throw Error(q?.error ?? q?.reason ?? '引擎没有给出结论');
     if (!q.plan?.fixedWeakHand) throw Error('请更新本机战斗引擎，需要支持照记录核对打法');
-    const ok = q.plan;
-    memo.set(key, ok);
-    onCheck(memo.size);
-    return ok;
+    onCheck(++check.requests);
+    return q.plan;
+  };
+  const detail = async (front) => {
+    const key = JSON.stringify(front);
+    if (!memo.has(key)) {
+      const pending=checkWithColors(plan,p=>replay(front,p));
+      memo.set(key,pending);
+      // 相同配置在途时合并。试算遇到预算上限不能当作已证伪，允许后续重试。
+      pending.then(r=>{if(r?.budget)memo.delete(key)},()=>memo.delete(key));
+    }
+    return memo.get(key);
   };
   const check=async front=>verified(await detail(front));
   check.detail=detail;
-  check.ms = 0; check.sims = 0; // 引擎用时（毫秒）和试打场数，排查快慢用
+  check.ms = 0; check.sims = 0; check.requests=0;
   return check;
 }
 
@@ -161,23 +176,46 @@ async function search(lo, hi, pass, width, step) {
   return hi;
 }
 
-/** 第 i 位最少要多少 S（其余照 state）。拉满也不够返回 null */
+// 击杀过早可能少回 NP。补查沿“礼装、等级、芙芙”路线分布的代表档，
+// 再在已通过的较低区间里细分。避免为每一面枚举所有等级和卡序。
+function lockPoints(m){
+  const raw=breakpoints(m),points=new Set();
+  for(const ratio of [0.25,0.5,0.75,1]){
+    if(raw.length)points.add(raw[Math.round((raw.length-1)*ratio)]);
+    points.add(sOf(m,allocate(m,m.sMin+Math.round((m.sMax-m.sMin)*ratio))));
+  }
+  return [...points].filter(s=>s>m.sMin&&s<m.sMax).sort((a,b)=>a-b);
+}
+
+/** 第 i 位最少要多少 S（其余照 state）。只返回已通过的档位，未找到返回 null。 */
 export async function needS(ctx, state, i) {
   const m = ctx.model[i];
   const at = (s) => ctx.check(teamOf(ctx, state, i, { s }));
   const [top, bottom] = await Promise.all([at(m.sMax), at(m.sMin)]);
-  if (!top) return null;
   if (bottom) return m.sMin;
   const step=ctx.step??S_STEP;
-  let best=await search(m.sMin,m.sMax,at,ctx.width??1,step);
+  const locked=hasLockIncome(ctx.entry);
+  let upper=top?m.sMax:null;
+  if(locked){
+    const prev=state[i];
+    const current=prev.lv==null?prev.s:sOf(m,prev);
+    // 已经通过的起点也许位于一段很窄的区间，必须保留。
+    const pts=[...new Set([...lockPoints(m),current])].sort((a,b)=>a-b);
+    for(const s of pts){
+      if(!Number.isFinite(s)||s<=m.sMin||s>=m.sMax)continue;
+      if(await at(s)){upper=s;break;}
+    }
+  }
+  if(upper==null)return null;
+  let best=await search(m.sMin,upper,at,ctx.width??1,step);
   // 多目标时检查更低的培养断点，不能把一次二分失败当作所有低档都不可行。
-  if(ctx.entry.verification?.fixedPlan?.fixedTurns.some(t=>t.pattern?.[0]===0&&t.pattern.some(x=>x<0))){
+  if(ctx.entry.verification?.fixedPlan?.fixedTurns?.some(t=>t.pattern?.[0]===0&&t.pattern.some(x=>x<0))){
     for(const s of breakpoints(m)){
       if(s>=best)break;
       if(await at(s)){best=s;break;}
     }
   }
-  return best;
+  return locked||ctx.entry.activityStages?sOf(m,allocate(m,best)):best;
 }
 
 /**
@@ -208,18 +246,46 @@ export async function appendNeed(ctx, state, i, j) {
 
 const copy = (state) => state.map((x) => x && { ...x, app: [...x.app] });
 
+// 满配未过时，只为有锁卡回收的队伍寻找一个可行的较低起点。先用已知通过的队伍，
+// 再试单人、全队的少量档位。多次调用的相同配置由 makeCheck 合并。
+async function lowerLockSeed(ctx,bench,own,stop,initial) {
+  const pass=trial=>{stop();return ctx.check(teamOf(ctx,trial));};
+  if(initial&&await pass(initial))return copy(initial);
+  const slots=own.filter(i=>ctx.model[i].sMax>ctx.model[i].sMin);
+  for(const i of slots){
+    const m=ctx.model[i],trial=copy(bench);
+    for(const s of [m.sMin,...lockPoints(m)]){
+      trial[i].s=s;
+      if(await pass(trial))return trial;
+    }
+  }
+  if(slots.length>1)for(const ratio of [0,0.25,0.5,0.75]){
+    const trial=copy(bench);
+    for(const i of slots){
+      const m=ctx.model[i];
+      trial[i].s=sOf(m,allocate(m,m.sMin+Math.round((m.sMax-m.sMin)*ratio)));
+    }
+    if(await pass(trial))return trial;
+  }
+  return null;
+}
+
 /**
  * 开始精细降配：哪些追加技能影响这关、两个起点、谁和谁联动。
  * 返回 { relevant: { 位: [第几个追加技能] }, starts: { atkFirst, appendFirst }（每位 { s, app }），links: [[i, j]], roles: { 位: 'attack' | 'none' } }
  */
-export async function refineStart(ctx, { onStage = () => {}, signal = null } = {}) {
+export async function refineStart(ctx, { onStage = () => {}, signal = null, initial=null } = {}) {
   const own = ctx.model.filter((m) => m.own).map((m) => m.slot);
   const stop = () => { if (signal?.aborted) throw Error('已停止'); };
-  const bench = ctx.model.map((m) => (m.own ? { s: m.sMax, app: [...m.appMax] } : null));
+  let bench = ctx.model.map((m) => (m.own ? { s: m.sMax, app: [...m.appMax] } : null));
   onStage('核对起点（计算基准）');
   if (!(await ctx.check(teamOf(ctx, bench)))) {
     const why=await ctx.check.detail?.(teamOf(ctx,bench));
-    throw Error(why?.reason??'基准配置未通过全手牌核对');
+    if(hasLockIncome(ctx.entry)){
+      onStage('检查锁卡回收，尝试较低 ATK');
+      bench=await lowerLockSeed(ctx,bench,own,stop,initial);
+      if(!bench)throw Error((why?.reason??'基准配置未通过全手牌核对')+'。补试较低 ATK 档位仍未找到可行起点。');
+    }else throw Error(why?.reason??'基准配置未通过全手牌核对');
   }
   // 1. 哪些追加技能影响这关：ATK 拉满，把它降回账号现有，照样能过就不影响。
   //    先把这一位能降的追加技能一起降回去试一次，能过就都不影响（一次顶五次）；不能过再一个一个试（同时发）
@@ -245,12 +311,12 @@ export async function refineStart(ctx, { onStage = () => {}, signal = null } = {
   // 2. 两个起点（一位一位降：后一位按前一位降好的值算，所以整套一定能过）
   onStage('先降 ATK');
   const atkFirst = copy(base);
-  for (const i of own) { stop(); atkFirst[i].s = await needS(ctx, atkFirst, i); }
+  for (const i of own) { stop(); atkFirst[i].s = await needS(ctx, atkFirst, i) ?? atkFirst[i].s; }
   for (const i of own) for (const j of relevant[i]) { stop(); atkFirst[i].app[j] = await appendNeed(ctx, atkFirst, i, j); }
   onStage('先降追加技能');
   const appendFirst = copy(base);
   for (const i of own) for (const j of relevant[i]) { stop(); appendFirst[i].app[j] = await appendNeed(ctx, appendFirst, i, j); }
-  for (const i of own) { stop(); appendFirst[i].s = await needS(ctx, appendFirst, i); }
+  for (const i of own) { stop(); appendFirst[i].s = await needS(ctx, appendFirst, i) ?? appendFirst[i].s; }
   // 3. 谁和谁联动（在“先降 ATK”的起点上试）：把一位的 ATK 拉满，看另一位比现在少 LINK_STEP 还能不能过。
   //    能过就是联动（一位多了，另一位就能少）。两个方向都试，一对两次，同时发。
   //    LINK_STEP 是 S 精度的两倍：S 最多多算 19，少 40 还能过只能是因为另一位拉满了。

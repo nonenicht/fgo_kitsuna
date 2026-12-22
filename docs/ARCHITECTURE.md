@@ -27,6 +27,36 @@
 
 2026-12-09 · review.8 后的本地源码更新。多面实战按逐面资源缺口、减冷却后的再次施放和实际引擎耗时安排换衣、重排、分层复核及新组三类工作。积压时保留新方向试跑，超时可转人工。评分只影响顺序，入榜仍要求独立验证。详见[七项调度更新与数学说明](math-review8-update.md)。
 
+## 战斗榜与活动周回联动
+
+`src/planner/useLinked.js` 读取活动输入和本轮战斗快照。选择同步时，首队出现后才启动独立的 `linked-worker.js`，避免在试伤时复制数据和加载求解器。`linked-session.js` 接收新队、保留历史、轮流发出各队核验请求。战斗搜索从不等待这些 Promise。切换活动设置重建活动线程，不复用过期证书。
+
+`linked-plan.js` 先解均值局数下界，再生成同局数排程。`linked-slots.js` 尝试改变空位分布和兑换时机。`linked-check.js` 计算实际出击配置并覆盖各段，候选通过与原战斗共用的 `solver/proofPlan.js` 检查。`linked-audit.js` 复算掉落、库存、兑换、奖励、满破和需求。`linked-run.js` 同时要求模型和实际战斗核验通过。
+
+桌面本机服务 `POST /__client/linked` 只接受同源的核验、重找与停止指令。`scripts/client/linked-engine.mjs` 管理独立低优先级引擎，按需启动、空闲释放。主搜索开始或内存不足时退让。停止或内存不足不记为战斗失败，原请求在继续时重发。战斗暂停保留已排入的活动任务，活动暂停则中止在途核验并保留已核验记录。重新启动 App 不恢复本轮联动线程。
+
+### 搜索目标和共用计算（2026-12-19）
+
+- `linkActivity` 关闭时沿用普通搜索。旧设置开着时仍为两榜联动。仅在同时开启 `activityFirst` 的可联动关卡使用活动优先。先合并锁定并证明平均掉落下的局数下界 N。活动设置与搜索使用同一份开算快照。局数未证明时暂停，不拿临时局数排名。
+- 没有从者掉落效果、库存不会变化且六格都能不用掉落礼装时，在相同 N 上尝试零加成排程并复算。若成立且普通搜索范围相同，直接沿用普通队列。单张礼装有时足以减少局数，不能凭库存张数跳过。按原前排重排后排时需要复核允许范围、持有、Cost、锁定和总羁绊，前排实际礼装、等级或突破变化时重新验证。缓存只属于一支队伍和一次计算。
+- 活动优先的独立路径复用读本、试伤、三人提名和试跑。通过基准的路线由 `verifiedBond.activityCandidates` 还原允许的助战身份和外观。跳过普通榜的羁绊上界、参考线、入榜核验和名次限制。基准路线本身没有证书，不能作通关记录。普通搜索不启动这个分支。
+- `priority.js` 只用预估的累计羁绊决定先核验哪种助战身份，尽早轮到另一排。一部分阶段通过后，若其余阶段的掉落礼装有机会放进后排，就借用这次刚核过的前排重算后排。逐格核对库存、Cost、形态和实际礼装，不增加战斗请求。多个身份可选时通常在卡住后轮换。库存不变时，若原定下次重试的前排更适合输出，且固定局数重排能让它全程覆盖、累计羁绊仍高于其他身份预估值，就提前使用这次重试。两次仍无进展则保留待核验。能推进的阶段继续核验。继续核验可重试剩余路线。首个全程可行的身份会返回，未穷举每个身份的最优值。排名只用已核验的计划。同一三人多种形态只占一个名次，其他已通过的方案仍可展开。
+- 活动规划给同一前排的多个礼装方案定价时，按空格、锁定、助战礼装与突破等重用后排求解结果。战斗引擎的 `BuffTypeIndex` 只索引数据表中每种效果属于哪些动作。每次运行仍检查当前数值、触发条件、次数、顺序、特性和血量，数据表更换后重建索引。详见 `engine/UPSTREAM.md`。
+
+两榜联动中的活动核验仍给普通搜索让路。独立的活动优先没有普通榜要保护，核验进程按正常优先级运行。内存不足时借主引擎，不再受普通联动的五分之一限额。活动优先刚遇到内存压力时，若空闲内存仅略高于独立核验启动线，跨一个内存检查周期再次达标后才切回独立核验。其间照常借用主引擎，多富余一台引擎的空间或主搜索结束就直接按原启动线判断。单引擎下，当另有核验排队、当前队还有多段未核验，或刚完成的固定打法核验未通过时，最多连续处理六份，其间给下一份请求预留 120 毫秒。末段未过也能接着换卡或调技能。末段成功且无其他排队、到期或本批完成就让回试跑。已有进展的核验可以提前。若覆盖局数不变且连续两次实际核验未过，按普通顺序排队，恢复进展后重新优先。每四次仍按到达顺序取一次，不丢弃重试。保留内存下限、单次在途请求限制和取消逻辑。
+
+### 三人组的粗筛与细算
+
+`questTeams.teamStream` 默认仍能列出所有计分行。实战队列启用 `viableOnly`，把原先在排完技能后才检查的 `ok` 条件提到排技能之前。检查用到的只有试伤、分工、队友和各件御主礼装的资源。按相同减冷却量复用技能次数，沿用各从者原有的充能累加顺序。每种分工的宝具回收、队友宝具充能及每件御主礼装的充能与增伤仍分开计算。任一礼装成立就完整评分，包含那些仍可能在细账里胜出的其他礼装。原始分工条数单独累计。没有增加新的伤害门槛。
+
+三人组仍按固定次序生成，按批提交，和战斗验证同时进行。忙闲时机改变时，实际试到队伍的顺序仍可能不同。比较两版时应同时看相同输入下的候选及评分、固定引擎请求的结果和限时榜单，不能只比第一个出解者。
+
+### 三种模式之间的试伤复用
+
+桌面版的本机服务在内存中保留最近一轮已完成试伤的结果，最多 8 MiB。只接受正在运行的主搜索子进程给出的记录。换账号、换关或版本更改就不再传入，退出 App 即释放。不会写进账号备份、断点或网页响应。
+
+`scripts/probe-reuse.mjs` 用本轮引擎、数据、关卡和场地摘要确认来源，再逐条比较发给引擎的请求。只记成功且无部分错误的 `probe` 和 `probePair`。换形态、配置、队员顺序、阈值或效果时，变化的请求仍由引擎执行。缺少摘要就走原流程。搭档选择、分工、剪枝、实战核验和活动目标每轮重新决定。不会从试伤复用中取通关结论。
+
 ## review.7 之后的多面调度
 
 （旧搜索里的多面调度已在 2026-12-11 删除，见文首。下面的读本、经验候选和礼装规则仍给新实战计算和单面本用。）
@@ -380,7 +410,7 @@ materialize：每个保留的方案展开成具体编队（具体从者 id、礼
 
 - `src/data.js`：网页版直接读 `./data/data.json`。桌面版也读 `./data/data.json`，但这个文件由本机服务给出，是自带的和自动更新下载的两份里较新的那份。页面打开后问 `/__client/update` 有没有换新，有就重新读并切换（第 20 节）。旧的 Tauri 外壳和它的缓存逻辑已删除。
 - 程序新版本：桌面版查 GitHub Releases 的最新标签，比 `package.json` 的版本新就提示下载，不自动更新。仓库名构建时由 `VITE_GITHUB_REPO` 注入。
-- `.github/workflows/pages.yml`：推送到 main、手动运行，或每小时第 13、33、53 分的定时检查发现上游有更新（`scripts/check-upstream.mjs`：比较 Chaldea `version.json` 的 `timestamp`、Atlas `/info` 日服的 `hash` 和网站上 `version.json` 记下的这两项，同时核对格式与引擎清单。上游不可用时重试并报告失败，拒绝回退）→ `npm ci` → `node scripts/fetch-engine-data.mjs .cache/engine-data`（下载完整 Chaldea 数据，生成 `manifest.json`）→ 带 `KITSUNA_DATA=.cache/engine-data` 跑 `npm run data`（网页数据和引擎数据用同一份 Chaldea 快照）→ `npm test` → `vite build` → 把 `.cache/engine-data` 复制到 `dist/data/engine` → 发布 Pages。
+- `.github/workflows/pages.yml` 在 main 推送或手动发布时重新生成。第 13、33、53 分的定时任务和约 50 分钟的补检先比较 Atlas、Chaldea 及各发布地址。具体权限、等待、兼容协议与验证见[数据更新](data-updates.md)。
 - `.github/workflows/release.yml`：推送 `v*` 标签 → Windows 上装 Node 26（生成 exe 要用 `node --build-sea`）和 Dart 3.14 → `dart pub get` → 检查标签和 `package.json` 版本一致 → 下载引擎数据、生成网页数据 → `node scripts/build-client.mjs --zip`（引擎用 dart 现编）→ zip 上传到 Releases。手动运行时只上传成构建产物。
 - **发版步骤**：改 `package.json`（和 `package-lock.json`，用 `npm version x.y.z --no-git-tag-version`）的版本号 → 在 `README.md` 的“更新记录”最上面写这一版（只写正式发布的版本，分“新功能”“修正”）→ 提交推送 → `git tag vx.y.z` → `git push origin vx.y.z`。不再需要改 `src-tauri/Cargo.toml`。
 
@@ -505,16 +535,16 @@ data/engine/                自带的引擎数据：Chaldea dist + 我们自己�
 
 ### 20.4 数据更新：`data-sync.mjs`、`data-store.mjs`
 
-两份数据都从 GitHub Pages 的 `data/` 取（`client.json` 的 `updateBase`，测试时可用 `KITSUNA_UPDATE_BASE` 改）。**网页数据和引擎数据是一对，要么一起切换，要么都不换**（SPEC 第 10 节 2026-12-07）：配对的标准是网页数据 `version.json` 里的 `chaldea.timestamp` 等于引擎数据 `manifest.json` 的 `timestamp`（GitHub Actions 同一次生成的）。`data-sync.mjs` 只负责下载和核对，不切换；`data-store.mjs` 两份都齐了才一次写入 `<本机目录>/Data/current.json`（`{ site, engine }`，`engine` 为 null 表示沿用自带的引擎数据；先写临时文件再改名）。都是先下载到 `.part-随机名` 临时目录，逐个核对，全部通过才改名成正式目录。任何一步失败都继续用原来那一对，下次启动再试。同一进程只检查一次。
+更新入口来自 `app/client.json` 的 `updateBase`。v2.0.0 使用 `data/compat/7/`，测试时可以用 `KITSUNA_UPDATE_BASE` 指向模拟站点。旧版仍读各自兼容的目录。详见[各代下载地址与补检](data-updates.md)。
 
-- **网页数据**（`data/version.json` + `data/data.json`）：`version.json` 的 `format` 必须等于客户端的 `DATA_FORMAT`（`src/dataFormat.js`），否则不切换。内容版本 `version` 和配套的 `chaldea.timestamp` 都没变就算最新（只有 Chaldea 变了也要更新，引擎数据才会跟着换）；`generatedAt` 更新才下载。下载后核对 `sha256`，再核对 `data.json` 里的 `version`、`generatedAt`、`format`、`chaldea.timestamp`。存到 `Data/site/<version>-<Chaldea 时间戳>/`。
+- **配套检查**。同一份 `version.json` 和引擎 `manifest.json` 的 Chaldea 时间戳必须相同。网页和引擎数据先下载到临时目录，核验后一次替换 `Data/current.json`。运行中的计算继续用开算时那一对。启动时才清理废弃目录。
+- **网页数据**。核对格式号、版本、生成时间、Chaldea 时间戳和 SHA-256。比较 Atlas 与 Chaldea 两个来源，任一倒退都不采用。两份清单都有两个时间戳时，真实来源变新优先于本机生成时间。
 - **引擎数据**（`data/engine/manifest.json` + 各文件）：只在新网页数据要求的 Chaldea 时间戳（`want`）和现在用的不同时才去取。网站上的引擎数据不是这一版（比如网站正在更新）就返回 `mismatch`，两份都不换。`manifest.json` 是我们自己生成的（`buildManifest`）：`{ timestamp, utc, minimalApp, files: { 文件名: { size, sha256 } } }`。不用 Chaldea 自带的 hash，因为它是按 Chaldea 自己的 JSON 写法算的，JavaScript 里复现不了。`minimalApp` 高于引擎对应的 Chaldea 版本（`engine/lib/packages/app_info.dart`，现在 2.6.2）就返回 `needApp`，两份都不换，提示下载新版客户端。sha256 和当前目录相同的文件直接复制，变了的才下载，下载后核对大小和 sha256。文件名必须是简单的 `xxx.json`，不能带路径。存到 `Data/engine/<timestamp>/`。
 - **结果状态**：`site.status` 为 `updated` 表示两份一起换好了；`held` 表示网页数据下好了但配套的引擎数据没拿到（`reason` 是引擎数据那边的状态：`needApp`、`mismatch`、`none` 或 `error`），两份都先不换；`latest`、`none`、`format`、`error`、`off` 都不换。
-- **选哪对**（`current()`）：自带的一对和下载的一对里，取网页数据 `generatedAt` 较新、而且确实配套的那一对。下载的那一对缺文件、格式不对（换了新版客户端）、引擎数据要求的程序版本太高、或者不配套，都当作没有，用自带的。
-- **页面**：`checkClientUpdate` 拿到 `site: updated` 后重新读 `data/data.json`，比当前新就切换，并提示“数据已自动更新”“引擎数据已一起更新”。`held` 时按原因提示“需要新版客户端”“引擎数据没下载成功”或“网站上的数据正在更新”，都说明这次先不换。GitHub Pages 上数据格式比本程序旧时不提示。
-- **GitHub Pages 上的数据**：由 `pages.yml` 生成（第 12 节）。每小时多次检查上游，有更新才重新生成（用户 2026-12-09）。桌面版每次打开都去取，所以上游更新后一般一小时左右、再打开一次 App 就能拿到。`data.json` 和 `version.json` 带 `format`、`chaldea`（用到的 Chaldea 版本）；`version.json` 另有 `sha256` 和 `atlas`（生成时 Atlas 日服数据的 `hash`、`timestamp`，每小时检查用）。
+- **检查时机**。本机服务负责启动、重开和持续运行的检查。成功缓存一小时，失败五分钟后重试。页面轮询取得已提交的结果。手动请求发送 `{force:true}`，经过同源检查后绕过缓存，并发检查仍合并。
+- **备用来源**。若 Pages 尚未更新、下载失败或格式不一致，客户端可用自己的生成器从公开数据重新生成。原文件、引擎和关卡数据仍要通过校验。程序版本由 GitHub Releases 单独检查。
 
-- **引擎程序本身**（Laplace 代码，编进 `kitsuna-engine.exe`）不会自动更新。新数据要求的程序版本高于本引擎时，上面的 `needApp` 让两份数据都先不换。GitHub 每天生成数据时 `scripts/check-engine-version.mjs` 会检查这件事，需要升级就开一个提醒。升级做法和本地改过的 Chaldea 文件清单见 `engine/UPSTREAM.md`，`engine/tool/upstream-diff.mjs` 核对清单是否完整。
+- **引擎程序本身**（Laplace 代码，编进 `kitsuna-engine.exe`）不会自动更新。新数据要求的程序版本高于本引擎时，上面的 `needApp` 让两份数据都先不换。GitHub 生成数据时 `scripts/check-engine-version.mjs` 会检查这件事，需要升级就开一个提醒。升级做法和本地改过的 Chaldea 文件清单见 `engine/UPSTREAM.md`，`engine/tool/upstream-diff.mjs` 核对清单是否完整。
 
 ### 20.5 打包：`scripts/build-client.mjs`
 
@@ -632,6 +662,10 @@ search.js 的 record 在主榜截断之前登记已验证方案。按布局、�
 
 ### 22.1 流程：`src/solver/practicalRun.js` 的 `runPractical`
 
+**外观与切换**（2026-12-15）。`combatForms.js` 按本机引擎数据计算外观签名，目录分片、时间戳或数据对象变化后重新建立。`formRoster.js` 给同一从者的不同开战选项分配本轮内部编号。试伤和组队使用内部编号，判断难度按实际从者计数，同人不能占多个名额。实际羁绊计算前还原编号和己方、助战的可选外观。重放、手动核验和前排礼装重配沿用上场外观。已锁定的羁绊分组被压缩后，需要把结果下标映射回图鉴。
+
+引擎 `probe` 可返回 `profile.npForms`。读本按面合并单体、全体等分工，充能和增伤只用于估计。若变身由宝具触发，`openingScripts` 尝试在更早的面腾出一个宝具位。实战搜索由当时技能、冷却和按钮决定后续形态，以引擎实际选到的宝具为准。已执行的按钮、颜色与宝具编号随打法返回。当前依然受候选、算量和时间限制，达不到试伤预期时不得直接入榜。
+
 1. 参与的从者：这个关卡的候选从者（`practicalSettings.js` 的 `questCandidates`，按分层 `servantTiers.js` 或自己选的名单），可以有账号里没有的（用加入时填的配置）。只决定前排参与作战的三人。
    后排（只拿羁绊）另按“后排范围”（`rearRange`，普通本共用一份：账号已有角色 / 全角色，再加减；或只用我选的）。计算页开算时用 `withRearRange` 把候选换成后排范围，
    范围里账号没有的记进 `rearOwned`（`searchSettings` 当作有，礼装照旧只用账号的），交给本机服务（`practical.bondSettings`），也存进结果的 `searchSettings` 给“后排可换成”“前排礼装攻击力”用。
@@ -684,3 +718,11 @@ search.js 的 record 在主榜截断之前登记已验证方案。按布局、�
 等级和芙芙在战斗里只加 ATK，所以每位只算“从者本身 ATK（等级给的 + 芙芙）最少要多少”（S）；每级的 ATK 按从者数据算（`atkCurves`，和引擎的 `SvtExpData` 一样），页面上等级 ↔ 芙芙直接换算。
 开始时：找影响这关的追加技能、两个起点（先降 ATK / 先降追加技能）、谁和谁联动（一位拉满，另一位少 40 还能不能过）。之后改追加技能、“按这个定下来”时，本机服务按页面上的选择重算还没定的几位（`mode: 'need'`），最后核对整套（`mode: 'check'`）。
 提速：S 找到 20 ATK 以内就停；按空闲内存最多开 4 个引擎，二分时同时试几个值。普通卡当场判断一套约 0.5–3 秒（宝具清不掉的面要逐张量卡，Laplace 出手后还要跑敌人回合），照抄卡约 0.2 秒。
+
+## 23. 锁卡和活动榜的精细降配
+
+`refineCards.js` 在原打法失败后才尝试重选自动锁卡。固定颜色需要核对引擎返回的实际手牌、颜色和出牌位置。中途锁卡可能改变回收，`practicalRefine.js` 保留已知可行点并补测较低档位。降配过程中使用实际可培养值，呈现的打法来自成功核验。
+
+`refineStages.js` 从活动榜完整记录提取不重叠的覆盖区间。战斗输入和打法完全相同才合并。`activityRefine.js` 先试上次失败的阶段，给每个不同的前排配置套用同一份己方培养数据，保留阶段各自的礼装和助战。每个候选都要通过全部阶段。各段分别试出的练度仅用于生成候选，不直接作为推荐。短试和深算都有范围限制。
+
+启用联动时，`linked-engine.mjs` 可在内存不足时通过 `linked-borrow.mjs` 将同关卡核验交给主搜索的进程池。每次只借一份，按引擎实际忙时节流，普通请求顺序不变。独立核验和共用核验均可单独停止。

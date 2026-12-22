@@ -122,7 +122,7 @@ export function BorrowSettings({ profile, save, data, eligible, grand, fixedCEs,
         <BuildEditor grand={grand} draft={overrides[selected] ?? {}} inherit="统一值" save={next => changeOverride(selected, next)} />
       </div>}
     </details>
-    {picking && <ServantPickerModal title="选择要单独设置的助战" servants={eligible}
+    {picking && <ServantPickerModal title="选择要单独设置的助战" servants={eligible} freeSupport
       onPick={id => { setSelected(id); if (!overrides[id]) changeOverride(id, {}); }} onClose={() => setPicking(false)} />}
     {ce != null && <CEPickerModal title={ce ? '选择助战报酬位礼装' : '选择助战普通礼装'} data={data} eventId={eventId}
       allowAuto={false} allowNone={false} onPick={id => changePool(ce, [...new Set([...(pools[ce] ?? []), id])])} onClose={() => setCE(null)} />}

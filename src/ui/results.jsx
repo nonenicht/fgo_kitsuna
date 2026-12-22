@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { evaluateLayout } from '../core/bond.js';
+import { evaluateLayout, formCost } from '../core/bond.js';
 import { Face, svtName, CEName, pct } from './common.jsx';
 import { EventBondLine } from './event-bond.jsx';
 
@@ -27,11 +27,12 @@ function Plan({ data, inp, r, rank, teapot }) {
   // 展开状态放在这里（下面的小组件每次渲染都是新函数，自己的 state 会被重置）
   const [openAlts, setOpenAlts] = useState({});
   const [openCE, setOpenCE] = useState({});
+  const swapForm = (i, id) => r.alts[i].altForms?.[id] ?? r.layout.cells[i].form ?? 0;
   const layout = {
     cells: r.layout.cells.map((c, i) => {
       const id = swaps[i];
       if (id == null || c?.kind !== 'own') return c;
-      return { ...c, id, form: r.alts[i].altForms[id] ?? c.form };
+      return { ...c, id, form: swapForm(i, id) };
     }),
   };
   const ev = evaluateLayout(inp, layout);
@@ -84,7 +85,7 @@ function Plan({ data, inp, r, rank, teapot }) {
           <Face sv={sv} size={44} />
           <div>
             <b>{svtName(sv)}</b>
-            <div class="muted small">cost {sv.cost}{inp.grandQuest && c.id === inp.grandId ? ' · 冠位' : ''}{inp.servants[c.id].b15 === 1 ? ' · 绊15（已到上限）' : inp.servants[c.id].b15 === 2 ? ' · 绊15' : ''}</div>
+            <div class="muted small">cost {formCost(inp.servants[c.id], c.form ?? 0)}{inp.grandQuest && c.id === inp.grandId ? ' · 冠位' : ''}{inp.servants[c.id].b15 === 1 ? ' · 绊15（已到上限）' : inp.servants[c.id].b15 === 2 ? ' · 绊15' : ''}</div>
           </div>
         </div>
         {sv.forms.length > 1 && <div class="form-note">形态：{form?.label}</div>}
@@ -123,7 +124,7 @@ function Plan({ data, inp, r, rank, teapot }) {
     const open = openAlts[i] ?? ids.length <= 6;
     const setOpen = (v) => setOpenAlts((o) => ({ ...o, [i]: v }));
     const all = [orig, ...ids];
-    const curCost = svById(cur).cost;
+    const curCost = formCost(inp.servants[cur], layout.cells[i].form ?? 0);
     return (
       <div class="alts small">
         <button class="link" onClick={() => setOpen(!open)}>等价从者 {ids.length} 骑{open ? '（收起）' : '（展开）'}</button>
@@ -132,13 +133,16 @@ function Plan({ data, inp, r, rank, teapot }) {
             {all.map((id) => {
               const sv = svById(id);
               const isCur = id === cur;
-              const fits = ev.cost - curCost + sv.cost <= inp.costLimit;
+              const idx = swapForm(i, id);
+              const cost = formCost(inp.servants[id], idx);
+              const label = sv.forms.some((_, k) => formCost(sv, k) !== cost) && inp.servants[id].forms[idx]?.label;
+              const fits = ev.cost - curCost + cost <= inp.costLimit;
               const taken = !isCur && used.has(id);
               return (
                 <button class={'chip' + (isCur ? ' on' : '')} disabled={!isCur && (!fits || taken)}
                   title={taken ? '已在队里' : !fits ? 'cost 超出上限' : '换上这骑'}
                   onClick={() => setSwaps((o) => { const n = { ...o }; if (id === orig) delete n[i]; else n[i] = id; return n; })}>
-                  {svtName(sv)} <span class="muted">c{sv.cost}</span>
+                  {svtName(sv)} <span class="muted">{label && label + ' · '}c{cost}</span>
                 </button>
               );
             })}

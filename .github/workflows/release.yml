@@ -69,6 +69,11 @@ jobs:
           KITSUNA_ENGINE: .cache/no-prebuilt-engine.exe # 不存在，打包脚本会用 dart 现编
           DART: dart
           VITE_GITHUB_REPO: ${{ github.repository }}
+      - name: 构建旧版数据兼容补丁（仅更新地址）
+        shell: pwsh
+        run: |
+          ./scripts/build-data-patch.ps1
+          ./scripts/test-data-patch.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: fgo-kitsuna-windows

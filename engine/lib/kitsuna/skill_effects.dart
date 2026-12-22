@@ -89,3 +89,30 @@ List<NiceFunction> moveFunctions(BaseSkill skill, int level, {int? owner, int? t
   if (choice != null) for (final v in vs) if (v.key == 'option:$choice') return v.functions;
   return [for (final v in vs) ...v.functions];
 }
+
+/// 依赖技能的形态、宝具版本切换，和单纯改普通卡色的效果分开。
+bool changesBattleForm(Iterable<NiceFunction> functions) => functions.any((f) =>
+    !f.isEnemyOnlyFunc && !f.funcTargetType.isEnemy &&
+    (f.funcType == FuncType.transformServant || f.buffs.any((b) => b.type.isTdTypeChange)));
+
+// 同一轮会反复跑固定战斗输入。只缓存技能数据，与编成、战斗和剩余冷却无关。
+final _formSlots = Expando<Map<int, bool>>();
+bool hasFormSkill(BaseSkill skill, int level) =>
+    (_formSlots[skill] ??= {})[level] ??= changesBattleForm(anySkillFunctions(skill, level));
+
+/// 按当前技能的按钮与当前基础宝具列选择。按钮从 0 开始，宝具按钮索引不保证与卡色相同。
+/// 这里只排除数据里明确不存在的类型，条件在实际施放时由 Laplace 再查。
+Iterable<({int? choice, int? tdChoice})> changeOptions(BaseSkill skill, int level, NiceTd? td) sync* {
+  for (final variant in skillVariants(skill, level)) {
+    final choice = variant.key.startsWith('option:') ? int.parse(variant.key.substring(7)) : null;
+    if (variant.functions.any((f) => f.buffs.any((b) => b.type == BuffType.tdTypeChange))) {
+      final catalog = td?.script?.tdTypeChangeIDs ?? const <int>[];
+      final excluded = td?.script?.excludeTdChangeTypes ?? const <int>[];
+      for (final color in [1, 2, 3]) {
+        if (color <= catalog.length && !excluded.contains(color)) yield (choice: choice, tdChoice: color);
+      }
+    } else {
+      yield (choice: choice, tdChoice: null);
+    }
+  }
+}

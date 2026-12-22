@@ -1,10 +1,9 @@
 # 从 Atlas Academy / Chaldea 重新生成数据，并把网页版发布到 GitHub Pages。
-# 每小时安排三次轻量检查，降低单次调度延迟或跳过的影响。
-# 定时运行时先比较上游和网站上的版本，没有更新就不生成、不发布；推送 main 和手动运行时照常生成。
-# 网页版和桌面版都从这里取最新数据：
-#   data/data.json、version.json   网页数据
-#   data/engine/                   引擎数据（和网页数据用的是同一份 Chaldea 数据，桌面版的战斗引擎用）
+# 保留定时、推送和手动入口。独立的等待任务只负责唤醒同一工作流，等待不占用 Pages 发布组。
+# 原仓库的 kitsuna-data-recheck 环境等待 50 分钟。仓库变量 KITSUNA_DISABLE_RECHECK=true 可以停补检。
+# 其他仓库仍可直接使用定时检查，无须创建环境。data/ 为历史入口，其他版本使用 data/compat/<格式号>/。
 name: 数据更新 + 发布网页版
+run-name: ${{ inputs.delayed && 'Kitsuna 数据等待补检' || (inputs.check_only && 'Kitsuna 数据补检' || '数据更新 + 发布网页版') }}
 
 on:
   push:
@@ -13,6 +12,10 @@ on:
     - cron: '13,33,53 * * * *'
   workflow_dispatch:
     inputs:
+      delayed:
+        description: '内部补检，先经过环境等待再唤醒 main 上的检查'
+        type: boolean
+        default: false
       check_only:
         description: '按定时任务检查，仅在数据变化时发布'
         type: boolean
@@ -25,11 +28,57 @@ permissions:
   issues: write # 引擎需要升级时开提醒（scripts/check-engine-version.mjs）
 
 concurrency:
-  group: pages
+  group: ${{ inputs.delayed && 'kitsuna-data-clock' || 'pages' }}
   cancel-in-progress: false
 
 jobs:
+  timer:
+    if: inputs.delayed && github.repository == 'nonenicht/fgo_kitsuna' && github.ref == 'refs/heads/main' && vars.KITSUNA_DISABLE_RECHECK != 'true'
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: kitsuna-data-recheck
+      deployment: false
+    steps:
+      - name: 等待结束后由当前 main 检查上游
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          start=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          elapsed=$(( $(date -u +%s) - $(date -u -d "$start" +%s) ))
+          if (( elapsed < 2940 )); then
+            echo "::error::等待不足 49 分钟，停止接力。请检查 kitsuna-data-recheck 环境的等待规则。"
+            exit 1
+          fi
+          echo "已等待 $elapsed 秒"
+          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main -f check_only=true
+
+  reserve:
+    if: "!inputs.delayed && github.repository == 'nonenicht/fgo_kitsuna' && github.ref == 'refs/heads/main' && vars.KITSUNA_DISABLE_RECHECK != 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: 保留一个补检等待，已有等待时不重复创建
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?event=workflow_dispatch&branch=main&per_page=50")
+          pending=$(jq '[.workflow_runs[] | select(.display_title == "Kitsuna 数据等待补检" and .status != "completed")
+            | select(.status != "in_progress" or (now - (.created_at | fromdateiso8601) < 2700))] | length' <<<"$runs")
+          if (( pending == 0 )); then
+            gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main -f delayed=true -f check_only=true
+          else
+            echo "已有补检在等待"
+          fi
+
   check:
+    if: "!inputs.delayed"
     runs-on: ubuntu-latest
     outputs:
       changed: ${{ steps.gate.outputs.changed }}
@@ -64,18 +113,21 @@ jobs:
         run: node scripts/check-engine-version.mjs .cache/engine-data
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: 生成网页数据（用同一份 Chaldea 数据）
-        run: npm run data
+      - name: 生成网页和周回数据（掉落样本、商店、点数、礼装和从者加成）
+        run: npm run data -- --compat
         env:
           KITSUNA_DATA: .cache/engine-data
+      - name: 核对本轮周回数据和引擎分片
+        run: node scripts/check-planner-data.mjs .cache/engine-data public/data/data.json
       - name: 对拍测试
         run: npm test
       - name: 构建网页
         run: npm run build
         env:
+          VITE_KITSUNA_PAGES: "1"
           VITE_GITHUB_REPO: ${{ github.repository }}
-      - name: 放进引擎数据
-        run: cp -r .cache/engine-data dist/data/engine
+      - name: 核对各代客户端的兼容数据，并放入同一批引擎分片
+        run: node scripts/pages-data.mjs
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

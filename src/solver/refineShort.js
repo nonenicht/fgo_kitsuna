@@ -1,6 +1,7 @@
 import {quickProof,rowCost} from './refineCodes.js';
 import {discreteState,teamOf} from './practicalRefine.js';
-import {fixedPlan,hintPlanOf,verified} from './verifiedBond.js';
+import {hintPlanOf,verified} from './verifiedBond.js';
+import {checkWithColors,refinedPlan,hasLockIncome} from './refineCards.js';
 import {sOf} from './refineAtk.js';
 
 const slots=[0,1,2];
@@ -33,7 +34,7 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
     const mysticCode={id:code.id,name:code.name,level:code.level};
     let furthest=-1;
     const tried=new Map();
-    async function replay(team,plan) {
+    async function fixed(team,plan) {
       signal?.throwIfAborted();
       const key=JSON.stringify([team,plan]);
       if(tried.has(key))return tried.get(key);
@@ -43,6 +44,7 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
       if(!q.plan?.budget)tried.set(key,q.plan);
       return q.plan;
     }
+    const replay=(team,plan)=>checkWithColors(plan,p=>fixed(team,p),base);
     function note(q) {
       if(q?.reason && q.failAt>=furthest){furthest=q.failAt;info.reason=q.reason;}
       return q;
@@ -50,7 +52,8 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
     const seed=await quickProof(base,code,code.id===request.mysticCode?.id,
       async p=>replay(entry.battleTeam.slice(0,3),p));
     // A failed ceiling probe does not rule out a working account-floor replay.
-    const plan=seed?{...fixedPlan(seed,slots,slots,base.critAll),critFocus:base.critFocus,flexTarget:true}
+    const income=hasLockIncome(entry);
+    const plan=seed?{...refinedPlan(seed,base),flexTarget:true}
       :{...base,flexTarget:true,fixedTurns:base.fixedTurns.map(t=>({...t,skills:t.skills.filter(a=>a.mc==null)}))};
     const low=teamOf({entry,model},floor);
     const fail=note(await replay(low,plan));
@@ -58,7 +61,7 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
       const state=actual.map((x,i)=>x&&({s:sOf(model[i],x),app:x.app}));
       const cost=rowCost(model,state,actual);
       rows.push({model,actual,...cost,mode:'atkFirst',starts:{atkFirst:state,appendFirst:state},mysticCode,
-        plan:{...fixedPlan(proof,slots,slots,base.critAll),critFocus:base.critFocus},hint:hintPlanOf(proof,slots,slots)});
+        plan:refinedPlan(proof,base),hint:hintPlanOf(proof,slots,slots)});
       info.atkFirst=info.appendFirst={attack:cost.attack,extra:cost.extra};
       info.status=cost.attack===0?'已验证 · 账号 ATK':'已验证 · 需提高 ATK';
       frame(code.name,true);
@@ -78,6 +81,13 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
     }
     if(verified(fail)){save(fail,floor);return;}
     const pending=[[plan,fail]];
+    // 满配提前击杀导致少回 NP 时，低档仍须能够使用原来的御主技能。
+    const keepOriginal=!seed&&income&&code.id===request.mysticCode?.id;
+    if(keepOriginal){
+      const original=note(await replay(low,base));
+      if(verified(original)){save(original,floor);return;}
+      pending.push([base,original]);
+    }
     const w=fail?.failAt,gap=gapOf(fail),turn=plan.fixedTurns[w];
     if(turn){
       const used=new Set(plan.fixedTurns.flatMap(t=>t.skills.map(a=>a.mc)));
@@ -112,9 +122,11 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
       const candidates=[...pending].sort((a,b)=>(b[1]?.failAt??0)-(a[1]?.failAt??0));
       let best=null;
       const seen=new Set();
-      for(const [p,q] of candidates.slice(0,3)){
+      const shortlist=candidates.filter(([p])=>p!==base).slice(0,3);
+      if(keepOriginal)shortlist.push(pending[1]);
+      for(const [p,q] of shortlist){
         const attackers=p.waves[q?.failAt]?.np??[];
-        for(const portion of [0,0.25,0.5,1]){
+        for(const portion of income?[0,0.25,0.5,0.75,1]:[0,0.25,0.5,1]){
           for(const group of portion===0||!attackers.length?[slots]:[attackers,slots]){
             const state=model.map((m,i)=>m.own?{s:m.sMin+Math.ceil((m.sMax-m.sMin)*(group.includes(i)?portion:0)),app:[...m.appMax]}:null);
             const actual=discreteState(model,state);

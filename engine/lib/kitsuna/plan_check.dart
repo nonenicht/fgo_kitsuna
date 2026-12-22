@@ -8,7 +8,7 @@ import 'package:chaldea/app/battle/models/battle.dart';
 import 'package:chaldea/models/models.dart';
 import 'package:chaldea/app/battle/utils/battle_logger.dart';
 import 'skill_effects.dart';
-import 'verifier.dart' show PlanDeck;
+import 'verifier.dart' show PlanDeck, activateSelectedSkill;
 part 'plan_cards.dart';
 
 class _Card {
@@ -21,10 +21,20 @@ class _Card {
 class _Skill {
   final int? svt;
   final int index;
-  const _Skill(this.svt, this.index);
+  final int? choice, tdChoice;
+  int? skillId;
+  bool? targeted, cut;
+  _Skill(this.svt, this.index, {this.choice, this.tdChoice});
   bool same(_Skill o) => svt == o.svt && index == o.index;
-  Map<String, dynamic> move(int target) =>
-      svt == null ? {'mc': index, 'target': target} : {'svt': svt, 'skill': index, 'target': target};
+  Map<String, dynamic> move(int target) => {
+    if (svt == null) 'mc': index else ...{'svt': svt, 'skill': index},
+    'target': target,
+    if (choice != null) 'choice': choice,
+    if (tdChoice != null) 'tdChoice': tdChoice,
+    if (skillId != null) 'skillId': skillId,
+    if (targeted != null) '_targeted': targeted,
+    if (cut != null) '_cut': cut,
+  };
 }
 
 class _Charge {
@@ -48,7 +58,11 @@ class _Hit {
   final int left; // 只放宝具后剩下的血量合计
   final int cardCap; // 量过的指令卡里最强的几张的伤害合计（没量是 0）
   final Map<String, dynamic> info;
-  const _Hit(this.level, this.cards, this.crit, this.left, this.cardCap, this.info);
+  final List<_Hit> alternatives;
+  const _Hit(this.level, this.cards, this.crit, this.left, this.cardCap, this.info,
+      [this.alternatives = const []]);
+  _Hit withAlternatives(List<_Hit> rest) =>
+      rest.isEmpty ? this : _Hit(level, cards, crit, left, cardCap, info, rest);
 }
 
 // 技能数据里带着“敌人使用时才生效”的效果（isEnemyOnlyFunc），我方开技能时不会发生，判断时都不看。
@@ -285,6 +299,7 @@ Map<String,dynamic> _fixedTurnOf(Map t){
   final cards=(attack['cards'] as List).cast<Map>();
   return {
     'target':attack['target'],
+    if(t['lockedColors']!=null)'lockedColors':t['lockedColors'],
     'skillTarget':t['skillTarget']??attack['target'],
     'pattern':[for(final c in cards)c['np']==true?-1-(c['svt'] as int):0,for(int i=cards.length;i<3;i++)0],
     'skills':[for(final m in (t['skills'] as List))Map<String,dynamic>.from(m as Map)],
@@ -292,7 +307,7 @@ Map<String,dynamic> _fixedTurnOf(Map t){
 }
 // 前 upTo+1 面的打法（不含代表出牌）。完整证明只看这些，所以同一前缀判不过，后面怎么打都判不过。
 String _routeKey(List turns,int upTo){
-  List keyOf(Map t){final f=_fixedTurnOf(t);return [f['skills'],f['target'],f['skillTarget'],f['pattern']];}
+  List keyOf(Map t){final f=_fixedTurnOf(t);return [f['skills'],f['target'],f['skillTarget'],f['pattern'],if(f['lockedColors']!=null) f['lockedColors']];}
   return jsonEncode([for(int i=0;i<=upTo&&i<turns.length;i++)keyOf(turns[i] as Map)]);
 }
 Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
@@ -369,14 +384,31 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   void reused(int n){
     if(counts!=null)counts['shared']=(counts['shared']??0)+n;
   }
-  Future<void> fire(_Skill s, int target) async {
-    if(memoHits!=null)path+=';s${s.svt}/${s.index}/$target/${battle.enemyTargetIndex}';
+  // 变身会改变同一槽位的技能。记录施放当时的技能与目标，不能在整面打完后反查。
+  final formTeam = battle.nonnullPlayers.any((a) {
+    final td = a.getCurrentNP();
+    return (td != null && (changesBattleForm(td.functions) || td.script?.tdChangeByBattlePoint?.isNotEmpty == true)) ||
+      a.skillInfoList.any((i) => i.skill != null && hasFormSkill(i.skill!, i.skillLv));
+  });
+  Future<bool> fire(_Skill s, int target) async {
+    if(memoHits!=null)path+=';s${s.svt}/${s.index}/$target/${battle.enemyTargetIndex}/${s.choice}/${s.tdChoice}';
+    if (formTeam && s.svt != null) {
+      s.skillId = info(s)?.skill?.id;
+      if (s.skillId != null) {
+        s.targeted = needsTarget(s);
+        s.cut = traits(s).cut;
+      }
+    }
     battle.playerTargetIndex = target;
+    if (s.choice != null || s.tdChoice != null) {
+      return activateSelectedSkill(battle, s.svt, s.index, choice: s.choice, tdChoice: s.tdChoice);
+    }
     if (s.svt == null) {
       await battle.activateMysticCodeSkill(s.index);
     } else {
       await battle.activateSvtSkill(s.svt!, s.index);
     }
+    return true;
   }
   // 试一下再退回。Laplace 每个动作都会自己压快照，所以要弹回到保存前的深度。
   Future<T> trial<T>(Future<T> Function() f) async {
@@ -388,6 +420,19 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     } finally {
       path=savedPath;
       while (battle.snapshots.length > depth) battle.popSnapshot();
+    }
+  }
+  // 仅用于选敌、构造牌后直接出手的试算，不得开技能或改动其他战斗字段。
+  // playerTurn 调用 recordError(save:true)，在出手前已保存一次完整快照。
+  // 出手前的选敌单独还原，校验未通过或动作取消时也要执行。
+  Future<T> turnTrial<T>(Future<T> Function() f) async {
+    final depth = battle.snapshots.length;
+    final target = battle.enemyTargetIndex;
+    try {
+      return await f();
+    } finally {
+      while (battle.snapshots.length > depth) battle.popSnapshot();
+      battle.enemyTargetIndex = target;
     }
   }
   // 走一条路：走通就留下，走不通就退回到走之前（战斗状态、这一面开过的技能、后面各面的记录）。
@@ -440,7 +485,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     final out = <String, dynamic>{};
     bool cleared() => battle.isBattleWin || battle.waveCount > w + 1;
     if(over() || nps.isEmpty && !PlanDeck(battle,plan).faces)return const _Hit(null,[],false,0,0,{});
-    final left = await trial(() async {
+    final left = await turnTrial(() async {
       if(nps.isNotEmpty)await battle.playerTurn(npActions(nps));
       return cleared() ? null : [for (final e in battle.nonnullEnemies) {'name': e.lBattleName, 'hp': e.hp, 'at': e.fieldIndex}];
     });
@@ -467,7 +512,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       for (final type in types.toSet()) {
         if(over())return _Hit(null,[],false,hp,0,out);
         final idx = types.indexOf(type);
-        final dmg = await trial(() async {
+        final dmg = await turnTrial(() async {
           final start = battle.recorder.records.length;
           await battle.playerTurn([...npActions(nps), play(_Card(k, idx, type, 0), crit)]);
           played['$k/$idx'] = cleared();
@@ -495,7 +540,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         tally('重复出卡复用');
         return played[key]!;
       }
-      final ok = await trial(() async {
+      final ok = await turnTrial(() async {
         await battle.playerTurn([...npActions(nps), for (final c in cs) play(c, crit)]);
         return cleared();
       });
@@ -511,7 +556,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     final aims = !twoLeft ? const <int>[]
         : left.any((e) => e['at'] == aimed) ? [aimed] : [for (final e in left) e['at'] as int];
     Future<bool> mid(List<_Card> cs, int t) async {
-      final ok = await trial(() async {
+      final ok = await turnTrial(() async {
         battle.enemyTargetIndex = t;
         await battle.playerTurn([play(cs[0], crit), ...npActions(nps), play(cs[1], crit)]);
         return cleared();
@@ -575,9 +620,9 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   }
 
   Future<_Hit> assessRaw(int w,List<int> nps,{bool forceCrit=false,int? cap,void Function()? onCompletePairMiss}) =>
-    proposal || forceCrit
+    forceCrit || (proposal && battle.restrictedDeck?.length != 5)
         ? scoutCards(w,nps,forceCrit:forceCrit,cap:cap)
-        : _checkCards(battle,w,nps,plan,trial,()=>sims++,over,onCompletePairMiss:onCompletePairMiss);
+        : _checkCards(battle,w,nps,plan,turnTrial,()=>sims++,over,onCompletePairMiss:onCompletePairMiss);
 
   Future<_Hit> assess(int w, List<int> nps, {bool forceCrit = false, int? cap,void Function()? onCompletePairMiss}) async {
     final key='$path;w$w/${battle.enemyTargetIndex}/$nps/$forceCrit/$cap';
@@ -604,9 +649,9 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     for(final m in used.cast<Map>()){
       final s=_Skill(m['svt'] as int?,(m['skill']??m['mc']) as int);
       final skill=info(s)?.skill;
-      final needs=skill==null || (s.svt!=null && branchesOnSelfTarget(skill)) || needsTarget(s);
+      final needs=m['_targeted'] ?? (skill==null || (s.svt!=null && branchesOnSelfTarget(skill)) || needsTarget(s));
       proofSkills.add({
-        for(final k in const ['svt','skill','mc']) if(m[k]!=null) k:m[k],
+        for(final k in const ['svt','skill','mc','choice','tdChoice']) if(m[k]!=null) k:m[k],
         if(needs&&m['target']!=null)'target':m['target'],
       });
     }
@@ -618,7 +663,11 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     ];
     final criticalIds=(hit.info['criticalIds'] as List<int>?) ??
         (hit.crit ? chain.where((i)=>i>=0).toList() : <int>[]);
-    await _strictTurn(battle,_actions(battle,chain,criticalIds));
+    final actions = _actions(battle,chain,criticalIds);
+    final npInfo = formTeam ? {for (final f in nps) f: {
+      'td':ally(f)?.getCurrentNP()?.id, 'color':ally(f)?.getCurrentNP()?.svt.card,
+    }} : null;
+    await _strictTurn(battle,actions,lockedIncome:hit.info['lockedIncome']==true);
     sims++;
     tally('w${w + 1} 真打');
     if (!_safeClear(battle,w)) return false;
@@ -633,15 +682,16 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     }
     final rec = <String, dynamic>{
       'skillTarget':skillTarget,'proofSkills':proofSkills,
+      if (hit.info['lockedColors'] != null) 'lockedColors':hit.info['lockedColors'],
       if(proposal)'cuts':[for(int j=0;j<used.length;j++)
-        if(traits(_Skill(used[j]['svt'] as int?,(used[j]['skill']??used[j]['mc']) as int)).cut) j],
+        if(used[j]['_cut'] ?? traits(_Skill(used[j]['svt'] as int?,(used[j]['skill']??used[j]['mc']) as int)).cut) j],
       'skills': [
-        for (final s in used) {for (final k in const ['svt', 'skill', 'mc', 'target']) if (s[k] != null) k: s[k]},
+        for (final s in used) {for (final k in const ['svt', 'skill', 'mc', 'target', 'choice', 'tdChoice', 'skillId']) if (s[k] != null) k: s[k]},
       ],
       'attack': {
         'target': target,
         'cards': [
-          for(final id in chain) if(id<0){'svt':-id-1,'np':true} else
+          for(final id in chain) if(id<0){'svt':-id-1,'np':true,...?npInfo?[-id-1]} else
             {'svt':id~/5,'card':id%5,if(criticalIds.contains(id))'critical':true},
         ],
       },
@@ -657,7 +707,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return false;
     }
     turns.add(rec);
-    for (final k in const ['left', 'stars', 'crit', 'cardKinds', 'bestHand', 'weakest', 'pick', 'noCards']) row.remove(k);
+    for (final k in const ['left', 'stars', 'crit', 'cardKinds', 'bestHand', 'weakest', 'pick', 'noCards', 'lockedColors', 'lockedIncome', 'choices']) row.remove(k);
     row.addAll(hit.info);
     row['cards'] = [for (final c in hit.cards) c.toJson()];
     row['level'] = hit.level;
@@ -754,6 +804,13 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       used.add({...s.move(m['target'] as int), 'for': 'invest'});
     }
     if (w == last) return lastWave(w, used, row, target);
+    // 变身会沿用同槽的冷却。先试不把旧技能当成“反正可持续”而提前耗掉。
+    // 如果当面确实需要，strike 仍能按伤害缺口补开，并保留原先的整套开法。
+    if (formTeam && nps.any((f) => ally(f)?.getCurrentNP()?.functions.any(
+        (fx) => fx.funcType == FuncType.transformServant && !fx.isEnemyOnlyFunc) == true)) {
+      if (await branch(used, () => strike(w, used, row, target))) return true;
+      if (over()) return false;
+    }
     // 能一直持续到最后一面的全队或自身加成：第一时间开。带触发类、延迟类效果的，开和不开各试一次（先试开）
     final sure = <_Skill>[], maybe = <_Skill>[];
     for (final s in skills()) {
@@ -1123,25 +1180,62 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return false;
     }
     // “多开可能更差”的技能：开和不开都试。最后一面先试全开，前面的面先试不开。
-    final risky = skills().where((s) => traits(s).risky).take(3).toList();
+    final candidates = skills().where((s) => traits(s).risky);
+    final risky = candidates.take(3).toList();
+    if (formTeam) {
+      for (final s in candidates.skip(3)) {
+        if (changesBattleForm(effects(s))) risky.add(s);
+      }
+    }
     final full = (1 << risky.length) - 1;
+    int first = w == last ? full : 0;
+    if (formTeam) {
+      // 手上的宝具明显不对口时先试切换，避免用单体宝具的补刀证明耗尽本轮额度。
+      // 合适的形态先保留。只是排序，未切换、反向切换和以后再切换的分支仍在。
+      final want = battle.nonnullEnemies.length > 1 ? TdEffectFlag.attackEnemyAll : TdEffectFlag.attackEnemyOne;
+      for (int i = 0; i < risky.length; i++) {
+        final s = risky[i];
+        if (s.svt == null || !changesBattleForm(effects(s))) continue;
+        if (nps.contains(s.svt) && ally(s.svt!)?.getCurrentNP()?.damageType != want) {
+          first |= 1 << i;
+        } else {
+          first &= ~(1 << i);
+        }
+      }
+    }
     final masks = <int>[
-      if (w == last) full else 0,
-      for (int m = 0; m <= full; m++)
-        if (m != (w == last ? full : 0)) m,
+      first,
+      for (int m = 0; m <= full; m++) if (m != first) m,
     ];
+    // 只为能改变形态的技能分支。面与面之间没有预设切换时机，按当前技能和宝具重新列按钮。
+    Future<bool> press(int mask, int from) async {
+      for (int i = from; i < risky.length; i++) {
+        final s = risky[i];
+        if (mask & (1 << i) == 0 || !usable(s)) continue;
+        final t = nps.last;
+        if (formTeam && s.svt != null && changesBattleForm(effects(s))) {
+          final k = info(s)!;
+          final options = changeOptions(k.skill!, k.skillLv, ally(s.svt!)?.getBaseTD()).toSet();
+          for (final option in options) {
+            if (over()) break;
+            final selected = _Skill(s.svt,s.index,choice:option.choice,tdChoice:option.tdChoice);
+            final ok = await branch(used, () async {
+              if (!await fire(selected, t)) return false;
+              used.add({...selected.move(t), 'for':'risky'});
+              return press(mask, i+1);
+            });
+            if (ok) return true;
+          }
+          return false;
+        }
+        await fire(s, t);
+        used.add({...s.move(t), 'for': 'risky'});
+      }
+      return energy(w, 0, used, row, () => afterEnergy(w, used, row, target));
+    }
     for (final m in masks) {
       if (over()) break;
-      final ok = await branch(used, () async {
-        for (int i = 0; i < risky.length; i++) {
-          if (m & (1 << i) == 0 || !usable(risky[i])) continue;
-          final t = nps.last;
-          await fire(risky[i], t);
-          used.add({...risky[i].move(t), 'for': 'risky'});
-        }
-        return energy(w, 0, used, row, () => afterEnergy(w, used, row, target));
-      });
-      if (ok) return true;
+      if (await branch(used, () => press(m, 0))) return true;
     }
     // 不在主搜索里补试“先开出手者的技能再减冷却”：每个后面的出手者都要整面重搜，失败路径上成倍拖慢。
     // 技能先后交给精细降配的御主礼装比较（用户 2026-12-11）。
@@ -1230,6 +1324,11 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   String? boundWhy; // 上限没判的原因
   Future<bool?> bound(int bw) async {
     if (waves[bw].isEmpty) return null;
+    // 固定宝具版本的估计不能排除切换后清场的打法。
+    if (formTeam) {
+      boundWhy = '技能会切换战斗形态或宝具，改由实战判定';
+      return null;
+    }
     final sticky = <_Skill>[], risky = <_Skill>[], always = <_Skill>[];
     for (final s in every()) {
       if (info(s)?.skill == null) continue;
@@ -1346,7 +1445,8 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     if (fixed.length != waves.length || fixed.isEmpty || force) return false;
     // 记录里带了指令卡就是“完全照搬”，不管后面在哪一步判不过，结果里都标出来
     fixedCards = fixed.any((x) => (x as Map)['cards'] != null);
-    for (int w = 0; w < fixed.length; w++) {
+    Future<bool> advance(int w) async {
+      if (w == fixed.length) return battle.isBattleWin;
       if (battle.isBattleWin || battle.waveCount != w+1) return false;
       final step = fixed[w] as Map;
       final target = step['target'] as int;
@@ -1361,13 +1461,21 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       }
       for (final raw in step['skills'] as List) {
         final m=Map<String,dynamic>.from(raw as Map);
-        final s=_Skill(m['svt'] as int?,(m['skill']??m['mc']) as int);
+        final s=_Skill(m['svt'] as int?,(m['skill']??m['mc']) as int,
+          choice:m['choice'] as int?,tdChoice:m['tdChoice'] as int?);
         final t=m['target'] as int;
         if (!usable(s) || ally(t)==null) {
           note(w,'state','第 ${w+1} 面 ${s.svt==null?'御主':'第 ${s.svt!+1} 位'} 技能 ${s.index+1} 不可用，剩余 CD ${info(s)?.chargeTurn}');
           return false;
         }
-        await fire(s,t);
+        final current = info(s)!;
+        if (m['skillId'] != null && m['skillId'] != current.skill?.id ||
+            (current.skillScript?.SelectAddInfo?.isNotEmpty == true && s.choice == null) ||
+            (effects(s).any((f) => f.buffs.any((b) => b.type == BuffType.tdTypeChange)) && s.tdChoice == null) ||
+            !await fire(s,t)) {
+          note(w,'state','第 ${w+1} 面技能 ${s.index+1} 的战斗形态或选项不匹配，请确认当前技能和宝具选择');
+          return false;
+        }
         used.add(s.move(t));
       }
       final nps=waves[w];
@@ -1390,7 +1498,11 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       }
       final input=plan['_actualInput'];
       final key=input==null?null:jsonEncode([input,plan['manualDetails']==true,plan['critAll'],plan['critFocus'],plan['flexTarget'],plan['repairMulti'],
-        waves.take(w+1).toList(),fixed.take(w+1).toList()]);
+        waves.take(w+1).toList(),fixed.take(w+1).toList(),
+        // 先前的锁卡选色会改变这里的 NP、星数及状态；当前面按下一面需求排序。
+        for (final t in turns) if (t['lockedColors'] != null) t['lockedColors'],
+        if (battle.restrictedDeck?.length == 5 && w+1 < waves.length) waves[w+1],
+      ]);
       final cached=key==null?null:_fixedPrefix[key];
       final pairKey=cached==null && nps.length==2 && !spent && sims<maxSims
           ? _pairMissScope(battle,plan,waves,fixed,w,turns) : null;
@@ -1420,12 +1532,21 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         note(w,'damage',detail!=null ? '第 ${w+1} 面：$detail' : '第 ${w+1} 面未证明全部手牌可清场（目标、伤害或跨面状态）');
         return false;
       }
-      if (!await commit(w,nps,hit,used,row,step['skillTarget']??target)) {
-        note(w, 'damage', '第 ${w + 1} 面照记录打完还有敌人', who: nps.firstOrNull);
-        return false;
+      Future<bool> follow(_Hit option) async {
+        if (!await commit(w,nps,option,used,row,step['skillTarget']??target)) {
+          note(w, 'damage', '第 ${w + 1} 面照记录打完还有敌人', who: nps.firstOrNull);
+          return false;
+        }
+        return advance(w + 1);
       }
+      if (hit.alternatives.isEmpty) return follow(hit);
+      for (final option in [hit, ...hit.alternatives]) {
+        if (over()) return false;
+        if (await branch(used, () => follow(option))) return true;
+      }
+      return false;
     }
-    return battle.isBattleWin;
+    return advance(0);
   }
 
   final fixed=plan['fixedTurns'] as List?;
@@ -1440,6 +1561,14 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     }
   }
   final shown = solved ? rows : failRows;
+  if (formTeam) {
+    for (final row in shown) {
+      for (final skill in (row['skills'] as List?)?.whereType<Map>() ?? const <Map>[]) {
+        skill.remove('_targeted');
+        skill.remove('_cut');
+      }
+    }
+  }
   final String reason = solved
       ? (shortNote ?? '三面打完战斗没有结束')
       : (fail ?? (spent ? '试算次数用完，没有找到打法' : '三面打完战斗没有结束'));
@@ -1596,7 +1725,7 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
     final later = <int>{for (int x = w + 1; x <= last; x++) ...waves[x]};
     void add(int? svt, int j, BaseSkill skill, int lv) {
       final fs = anySkillFunctions(skill, lv);
-      if (fs.any((f) => f.funcType == FuncType.replaceMember)) return;
+      if (fs.any((f) => f.funcType == FuncType.replaceMember) || changesBattleForm(fs)) return;
       final cut = _cuts(fs), charge = _charges(fs) && !_partyCharge(fs);
       if (!cut && !charge) return;
       final t = _traitsOf(fs);

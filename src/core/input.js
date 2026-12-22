@@ -1,5 +1,5 @@
 // 把界面上的设置 + 数据组装成优化器的输入（见 optimizer.js 顶部说明）。
-import { ceEffect } from './bond.js';
+import { ceEffect, formCost } from './bond.js';
 import { restrAllows, phaseOf } from './quest.js';
 import { resolveEventBond } from './campaign-bond.js';
 
@@ -180,9 +180,13 @@ export function buildInput(data, s, restr = null) {
   const eventId = data.wars?.[q.w]?.ev;
   const { rates } = resolveEventBond(data, q, s);
   const unlocked = new Set(eventChoicesFor(data, q, s)[eventId]);
+  const fixedForms = new Map(cells.filter(c => c?.kind === 'own' && c.form != null)
+    .map(c => [c.id, c.form]));
   const addSvt = (sv) => {
     if (servants[sv.id]) return;
-    const fi = s.forms[sv.id];
+    // 锁格优先。只在账号指定形态时缩短 forms，以保留锁格原有的下标语义。
+    const fixed = fixedForms.get(sv.id);
+    const fi = fixed != null && fixed !== s.forms[sv.id] ? null : s.forms[sv.id];
     let forms = fi != null && sv.forms[fi] ? [sv.forms[fi]] : sv.forms;
     const rate = rates?.[sv.id];
     const eventSelf = (rate?.limits ? 0 : rate?.self ?? 0) + (unlocked.has(sv.id) ? rate?.shop ?? 0 : 0);
@@ -194,7 +198,11 @@ export function buildInput(data, s, restr = null) {
         return part ? { ...f, eventSelf: part.self } : f;
       });
     }
-    servants[sv.id] = { id: sv.id, cost: sv.cost, b15: s.bond15[sv.id] ?? 0, forms,
+    // 自动选形态时这里只给费用下界，实际费用由优化器与求值器按形态取。
+    const cost = fixed != null && sv.forms[fixed] ? formCost(sv, fixed)
+      : forms.reduce((lo, f) => Math.min(lo, f.cost ?? sv.cost), Infinity);
+    if (cost !== sv.cost) forms = forms.map(f => f.cost == null ? { ...f, cost: sv.cost } : f);
+    servants[sv.id] = { id: sv.id, cost, b15: s.bond15[sv.id] ?? 0, forms,
       ...(eventSelf && {eventSelf}), ...(rate?.party && {eventParty: rate.party}),
       formIdxMap: fi != null && sv.forms[fi] ? [fi] : sv.forms.map((_, i) => i) };
   };

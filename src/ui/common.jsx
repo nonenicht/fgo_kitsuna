@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { formCost } from '../core/bond.js';
 
 // ---------------------------------------------------------------- 名字与分类
 
 export const svtName = (sv) => (sv ? sv.mc ?? sv.cn ?? sv.jp : '');
+// 未锁形态时列出所有可能费用。排序取其中最低一档，结果只显示实际选择的形态。
+function formCosts(sv, form) {
+  if (form != null && sv.forms?.[form]) return [formCost(sv, form)];
+  if (!sv.forms?.length) return [sv.cost];
+  return [...new Set(sv.forms.map((_, i) => formCost(sv, i)))].sort((a, b) => a - b);
+}
+export const formCostText = (sv, form) => formCosts(sv, form).join('/');
+export function formOption(sv, i) {
+  const label = sv.forms[i].label;
+  return formCosts(sv).length > 1 ? label + ' · Cost ' + formCost(sv, i) : label;
+}
 export const ceName = (ce) => (ce ? ce.cn ?? ce.jp : '');
 // 礼装卡面（Atlas Academy 的图片服务器；生成数据时校验过地址规律，例外的才写在 ce.img 里）
 export const ceImage = (ce) => ce.img ?? `https://static.atlasacademy.io/JP/CharaGraph/${ce.id}/${ce.id}a.png`;
@@ -148,7 +160,7 @@ function Chips({ options, value, onChange }) {
 //   isSelected(id) / onToggle(id)   多选
 //   onPick(id)                      单选（点击即选）
 //   extra(sv)                       每行右侧附加控件
-export function ServantList({ servants, isSelected, onToggle, onPick, extra, initialSort = 'no', focusSearch = false }) {
+export function ServantList({ servants, isSelected, onToggle, onPick, extra, initialSort = 'no', focusSearch = false, selectedForms, freeSupport = false }) {
   const search = useRef(null);
   const composing = useRef(false);
   useEffect(() => { if (focusSearch) search.current?.focus(); }, [focusSearch]);
@@ -172,12 +184,12 @@ export function ServantList({ servants, isSelected, onToggle, onPick, extra, ini
       no: (s) => s.no,
       cls: (s) => CLASS_ORDER.indexOf(s.cls) * 10000 + (6 - s.r) * 1000 + s.no / 1000,
       r: (s) => (6 - s.r) * 10000 + CLASS_ORDER.indexOf(s.cls) * 1000 + s.no / 1000,
-      cost: (s) => s.cost * 10000 + s.no / 1000,
+      cost: (s) => formCosts(s, selectedForms?.[s.id])[0] * 10000 + s.no / 1000,
     }[sort];
     l = l.slice().sort((a, b) => key(a) - key(b));
     if (desc) l.reverse();
     return l;
-  }, [servants, q, cls, rar, attr, align, sort, desc]);
+  }, [servants, q, cls, rar, attr, align, sort, desc, selectedForms]);
   return (
     <div class="svt-list">
       <div class="filters">
@@ -192,7 +204,7 @@ export function ServantList({ servants, isSelected, onToggle, onPick, extra, ini
         <div class="row gap">
           <label>排序
             <select value={sort} onChange={(e) => setSort(e.currentTarget.value)}>
-              <option value="no">图鉴号</option><option value="cls">职阶</option><option value="r">稀有度</option><option value="cost">Cost</option>
+              <option value="no">图鉴号</option><option value="cls">职阶</option><option value="r">稀有度</option>{!freeSupport && <option value="cost">Cost</option>}
             </select>
           </label>
           <label><input type="checkbox" checked={desc} onChange={(e) => setDesc(e.currentTarget.checked)} /> 倒序</label>
@@ -209,7 +221,7 @@ export function ServantList({ servants, isSelected, onToggle, onPick, extra, ini
             <span class="name"><b>{svtName(s)}</b><small>{s.jp}</small></span>
             <span class="cls">{className(s.cls)}</span>
             <span class="rar">{stars(s.r)}</span>
-            <span class="cost">cost {s.cost}</span>
+            <span class="cost" title={freeSupport ? '助战不计 Cost' : '多种 Cost 按形态区分，按最低值排序'}>cost {freeSupport ? 0 : formCostText(s, selectedForms?.[s.id])}</span>
             <span class="attr muted">{ATTR_CN[s.attr] ?? s.attr} · {alignText(s)}</span>
             {extra && <span class="extra" onClick={(e) => e.stopPropagation()}>{extra(s)}</span>}
           </div>
@@ -220,10 +232,10 @@ export function ServantList({ servants, isSelected, onToggle, onPick, extra, ini
   );
 }
 
-export function ServantPickerModal({ title, servants, onPick, onClose }) {
+export function ServantPickerModal({ title, servants, onPick, onClose, selectedForms, freeSupport }) {
   return (
     <Modal title={title} onClose={onClose} wide>
-      <ServantList focusSearch servants={servants} onPick={(id) => { onPick(id); onClose(); }} />
+      <ServantList focusSearch servants={servants} selectedForms={selectedForms} freeSupport={freeSupport} onPick={(id) => { onPick(id); onClose(); }} />
     </Modal>
   );
 }

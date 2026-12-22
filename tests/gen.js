@@ -95,5 +95,13 @@ export function randomInstance(seed) {
     servants[id].eventParty = pick([0, 0, 0, 25, 50, 100, 200]);
     if (servants[id].forms.length > 1) pick(servants[id].forms).eventSelf = pick([0, 100, 200, 500]);
   }
+  // 保留原有抽样顺序，最后给部分多形态角色加入独立费用与锁格。
+  for (const id of ids) {
+    const sv = servants[id];
+    if (sv.forms.length < 2 || r() >= 0.45) continue;
+    pick(sv.forms).cost = pick([0, 4, 7, 12, 16]);
+    const lock = cells.find(c => c?.kind === 'own' && c.id === id);
+    if (lock && r() < 0.5) lock.form = pick([0, 1]);
+  }
   return inp;
 }

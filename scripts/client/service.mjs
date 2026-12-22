@@ -16,7 +16,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
-  '.webmanifest': 'application/manifest+json',
+  '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm',
 };
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
@@ -26,13 +26,14 @@ const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  *   siteData()  返回当前网页数据目录（里面有 data.json、version.json）
  *   clientInfo  写进页面的 window.__KITSUNA_CLIENT__
  *   spawnWorker 启动实战计算子进程的方法（给 localSolver）
+ *   linked      活动周回联动的核验服务（linked-engine.mjs）
  *   update()    启动时的数据更新（返回 Promise）
  *   onAlive()   页面报平安时调用
  *   onActive(b) 实战计算开始 / 结束
  *   capture     账号抓取（scripts/client/capture.mjs 的 captureRunner），没有就不提供
  *   home        数据目录接口（scripts/client/home.mjs 的 homeApi），没有就不提供
  */
-export function createService({ webRoot, siteData, clientInfo, spawnWorker, update, onAlive, onActive, capture, home, log = () => {} }) {
+export function createService({ webRoot, siteData, clientInfo, spawnWorker, update, onAlive, onActive, linked, capture, home, log = () => {} }) {
   const routes = [];
   const server = http.createServer(handle);
   let port = 0;
@@ -42,7 +43,7 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
     middlewares: { use(prefix, fn) { routes.push({ prefix, fn }); } },
   };
   localProfiles().configureServer(adapter);
-  localSolver({ spawnWorker, onActive }).configureServer(adapter);
+  localSolver({ spawnWorker, onActive, onMain: linked?.main }).configureServer(adapter);
   routes.push({ prefix: '/__client', fn: clientApi });
 
   // 只认 127.0.0.1 / localhost 加本服务端口的 Host，挡住借别的域名指过来的请求（DNS 重绑定）。
@@ -91,6 +92,22 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
       res.statusCode = 403;
       return res.end('{}');
     }
+    if (req.url === '/linked' && linked) {
+      if (req.headers['content-type'] !== 'application/json') {
+        res.statusCode = 415;
+        return res.end('{"error":"需要 JSON 请求"}');
+      }
+      if (Number(req.headers['content-length']) > 1 << 20) {
+        res.statusCode = 413;
+        return res.end('{"error":"活动核验输入过大"}');
+      }
+      const input = await readBody(req).catch(() => null);
+      if (res.destroyed) return;
+      const reply = await linked.handle(input, res);
+      if (res.destroyed || res.writableEnded) return;
+      res.statusCode = reply.status;
+      return res.end(JSON.stringify(reply.body));
+    }
     const body = await readBody(req).catch(() => ({}));
     if (req.url === '/capture' && capture) return captureApi(body, res);
     if (req.url === '/home' && home) {
@@ -102,11 +119,12 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
       return res.end('{}');
     }
     if (req.url === '/update') {
-      const r = await update();
+      const r = await update({ force: body?.force === true });
       // 只回状态，不回本机路径
       const brief = (x) => x && { status: x.status, reason: x.reason, message: x.message, minimalApp: x.minimalApp, remoteFormat: x.remoteFormat,
         version: x.version?.version, generatedAt: x.version?.generatedAt, timestamp: x.manifest?.timestamp, downloaded: x.downloaded };
-      return res.end(JSON.stringify({ site: brief(r.site), engine: brief(r.engine) }));
+      return res.end(JSON.stringify({ site: brief(r.site), engine: brief(r.engine),
+        checkedAt: r.checkedAt, nextCheckAt: r.nextCheckAt, githubStatus: r.githubStatus, fallbackFailed: r.fallbackFailed }));
     }
     res.statusCode = 404;
     res.end('{}');
@@ -194,6 +212,7 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
       throw Error('本机端口都被占用：' + [].concat(ports).join('、'));
     },
     async close() {
+      linked?.close();
       // 关窗口时还在抓取：先停掉并恢复模拟器设置
       if (capture?.busy()) await capture.stop().catch(() => {});
       return new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); });

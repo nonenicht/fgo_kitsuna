@@ -15,7 +15,7 @@ export function weakHandProgram(plan) {
     const chain = w.chain ?? w.nps.map((np) => ({ np }));
     // 暴击照核对时标出（用户 2026-12-10：打法里认定暴击，就是满足了设定的暴击门槛，本来就必然暴击）
     const crit = (c) => (c.critical ? { critical: true } : {});
-    const cards = chain.map((c) => (c.np != null ? { np: c.np } : w.level === 'pick' && !w.choices ? { svt: c.svt, ...(c.type && { color: c.type }), ...crit(c) } : (w.critAll === false ? {} : crit(c))));
+    const cards = chain.map((c) => (c.np != null ? { np: c.np, ...(c.color!=null && {color:c.color}), ...(c.td!=null && {td:c.td}) } : w.level === 'pick' && !w.choices ? { svt: c.svt, ...(c.type && { color: c.type }), ...crit(c) } : (w.critAll === false ? {} : crit(c))));
     while (cards.length < 3) cards.push({});
     program[k] = { cards: cards.slice(0, 3), enemy: w.enemyTarget ?? 0, ...(w.skillTarget!=null&&{skillTarget:w.skillTarget}), ...(w.choices&&{choices:w.choices}) };
   }
@@ -55,14 +55,15 @@ export function practicalEntry({ win, data, account, quest }) {
   const mysticCode = m ? { id: m.id, name: data.mysticCodes?.[m.id]?.name ?? String(m.id), level: m.level ?? 10 } : null;
   const plan = win.hintPlan ?? [];
   return {
-    key: [win.ids.join('/'), m?.id ?? 0, layout.slice(0, 3).map((c) => c?.ces?.[0] ?? '-').join(',')].join('|'),
+    key: [win.ids.join('/'), m?.id ?? 0, layout.slice(0, 3).map((c) => c?.ces?.[0] ?? '-').join(','),
+      front.map((m,i)=>m?.battleForm??layout[i]?.battleForm??m?.limitCount??'-').join(','),JSON.stringify(plan)].join('|'),
     // score：排名用的分数（特定从者模式下不一定等于 bond）。手动核验通过后，页面按它和榜上的比（用户 2026-12-11）
     bond: win.bond, ...(Number.isFinite(win.score) && { score: win.score }), layout, support: win.support ?? null,
     supFront: supAt >= 0, supportRole: supAt >= 0 ? 'verifiedFront' : 'rearEquipmentOnly',
     supportBuild: supAt >= 0 ? structuredClone(front[supAt]) : null,
     // 助战礼装满不满破（编队锁了没满破的助战礼装时为 false），后排可换成、前排礼装攻击力按它重算羁绊
     ...(win.supportMlb && { supportMlb: win.supportMlb.slice() }),
-    ceLocked,
+    ceLocked,placement:win.placement,manualPlacement:win.manualPlacement,
     mysticCode, refineCodes:win.refineCodes, currentTeam, battleTeam, scoreDetails: win.scoreDetails ?? null,
     lowestTier: training.length ? 'custom' : 'current', training,
     verification: {
@@ -89,7 +90,7 @@ export function practicalEntry({ win, data, account, quest }) {
 export const referenceRow = (x) => (x ? { ids: x.ids, bond: x.bond, ...(Number.isFinite(x.score) && { score: x.score }),
   layout: x.layout, support: x.support ?? null, note: x.note ?? '' } : null);
 
-export const backupRow = (x) => ({ ids: x.ids, bond: x.bond ?? null, rank: x.rank ?? null, reason: x.reason, support: x.support ?? null,
+export const backupRow = (x) => ({ ids: x.ids, ...(x.placement&&{placement:x.placement}), ...(x.opening&&{opening:x.opening}), ...(x.formChoice && {formChoice:x.formChoice}), bond: x.bond ?? null, rank: x.rank ?? null, reason: x.reason, support: x.support ?? null,
   kind: x.kind ?? null, ...(x.position && {position:x.position}), ...(Number.isFinite(x.score) && { score: x.score }), mysticCode: x.mysticCode ?? null, scope: x.scope ?? null,
   ...(x.preview?.length && { preview:x.preview }), ...(x.jobs != null && { jobs: x.jobs }), ...(x.left != null && { left: x.left }), ...(x.tried != null && { tried: x.tried }),
   ...(x.kind === 'layoutsFailed' && { route: x.failHint&&x.route ? {...x.route,failHint:x.failHint} : x.route, done: x.done ?? [] }) });

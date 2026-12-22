@@ -49,13 +49,17 @@ export function approxBoost(attacker, helper, w, j) {
 }
 
 // 给出手者挑两位最帮得上的队友（贪心：先挑一位，再在有他的前提下挑第二位）。按对血最多那个敌人的增伤挑。
+// 自锁时没有额外的锁卡者，L 为 null。
+const person = p => p?.person ?? p?.id;
+const numberOf = rows => new Set(rows.map(person)).size;
+const modes = p => p.npForms?.length ? [p, ...p.npForms.map(v => ({...v, id:p.id, person:p.person, rarity:p.rarity, tdLv:p.tdLv}))] : [p];
 function helpers(a, w, top, others, turns) {
   const m = a.matchup?.[w]?.[top], base = a.damage?.[w]?.[top] ?? 0;
   const chosen = [];
   for (let k = 0; k < 2; k++) {
     let best = null, value = damage(base, m, ...chosen.map((x) => x.v));
     for (const h of others) {
-      if (h === a || chosen.some((x) => x.h === h)) continue;
+      if (person(h) === person(a) || chosen.some((x) => person(x.h) === person(h))) continue;
       const v = vector(view(h, w, top, turns), m?.color), d = damage(base, m, ...chosen.map((x) => x.v), v);
       if (d > value) { value = d; best = { h, v }; }
     }
@@ -160,6 +164,7 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
   // 判断：敌人不止一个的面上，只打到一个敌人就是单体，打到两个以上就是光炮；没有这种面就照资料。
   // 只认和这个本的敌人数对得上的试伤（每个敌人一个数）。
   const roster = given.map((p) => {
+    if (p.npForms?.length || p.td != null) return p;
     const multi = (p.damage ?? []).filter((w, i) => w.length === waves[i]?.length && w.length >= 2 && w.some((x) => x > 0));
     const hitMany = multi.some((w) => w.filter((x) => x > 0).length >= 2);
     return !multi.length || hitMany === !!p.aoe ? p : { ...p, aoe: hitMany, aoeListed: !!p.aoe };
@@ -167,21 +172,21 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
   // 压力只看主手第一档（五星高宝）。账号里这一档没人时退到全部从者。
   const core = roster.filter((p) => driverTier(p) === 0);
   const pool = core.length ? core : roster;
-  const stars = roster.filter((p) => starSupply(p) >= R.critAll).length;
-  const lockers = roster.filter((p) => locksOthers(p)), lockSelf = roster.filter((p) => locksSelf(p)).length;
+  const stars = numberOf(roster.filter((p) => starSupply(p) >= R.critAll));
+  const lockers = roster.filter((p) => locksOthers(p)), lockSelf = numberOf(roster.filter((p) => locksSelf(p)));
 
   const read = waves.map((hps, w) => {
     const order = hps.map((_, j) => j).sort((a, b) => hps[b] - hps[a]);
     const top = order[0], H1 = hps[top], H2 = hps.length > 1 ? hps[order[1]] : 0;
     const final = w === last;
     // 小怪：很多光炮单独一发就能打死的敌人
-    const small = hps.map((h, j) => pool.filter((p) => p.aoe && ratio(p.damage?.[w]?.[j], h) >= 1).length >= R.easy);
+    const small = hps.map((h, j) => numberOf(pool.filter(p => modes(p).some(v => (w>0||!v.change?.np) && v.aoe && ratio(v.damage?.[w]?.[j], h) >= 1))) >= R.easy);
     const big = hps.filter((_, j) => !small[j]).length;
     const shape = hps.length === 1 ? 'single' : big === 0 ? 'small' : big === 1 ? 'bigSmall' : 'multiBig';
 
     // 每位出手者三种情况下打掉的比例：单独（只开自己的技能）；带上两位队友的持续加成（放了以后到最后一面都在）；
     // 两位队友把爆发加成也压在这一面。后两种用最帮得上的两位队友，是偏乐观的估计。最后一面没有“后面”，两种相同。
-    const attackers = roster.map((p) => {
+    const measure = (p, paired) => {
       const solo = hps.map((h, j) => ratio(p.damage?.[w]?.[j], h));
       if (!(solo[top] > 0)) return null;
       const left = last - w + 1;
@@ -190,22 +195,37 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
       const full = boosted(p, w, hps, two, 0), one = boosted(p, w, hps, two.slice(0, 1), 0);
       const all = (x) => Math.min(...x);
       // 只带一位队友：有引擎实测就用实测（取实测过的队友里最好的一位），没有才用估算
-      const tested = !pairs ? [] : roster.flatMap((h) => {
+      const tested = !paired || !pairs ? [] : roster.flatMap((h) => {
+        if (person(h) === person(p)) return [];
         const d = pairs[p.id + '/' + h.id]?.damage?.[w];
         return d ? [{ h: h.id, frac: hps.map((hp, j) => ratio(d[j], hp)) }] : [];
       });
       const bestTested = tested.reduce((b, x) => (!b || x.frac[top] > b.frac[top] ? x : b), null);
-      return { id: p.id, tier: driverTier(p), cls: driverClass(p.matchup?.[w]?.[top]), aoe: !!p.aoe, color: p.matchup?.[w]?.[top]?.color ?? 0, own: own(p), refund: p.refund?.[w] ?? 0,
+      return { id: p.id, ...(p.person!=null && {person:p.person}), tier: driverTier(p), cls: driverClass(p.matchup?.[w]?.[top]), aoe: !!p.aoe, color: p.matchup?.[w]?.[top]?.color ?? 0, own: own(p), refund: p.refund?.[w] ?? 0,
         frac: solo[top], keep: keep[top], one: bestTested ? bestTested.frac[top] : one[top], full: full[top], smalls: solo.every((x, j) => j === top || x >= 1),
         // tested：实测过几位队友；oneBy：实测里最好的那位
         tested: tested.length, oneBy: bestTested?.h ?? null,
         clear: [all(solo) >= 1, all(keep) >= 1, all(full) >= 1, tested.length ? tested.some((x) => all(x.frac) >= 1) : all(one) >= 1] };
+    };
+    // 宝具切换属于同一个人。逐面取可用分工的并集，不能凭两种宝具在同面占两个出手位。
+    // 切换时机和代价交给实际战斗验证；搭档实测只对应原形态。
+    const attackers = roster.map(p => {
+      if (!p.npForms?.length) return measure(p,true);
+      const xs = modes(p).map((v,i) => (w===0 && v.change?.np) ? null : measure(v,i===0)).filter(Boolean);
+      if (!xs.length) return null;
+      const best = xs.reduce((a,b) => b.full > a.full ? b : a);
+      const max = key => Math.max(...xs.map(v=>v[key]));
+      return {...best, cls:Math.min(...xs.map(v=>v.cls)), aoe:xs.some(v=>v.aoe),
+        singleForm:xs.some(v=>!v.aoe && v.cls<5), areaForm:xs.some(v=>v.aoe && v.cls<5),
+        smalls:xs.some(v=>v.aoe && v.smalls), own:max('own'), refund:max('refund'),
+        frac:max('frac'), one:max('one'), keep:max('keep'), tested:max('tested'),
+        clear:best.clear.map((_,k) => xs.some(v=>v.clear[k])) };
     }).filter(Boolean).sort((a, b) => a.tier - b.tier || a.cls - b.cls || b.full - a.full);
     const inPool = new Set(pool.map((p) => p.id));
-    const count = (k) => attackers.filter((a) => inPool.has(a.id) && a.clear[k]).length;
+    const count = (k) => numberOf(attackers.filter((a) => inPool.has(a.id) && a.clear[k]));
     const clear = count(0), clearKeep = count(1), clearFull = count(2), clearOne = count(3);
     // 这一面有几位出手者的“带一位队友”是引擎实测的
-    const testedAttackers = attackers.filter((a) => a.tested).length;
+    const testedAttackers = numberOf(attackers.filter((a) => a.tested));
     // 易：很多人单独就能清。中：挂上持续加成后很多人能清，不和后面的面抢。
     // 难：要把爆发加成压在这一面（后面的面就用不上了），或只有少数人能清。
     // 极难：加成全压上，一发宝具也清不掉，要第二发宝具或普通卡补刀。
@@ -213,9 +233,9 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
     const band = pressure === 'easy' || pressure === 'medium' ? 'regular' : 'high';
     const qualified = attackers.filter((a) => a.cls < 5);
     // 合格出手者里，自己的技能就能把宝具充满的有几位
-    const ready = qualified.filter((a) => a.own >= 100).length;
+    const ready = numberOf(qualified.filter((a) => a.own >= 100));
     const best = Math.max(0, ...(qualified.length ? qualified : attackers).map((a) => a.full));
-    const cheapAoe = roster.filter((p) => p.aoe && hps.every((h, j) => j === top && shape === 'bigSmall' ? true : ratio(p.damage?.[w]?.[j], h) >= 1)).length;
+    const cheapAoe = numberOf(roster.filter(p => modes(p).some(v => (w>0||!v.change?.np) && v.aoe && hps.every((h,j) => (j===top && shape==='bigSmall') || ratio(v.damage?.[w]?.[j],h)>=1))));
 
     // 锁卡五张全暴击（最高三张加 EX）：出手者自己能锁卡，或带一位能锁队友卡的人；再带一位最帮得上的队友。
     // 只细算单人估计最高的几位。星够不够、卡位和连锁由引擎核对。
@@ -225,11 +245,11 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
       const solo = roster.map((p) => ({ p, v: faceEstimate([p], w, 0) })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v).slice(0, R.lockTry);
       for (const { p, v } of solo) {
         for (const L of locksSelf(p) ? [null] : lockers) {
-          if (L === p) continue;
+          if (person(L) === person(p)) continue;
           const base = L ? [p, view(L, w, top, 0, 'card')] : [p];
           let bestTeam = { v: faceEstimate(base, w, 0), by: L, with: null };
           for (const h of roster) {
-            if (h === p || h === L) continue;
+            if (person(h) === person(p) || person(h) === person(L)) continue;
             const t = faceEstimate([...base, view(h, w, top, 0, 'card')], w, 0);
             if (t > bestTeam.v) bestTeam = { v: t, by: L, with: h };
           }
@@ -280,11 +300,11 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
       cardsNatural: () => [role('stars', '给星的人', 0, false, ids(starIds))],
       cardsLocked: () => [role('cards', '被锁卡的人', 0, false, ids([...new Set(lockOk.map((x) => x.id))])),
         role('lock', '锁卡的人', 0, false, ids([...new Set(lockOk.map((x) => x.by ?? x.id))]))],
-      stPlusAoe: () => [role('attack', '打大怪的单体', 100, true, list(qualified.filter((a) => !a.aoe))),
+      stPlusAoe: () => [role('attack', '打大怪的单体', 100, true, list(qualified.filter(a => a.singleForm ?? !a.aoe))),
         role('clear', '清小怪的光炮', 100, false, list(attackers.filter((a) => a.aoe && a.smalls)), '也可以用普通卡')],
-      aoePlusFinish: () => [role('attack', '高伤光炮', 100, true, list(qualified.filter((a) => a.aoe))),
+      aoePlusFinish: () => [role('attack', '高伤光炮', 100, true, list(qualified.filter(a => a.areaForm ?? a.aoe))),
         role('finish', '补刀的第二发宝具', 100, true, list(qualified), '也可以用普通卡')],
-      strongAoe: () => [role('attack', '高伤光炮', 100, true, list(qualified.filter((a) => a.aoe)))],
+      strongAoe: () => [role('attack', '高伤光炮', 100, true, list(qualified.filter(a => a.areaForm ?? a.aoe)))],
       doubleNp: () => [role('attack', '出手者甲', 100, true, list(qualified)), role('attack', '出手者乙（另一个人）', 100, true, list(qualified))],
     };
     const cards = new Set(['cardsNatural', 'cardsLocked']);
@@ -414,7 +434,7 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
   });
   // 试伤数据版本：2 起技能效果带敌人特性条件。旧数据里这类加成会被当成无条件的，读出来偏高。
   const probe = Math.min(...roster.map((p) => p.probe ?? 1));
-  return { version: 1, probe, waves: read, key, kind, skeletons, plans: plansOf(read), energy, sheet, support: { stars, lockSelf, lockOther: lockers.length }, rules: R };
+  return { version: 1, probe, waves: read, key, kind, skeletons, plans: plansOf(read), energy, sheet, support: { stars, lockSelf, lockOther: numberOf(lockers) }, rules: R };
 }
 
 const SHAPE = { single: '单怪', small: '小怪群', bigSmall: '大怪带小怪', multiBig: '多个大怪' };

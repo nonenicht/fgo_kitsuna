@@ -89,7 +89,7 @@ function FrontMember({i,c,data,account,mine,supports,put}){
   </div>;
 }
 // problem：页面查出来的问题（referenceProblems，带上关卡、编队、可借助战）；不给就在这里按能查的查
-function SimpleEditor({data,account,value,onChange,disabled,supports,problem}){
+function SimpleEditor({data,account,value,onChange,disabled,supports,problem,live}){
   const r=value??emptySimple(),patch=x=>onChange({...r,...x});
   const cells=Array.from({length:6},(_,i)=>r.cells?.[i]??ownBlank());
   const mine=data.servants.filter(x=>account?.servants?.[x.id]);
@@ -99,21 +99,32 @@ function SimpleEditor({data,account,value,onChange,disabled,supports,problem}){
     patch({cells:change(cells,i,next)});
   };
   const why=problem!==undefined?problem:referenceProblems(data,r,{account,supports});
-  return <details class="fold ref-editor"><summary>参考打法（可选） · {r.enabled?'已启用':'未启用'}</summary>
-    <fieldset disabled={disabled}>
-      <label><input type="checkbox" checked={!!r.enabled} onChange={e=>patch({enabled:e.currentTarget.checked})}/>启用：以这套前排的羁绊为下限，只找比它高的</label>
-      <p class="small muted">只填前排三位（可以有一位助战）和礼装，不验证打法。程序算出这三人在前排时的最高羁绊，榜上只列比它高的；选了礼装要填突破和等级，不选由程序挑。</p>
+  const active=live?.reference;
+  const status=live ? active?'本轮参考羁绊 '+active.bond.toLocaleString('zh-CN'):live.pending?'正在计算':r.enabled?'待应用':'可在搜索中添加'
+    :r.enabled?'已启用':'未启用';
+  return <details class="fold ref-editor"><summary>参考打法（可选） · {status}</summary>
+    <fieldset disabled={disabled||live?.pending}>
+      <label><input type="checkbox" checked={!!r.enabled} onChange={e=>patch({enabled:e.currentTarget.checked})}/>{live?'填写参考前排':'启用：以这套前排的羁绊为下限，只找比它高的'}</label>
+      <p class="small muted">只选三名参战从者即可，最多一名助战。未指定的礼装和后排自动补齐。只算最高羁绊，不试打。若指定礼装，请填写突破和等级。榜上只列严格超过参考分数的结果。</p>
       {r.enabled&&<>
         {[0,1,2].map(i=><FrontMember key={i} i={i} c={cells[i]} data={data} account={account} mine={mine} supports={supports} put={put(i)}/>)}
         {why&&<p class="small warn">{why}</p>}
+        {live&&<button type="button" class="primary" disabled={!!why||disabled||live.pending}
+          onClick={()=>live.apply(r)}>{live.pending?'正在计算最高羁绊…':'应用到本轮并剪枝'}</button>}
       </>}
     </fieldset>
+    {live&&<div class="small">
+      <p class="muted">按本轮开算时的配置计算。编辑后点击应用才影响本轮。已剪去的队伍不会恢复，降低或取消门槛需重新开算。</p>
+      {active&&<div role="status">本轮参考羁绊 <b>{active.bond.toLocaleString('zh-CN')}</b>，只找严格超过参考分数的打法。参考前排未试打。</div>}
+      {live.pending&&<div role="status">优先计算三人最高羁绊，完成前沿用原门槛。</div>}
+      {live.error&&<div role="alert" class="warn">{live.error} 本轮门槛未变。</div>}
+    </div>}
   </details>;
 }
 
 // simple：普通多面本（新实战计算）用简单版；冠位战、单面本（原来的搜索）照旧能填技能和出卡
-export function ReferenceEditor({data,account,grand,value,onChange,disabled,original,supports,simple=false,problem}){
-  if(simple)return <SimpleEditor {...{data,account,value,onChange,disabled,supports,problem}}/>;
+export function ReferenceEditor({data,account,grand,value,onChange,disabled,original,supports,simple=false,problem,live}){
+  if(simple)return <SimpleEditor {...{data,account,value,onChange,disabled,supports,problem,live}}/>;
   const r=value??empty(),patch=x=>onChange({...r,...x});
   const pos=r.cells.findIndex(c=>c.kind==='support');
   const party=three.map(i=>[i,(i+1)+' '+(data.servants.find(x=>x.id===r.cells[i].id)?.cn??'号位')]);

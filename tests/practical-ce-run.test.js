@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { runPractical, ceForAtk } from '../src/solver/practicalRun.js';
 import { ceAtkTable } from '../src/solver/ceFloors.js';
+import { combatForms } from '../src/solver/combatForms.js';
 
 const tiny = { servants: [], quests: [{ id: 91, bond: 1000 }], ces: [{ id: 41, cn: '甲', cost: 1, r: 5 }] };
 const nobody = { servants: {}, ces: {}, grands: [] };
@@ -54,12 +55,24 @@ describe.skipIf(!ready)('找打法时用锁定礼装', () => {
     };
     const r = await runPractical({ data, account, s, quest: { id: QUEST, phase: 1 }, engines: [e], dataDir, seconds: 5, waves: 3, bondSettings: s, worker: {} });
     expect(r).toEqual({ singleWave: true });
-    // 己方的试两次（第二次是暴击那一档），礼装一样
-    expect(teams.get('605300').map((t) => t.ce)).toEqual([{ id: 9308100, lv: 50, limitBreak: false }, { id: 9308100, lv: 50, limitBreak: false }]);
-    expect(teams.get('106500').every((t) => !('ce' in t))).toBe(true);
+    // 逐个确认每种形态的两档试伤。单独编号的助战只按不同战斗效果各试一档。
+    const options = combatForms(dataDir, data);
+    function check(id, expected, support = false) {
+      const probes = teams.get(id + (support ? '/借' : ''));
+      const seen = new Set();
+      const looks = options(id, own(id), s, support).filter(row => !support || !seen.has(row.key) && seen.add(row.key));
+      expect(looks.length).toBeGreaterThan(0);
+      expect(probes.map(t => t.battleForm ?? t.limitCount ?? 4)).toEqual(
+        looks.flatMap(row => Array(support ? 1 : 2).fill(row.battleForm)));
+      for (const t of probes) {
+        if (expected == null) expect(t).not.toHaveProperty('ce');
+        else expect(t.ce).toEqual(expected);
+      }
+    }
+    check(605300, { id: 9308100, lv: 50, limitBreak: false });
+    check(106500, null);
     const bench = ceForAtk(data, ceAtkTable(dataDir), 2000).ce;
-    expect(teams.get('100100').map((t) => t.ce)).toEqual([bench, bench]);
-    // 单独编号的助战（只试一次）
-    expect(teams.get('2800100/借').map((t) => t.ce)).toEqual([{ id: 9400340, lv: 100, limitBreak: true }]);
+    check(100100, bench);
+    check(2800100, { id: 9400340, lv: 100, limitBreak: true }, true);
   });
 });

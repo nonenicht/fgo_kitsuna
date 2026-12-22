@@ -1,19 +1,26 @@
+import {PlacementEditor,PlacementSummary} from './ce-swap.jsx';
+import {moveEntry,placeStages,signature} from '../solver/cePlacement.js';
+import {weakHandProgram} from '../solver/practicalEntries.js';
+import {trainingChanges} from '../solver/training.js';
+import {recordPlacement} from './refine-store.js';
 import {preferred} from '../solver/refinePreference.js';
 import {useRef,useState} from 'preact/hooks';
 import {LinkedPanel} from './linked-panel.jsx';
 import {CodesEditor} from './practical-options.jsx';
 import {mcName,svtName} from './common.jsx';
-import {SimplePlan} from './simple-plan.jsx';
-import {weakHandProgram} from '../solver/practicalEntries.js';
+import {RefinedPlan} from './refined-plan.jsx';
 import {localJob} from './refine-store.js';
 import {Help} from './help.jsx';
 
 // 只把判断要用的几项送给本机服务
 // ceLocked 漏传的话，本机服务会把礼装都当锁定，礼装等级就不联动了
-const slim = (e) => ({ refineCodes:e.refineCodes, layout: e.layout, battleTeam: e.battleTeam, currentTeam: e.currentTeam, ceLocked: e.ceLocked,
+const slim = (e) => ({ placement:e.placement,manualPlacement:e.manualPlacement,activityStages:e.activityStages,activityRuns:e.activityRuns,refineCodes:e.refineCodes, layout: e.layout, battleTeam: e.battleTeam, currentTeam: e.currentTeam, ceLocked: e.ceLocked,
   verification: { fixedPlan: e.verification.fixedPlan, request: e.verification.request } });
 
-export function PracticalRefine({ codes, updateCodes, data, entry, quest, account, runLocal, blocked, keepFreeGB = null, extra = null }) {
+export function PracticalRefine({ codes, updateCodes, data, entry:original, runToken, quest, account, runLocal, blocked, keepFreeGB = null, extra = null }) {
+  const [change,setChange]=useState(null),[automatic,setAutomatic]=useState(!original.manualPlacement);
+  const edited=change&&original.placement&&signature(original.placement)===change.key;
+  const entry={...(edited?moveEntry(original,change.order):original),manualPlacement:!!edited||!automatic};
   const [res, setRes] = useState(null), [panel,setPanel] = useState(0), [mode, setMode] = useState('atkFirst');
   const [busy, setBusy] = useState(''), [err, setErr] = useState(''), [prog, setProg] = useState(null);
   const [ctrl, setCtrl] = useState(null);
@@ -27,7 +34,31 @@ export function PracticalRefine({ codes, updateCodes, data, entry, quest, accoun
   const ties=best?Array.from(new Map(options.filter(r=>r.attack===best.attack&&r.extra===best.extra)
     .map(r=>[r.mysticCode.id,r])).values()):[];
   const displayed=ties.find(r=>r.mysticCode.id===chosen)??best;
-  const selected=displayed?{...entry,mysticCode:displayed.mysticCode,verification:{...entry.verification,fixedPlan:displayed.plan,request:{...entry.verification.request,mysticCode:displayed.mysticCode}}}:entry;
+  const stages=entry.activityStages;
+  const recommended=displayed??res?.checkedStarts?.[mode];
+  const assigned=recommended?.orders?(stages?placeStages(entry,recommended.orders):moveEntry(entry,recommended.orders[0])):entry;
+  const changed=recommended?.stagePlans&&assigned.activityStages?.map((stage,i)=>{
+    const choice=recommended.stagePlans[i];
+    return {...stage,verification:{fixedPlan:choice.plan,request:{...stage.verification.request,mysticCode:choice.mysticCode}}};
+  });
+  const selected=changed?{...assigned,activityStages:changed,verification:changed[0].verification,mysticCode:changed[0].verification.request.mysticCode}
+    :recommended?.plan?{...assigned,mysticCode:recommended.mysticCode??assigned.mysticCode,verification:{...assigned.verification,fixedPlan:recommended.plan,request:{...assigned.verification.request,mysticCode:recommended.mysticCode??assigned.verification.request.mysticCode}}}:assigned;
+  function resetPlacement(x){
+    setChange(x);setRes(null);setOptions([]);setCompared(false);setErr('');setSummary('');setOutfits([]);setAdjust(false);
+    retained.current=[];received.current=[];setPanel(v=>v+1);
+  }
+  async function verifyPlacement(){
+    const p=await call({mode:'placement'},'核验换位后的原打法');
+    if(!p)return;
+    if(!p.ok){setErr(p.reason||'该分配未通过，榜单未改动');return}
+    const ceName=id=>{const c=data.ces.find(x=>x.id===id);return c?.cn??c?.jp??String(id)};
+    const training=trainingChanges(entry.currentTeam,entry.battleTeam,{ceName});
+    const next={...entry,key:entry.key.split('|').slice(0,2).join('|')+'|swap-'+crypto.randomUUID(),
+      training,lowestTier:training.length?'custom':'current',manualPlacement:true,
+      verification:{...entry.verification,fixedPlan:p.plan,level:p.level,plan:p.hint,strategy:weakHandProgram(p.hint)}};
+    recordPlacement(runToken,next);
+    setSummary('换位通过，已更新本轮同分编成');
+  }
 
 
   async function call(req, label, planEntry) {
@@ -42,7 +73,7 @@ export function PracticalRefine({ codes, updateCodes, data, entry, quest, accoun
         if (r.outfits) setOutfits(r.outfits);
         if (['compare','compareDeep'].includes(req.mode) && Array.isArray(r.rows)) {
           const allowed=new Set(r.outfits?.map(c=>c.id));
-          received.current = [...retained.current.filter(row=>allowed.has(row.mysticCode.id)),...r.rows]; setOptions(received.current);
+          received.current = [...retained.current.filter(row=>row.stagePlans?row.stagePlans.every(s=>allowed.has(s.mysticCode.id)):allowed.has(row.mysticCode.id)),...r.rows]; setOptions(received.current);
         }
         if (r.partial) setProg(r); else got = r;
       }));
@@ -56,14 +87,14 @@ export function PracticalRefine({ codes, updateCodes, data, entry, quest, accoun
     setOutfits([]); setOptions(received.current); setSummary(''); setRes(null);setChosen(null);setAdjust(false);setCompared(true);
     const r=await call({mode:deep?'compareDeep':'compare',preference:mode},deep?'深入比较御主礼装':'按缺口短试');
     if(r?.errors?.length)setErr(r.errors.map(e=>e.name+' · '+e.reason).join('；'));
-    setSummary(r ? (!r.done?'未选择可比较的已持有礼装。':
+    setSummary(r ? (!r.done?'未选择可比较的御主礼装。':
       '已比较 ' + r.done + ' 件 · '+(deep?'深算完成（有限搜索）':'短试完成')+
       (received.current.length?'':deep?'。本次搜索未验证出配置。':'。本次有限短试未验证出配置，可展开各件查看原因，或继续深算。')) : '比较已停止。');
 
   }
   async function start() {
     setRes(null);setOptions([]);setOutfits([]);received.current=[];retained.current=[];setSummary('');setCompared(false);setAdjust(false);setChosen(null);
-    const r=await call({mode:'start'},'计算原打法的降配起点');
+    const r=await call({mode:'start',preference:mode},'计算原打法的降配起点');
     if(r){setRes(r);setPanel(n=>n+1);}
   }
   function pick(key){
@@ -71,15 +102,25 @@ export function PracticalRefine({ codes, updateCodes, data, entry, quest, accoun
     setPanel(n=>n+1);
   }
   const result=displayed??res;
-  const seed=result?.actual??result?.checkedStarts?.[mode]?.actual;
+  const confirmed=result?.checkedStarts?.[mode];
+  const seed=result?.actual??(confirmed?.ok?confirmed.actual:null);
   const free = !busy && !(blocked && !blocked.startsWith('本机服务'));
-  return <details class="refine" open={!!busy || !!res || compared}>
-    <summary>精细降配：比较已验证的练法{busy ? ' · ' + busy : res ? ' · 已算好' : ''}</summary>
+  return <details class="refine" open={!!busy || !!res || compared || !!err || !!edited || !!summary}>
+    <summary>{stages?'全程精细降配':'精细降配'} · 比较已验证的练法{busy ? ' · ' + busy : res ? ' · 已算好' : ''}</summary>
+    {!stages&&entry.placement&&<>
+      <PlacementEditor data={data} slots={original.placement} change={change} onChange={resetPlacement} busy={!!busy}/>
+      {edited&&runToken&&<button type="button" disabled={!free} onClick={verifyPlacement}>按原打法核验换位并更新战斗榜</button>}
+    </>}
+    {(stages||original.placement)&&<p class="small"><label><input type="checkbox" checked={!edited&&automatic} disabled={!!busy||!!edited}
+      onChange={e=>{setAutomatic(e.currentTarget.checked);resetPlacement(null)}}/> 自动优化概念礼装位置</label>
+      {edited?' · 本次按手动分配降配，恢复原分配后可自动优化。':stages?' · 手动调整请使用上方各段换位，再按全程核验结果降配。':''}</p>}
+    {stages?<p class="small muted">保持 {entry.activityRuns} 局的周回安排和累计羁绊，共 {stages.length} 种实际战斗配置。全程使用同一套从者等级、ATK 芙芙和追加技能，保留各段概念礼装和助战。比较时也会尝试分段更换御主礼装。</p>:
     <p class="small muted">只降 ATK（礼装等级 + 等级 + ATK 芙芙）和追加技能；普通技能 10、ATK 芙芙不低于 1000、单卡强化和 HP 芙芙不动。编队锁定的礼装、助战的礼装不动。
       <Help>原打法降配固定技能、目标和宝具位置。比较御主礼装时还会尝试更换出手者、单宝具和双宝具。两种模式都重新核对发牌。
         礼装等级、等级和 ATK 芙芙在战斗里只加 ATK，所以每位只算“ATK 最少要多少”，换算按礼装和从者数据。
         练的先后：先升礼装等级，再升从者等级，最后加芙芙。
-        礼装等级只调没锁定、计算时升过级的己方礼装（培养面板勾了“礼装等级 · 允许升级”），从账号现有等级调到计算时的等级；冠位的 ATK 另算。</Help></p>
+        礼装等级只调没锁定、计算时升过级的己方礼装（培养面板勾了“礼装等级 · 允许升级”），从账号现有等级调到计算时的等级；冠位的 ATK 另算。</Help></p>}
+    <p class="small muted">锁卡后优先沿用原色序，原色序不通过时可自动重选。手动固定的颜色不变。滑杆只提供实际验证过的搭配，有限试算不保证全局最低。</p>
     {updateCodes&&<CodesEditor data={data} s={{practicalCodes:codes}}
       update={patch=>updateCodes(patch.practicalCodes)}/>}
     <div class="row gap wrap">
@@ -95,24 +136,32 @@ export function PracticalRefine({ codes, updateCodes, data, entry, quest, accoun
     </div>
     {!busy && blocked && !res && <p class="small muted">{blocked}</p>}
     {err && <p class="warn">{err}</p>}
+    {recommended?.orders&&<div class="prf-card"><b>已验证的礼装换位建议</b>
+      {stages?assigned.activityStages.map(s=><details><summary>第 {s.ranges.map(x=>x.join('–')).join('、')} 局</summary><PlacementSummary slots={s.ranges.length>1?s.placement.slice(0,3):s.placement} data={data}/></details>):
+        <PlacementSummary slots={assigned.placement} data={data}/>}</div>}
     <div class="prf-card">
-      <div>原打法御主礼装 · <b>{mcName(data,entry.mysticCode ?? entry.verification?.request?.mysticCode)}</b></div>
-      {displayed&&<><h3>{busy?'当前推荐':'推荐御主礼装'} · {mcName(data,displayed.mysticCode)} Lv.{displayed.mysticCode.level}</h3>
+      {!stages&&<div>原打法御主礼装 · <b>{mcName(data,entry.mysticCode ?? entry.verification?.request?.mysticCode)}</b></div>}
+      {confirmed&&!confirmed.ok&&<p class="warn">{confirmed.reason||'该配置复核未通过，请调整培养偏好。'}</p>}
+      {confirmed?.ok&&!displayed&&<details open={!!busy}><summary>查看降配起点的已验证练度和打法</summary>
+        {confirmed.actual.map((x,i)=>x&&<p key={i}>{svtName(data.servants.find(s=>s.id===res.model[i].svtId))} · Lv.{x.lv} · ATK 芙芙 {x.fou}
+          {x.app.map((n,j)=>n>res.model[i].appMin[j]?' · 追加 '+(j+1)+' '+res.model[i].appMin[j]+'→'+n:'').join('')}</p>)}
+        <RefinedPlan data={data} entry={selected} hint={confirmed.hint}/></details>}
+      {displayed&&<><h3>{busy?'当前推荐':'推荐御主礼装'} · {mcName(data,displayed.mysticCode)}{!displayed.mixed&&' Lv.'+displayed.mysticCode.level}</h3>
         <p>整队已验证 · 相对账号额外 ATK {displayed.attack}，追加共升 {displayed.extra} 级</p>
         {ties.length>1&&<div class="row gap wrap"><b>并列推荐</b>{ties.map(r=><button type="button" key={r.mysticCode.id}
           disabled={!!busy&&!['按缺口短试','深入比较御主礼装'].includes(busy)} aria-pressed={displayed.mysticCode.id===r.mysticCode.id} onClick={()=>{setChosen(r.mysticCode.id);setAdjust(false);}}>
           {mcName(data,r.mysticCode)}</button>)}</div>}
         {displayed.actual.map((x,i)=>x&&<p key={i}>{svtName(data.servants.find(s=>s.id===displayed.model[i].svtId))} · Lv.{x.lv} · ATK 芙芙 {x.fou}
           {x.app.map((n,j)=>n>displayed.model[i].appMin[j]?' · 追加 '+(j+1)+' '+displayed.model[i].appMin[j]+'→'+n:'').join('')}</p>)}
-        <SimplePlan data={data} entry={selected} verification={{...selected.verification,kind:'practical',coverageModel:'cards-v2',coveragePercent:100,strategy:weakHandProgram(displayed.hint)}}/>
+        <RefinedPlan data={data} entry={selected} hint={displayed.hint}/>
       </>}
       {summary && <p>{summary}</p>}
       {outfits.length > 0 && <details><summary>查看 {outfits.length} 件御主礼装的比较</summary>
         <table><thead><tr><th>御主礼装</th><th>进度</th><th>额外 ATK</th><th>追加培养</th></tr></thead>
-        <tbody>{outfits.map(c=><tr key={c.id}><td>{mcName(data,c)} Lv.{c.level}</td><td>{c.status}{c.reason&&c[mode]?.attack!==0&&<div>{c.reason}</div>}</td><td>{c[mode]?.attack ?? '—'}</td><td>{c[mode]?.extra ?? '—'}</td></tr>)}</tbody></table></details>}
+        <tbody>{outfits.map(c=><tr key={c.id}><td>{mcName(data,c)}{c.level?' Lv.'+c.level:''}</td><td>{c.status}{c.reason&&c[mode]?.attack!==0&&<div>{c.reason}</div>}</td><td>{c[mode]?.attack ?? '—'}</td><td>{c[mode]?.extra ?? '—'}</td></tr>)}</tbody></table></details>}
     </div>
     {displayed&&!adjust&&<button type="button" disabled={!!busy} onClick={()=>setAdjust(true)}>调整三人 ATK 和 Append</button>}
-    {result&&seed&&(!displayed||adjust)&&<LinkedPanel key={panel+'-'+(displayed?.mysticCode.id??'original')} data={data} entry={selected} model={result.model} initialTable={result.linked} seed={seed} request={call} busy={!!busy}/>}
+    {result&&seed&&(!displayed||adjust)&&<LinkedPanel key={panel+'-'+(displayed?.mysticCode.id??'original')} data={data} entry={selected} model={recommended?.model??result.model} initialTable={recommended?.orders?undefined:result.linked} seed={seed} request={call} busy={!!busy}/>}
     {extra}
   </details>;
 }

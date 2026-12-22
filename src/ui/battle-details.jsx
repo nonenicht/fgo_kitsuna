@@ -78,17 +78,17 @@ export function AppearanceOptions({data,s,update,disabled}){
   return <details class="fold" onToggle={e=>show(e.currentTarget.open)}>
     <summary>战斗外观<span class="fold-note">允许 {allowed.length} 件灵衣 · 固定 {Object.keys(pins).length} 项</span></summary>
     <label><input type="checkbox" disabled={disabled} checked={!!s.actualAppearance} onChange={e=>update({actualAppearance:e.currentTarget.checked})}/> 没单独锁定的己方和助战，只用实际的再临阶段外观</label>
-    <Help>默认会自动尝试已开放的各个再临阶段。勾上后证明范围变小，同一队伍要试的外观组合也变少。
+    <Help>默认按开战时的技能、宝具、属性、特性等区分已开放的形态，战斗和羁绊等价的外观合并计算。勾上后只用实际再临。战斗中的形态切换仍按技能效果结算。
       灵衣要手动勾选，表示允许己方或助战用它，持有情况请自己核对。己方还要符合上面的羁绊形态限制。锁定的外观只在这个角色入队时生效。</Help>
     <input placeholder="搜索从者名称或编号" value={query} onInput={e=>setQuery(e.currentTarget.value)}/>
     {open&&<div style={{maxHeight:'18rem',overflow:'auto'}}>{data.servants.filter(v=>[v.id,v.no,v.jp,v.cn,v.mc].join(' ').toLowerCase().includes(query.toLowerCase())).map(v=>{
-      const options=v.forms.flatMap(f=>(f.appearances??[]).map(x=>({...x,label:f.label})));
+      const options=v.forms.flatMap(f=>(f.appearances??[]).map(x=>({...x,label:f.label,cost:f.cost??v.cost})));
       return <section key={v.id}><b>{v.cn||v.jp}</b>
         {options.filter(x=>x.costume).map(x=><label><input type="checkbox" disabled={disabled} checked={allowed.includes(x.costume)} onChange={e=>{
           const add=e.currentTarget.checked;
           const battleForms=Object.fromEntries(Object.entries(pins).filter(([,id])=>add||id!==x.costume));
           update({battleForms,costumes:add?[...allowed,x.costume]:allowed.filter(id=>id!==x.costume)});
-        }}/>{x.label} · {x.costume}</label>)}
+        }}/>{x.label} · {x.costume} · 己方 Cost {x.cost}</label>)}
         {['o','s'].map(k=><label>{k==='o'?'己方':'助战'} <select disabled={disabled} value={pins[k+v.id]??''} onChange={e=>pin(k+v.id,e.currentTarget.value)}>
           <option value="">自动</option>{options.filter(x=>x.lc!=null||allowed.includes(x.costume)).map(x=><option value={x.lc??x.costume}>{x.lc!=null?'再临 '+x.lc:'灵衣 '+x.costume}</option>)}
         </select></label>)}

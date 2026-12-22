@@ -41,7 +41,7 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
   // 每个关卡一份归一化过的搜索文本：关卡名（日/中）、章节名、地点名、编号
   const index = useMemo(() => data.quests.map((q) => {
     const w = data.wars[q.w] ?? {}, sp = data.spots[q.s] ?? {};
-    return { q, cat: questCat(q, data), text: norm([q.jp, q.cn, w.jp, w.cn, sp.jp, sp.cn, q.lv, q.id].filter(Boolean).join('|')) };
+    return { q, cat: questCat(q, data), text: norm([q.jp, q.cn, w.jp, w.cn, sp.jp, sp.cn, q.lv, q.id, ...(q.searchAlso??[])].filter(Boolean).join('|')) };
   }), [data, norm]);
 
   const words = text.trim().split(/\s+/).map(norm).filter(Boolean);
@@ -116,6 +116,7 @@ function QuestRow({ data, q, now, onPick, showWar }) {
       <div class="qname">
         <b>{questName(q)}</b> <small>#{q.id}{q.needsItem?' · 消耗道具':''}</small>
         {q.cn && <small>{q.jp}</small>}
+        {q.noSample && <small class="warn">暂无掉落样本</small>}
       </div>
       <div class="muted small">
         {[showWar && warLabel(data, q.w), spotName(data, q.s), q.ap && `${q.ap} AP`, q.lv && `Lv${q.lv}`].filter(Boolean).join(' · ')}

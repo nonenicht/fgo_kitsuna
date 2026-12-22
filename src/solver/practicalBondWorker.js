@@ -10,9 +10,9 @@ const data=JSON.parse(fs.readFileSync(workerData.dataUrl?new URL(workerData.data
 const account=workerData.account??buildAccount(readLoginFile(fs.readFileSync(workerData.accountFile,'utf8')),data);
 const bond=bondUpper({data,account,quest:workerData.quest,settings:workerData.settings??{},scope:workerData.scope??'global',
   supports:workerData.supports??{},build:id=>workerData.frontForms?.[id]});
-parentPort.on('message',({id,ids,line,progress})=>{
+parentPort.on('message',({id,ids,line,progress,formChoice})=>{
   let u=Infinity; // 算不清全部站位就保留
-  try{u=bond.screen(ids,line,progress)}catch{}
+  try{u=bond.screen(ids,line,progress,formChoice)}catch{}
   parentPort.postMessage({id,upper:u});
 });
 parentPort.postMessage({ready:true});

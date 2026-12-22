@@ -1,6 +1,6 @@
 import { grandLabel } from '../core/input.js';
 import { useState } from 'preact/hooks';
-import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className, questEvent } from './common.jsx';
+import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className, questEvent, formCostText, formOption } from './common.jsx';
 import { isOwnedSvt, svtAllowed, activeGrand, isExGrand } from '../core/input.js';
 import { phaseOf } from '../core/quest.js';
 import { QuestBrowser, questStatus, questName, warName, warLabel, spotName } from './quests.jsx';
@@ -231,13 +231,13 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
           <div class="cell-body">
             <div class="row gap clickable" onClick={() => setPicker({ type: 'svt', cell: i })} title="更换从者">
               <Face sv={sv} size={44} />
-              <div><b>{svtName(sv)}</b><div class="muted small">{className(sv.cls)} · cost {sv.cost}{sv.id === grandId ? ' · 冠位' : ''}</div></div>
+              <div><b>{svtName(sv)}</b><div class="muted small">{className(sv.cls)} · cost {formCostText(sv, c.form ?? s.forms?.[sv.id])}{sv.id === grandId ? ' · 冠位' : ''}</div></div>
             </div>
             {sv.forms.length > 1 && (
               <label class="small">形态
                 <select value={c.form ?? ''} onChange={(e) => setCell(i, { ...c, form: e.currentTarget.value === '' ? null : +e.currentTarget.value })}>
-                  <option value="">自动（取收益最高）</option>
-                  {sv.forms.map((f, k) => <option value={k}>{f.label}</option>)}
+                  <option value="">{sv.forms[s.forms?.[sv.id]] ? '沿用 ' + sv.forms[s.forms[sv.id]].label : '自动（取收益最高）'}</option>
+                  {sv.forms.map((f, k) => <option value={k}>{formOption(sv, k)}</option>)}
                 </select>
               </label>
             )}
@@ -285,7 +285,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
       </div>
       {picker?.type === 'svt' && (
         <ServantPickerModal title={`第 ${picker.cell + 1} 格：选择己方从者`} servants={eligible}
-          onPick={(id) => setCell(picker.cell, { kind: 'own', id, form: null, ces: ['auto', 'auto'] })}
+          selectedForms={s.forms} onPick={(id) => setCell(picker.cell, { kind: 'own', id, form: null, ces: ['auto', 'auto'] })}
           onClose={() => setPicker(null)} />
       )}
       {picker?.type === 'ce' && (

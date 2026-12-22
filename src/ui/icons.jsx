@@ -43,8 +43,8 @@ export function CardIcon({ sv, type, crit, index, atk, code, size = 34, title })
   </span>;
 }
 
-export function NpIcon({ sv, size = 34 }) {
-  const t = CARD_TYPES[sv?.np];
+export function NpIcon({ sv, type, size = 34 }) {
+  const t = CARD_TYPES[type ?? sv?.np];
   return <span class="cmd-card np" title={(sv ? who(sv) : '') + ' 宝具' + (t ? '（' + t.name + '）' : '')}>
     <Face sv={sv} size={size} />
     {t && <span class={'cmd-letter ' + t.cls}>{t.name[0]}</span>}
@@ -88,7 +88,7 @@ export function PhysicalCard({ root, id, team, type, crit }) {
 export function ChainView({ cards, root, team, cardId = (id) => id }) {
   return <span class="cards">{(cards ?? []).map((c, k) => <>
     {k > 0 && <span class="sep">→</span>}
-    {c.np != null ? <NpIcon sv={team[c.np]} />
+    {c.np != null ? <NpIcon sv={team[c.np]} type={c.color} />
       : <PhysicalCard root={root} id={cardId(c.svt * 5 + c.card)} team={team} type={c.type} crit={c.critical} />}
   </>)}</span>;
 }

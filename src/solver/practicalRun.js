@@ -1,3 +1,4 @@
+import { formRoster } from './formRoster.js';
 import {codeLevels} from './refineSelection.js';
 // 新实战计算（普通多面本）的一次运行：试伤 → 实测 → 读本 → 组队算账 → 引擎找打法 → 换实际礼装照搬 → 羁绊榜。
 // APP 的本机计算服务和实验脚本（tools/learning/from-scratch.mjs）共用这一份（SPEC 第 10 节 2026-12-10）。
@@ -118,6 +119,7 @@ export function practicalSetup(o, tables) {
     if (!svt.has(id)) continue;
     supports[inPool.has(id) ? id : SUPPORT_BASE + id] = supportBuild(id);
   }
+  const shapes = formRoster({dataDir,data,s,ids,own,supports});
   const entities = Object.keys(supports).map(Number).filter((k) => k >= SUPPORT_BASE);
   // 能不能组成一队（和下面 allowTrio 的规则一致）：己方 3 位，或己方 2 位加 1 位单独编号的助战（每组最多一位助战）；
   // 助战限前排时，三人里要有能借的（单独编号的，或本身在候选里、也能借的）。
@@ -142,19 +144,23 @@ export function practicalSetup(o, tables) {
   const supportCe = fixedAt >= 0 && fixedAt < 3 ? pickCe(s.cells[fixedAt]) : undefined;
   const withCe = (b, ce) => (ce === undefined ? { ...b, ...(bench.ce && { ce: bench.ce }) } : ce ? { ...b, ce } : { ...b });
   // 找打法时用的从者：自己的按基准，单独编号的助战按助战练度；没锁礼装的带按攻击力挑的那张礼装
-  const searchBuild = (id, crit = false) => {
-    if (id >= SUPPORT_BASE) { const { ce, ceLv, ceMlb, ...b } = supports[id]; return withCe(b, supportCe); }
-    const b = own.get(id);
-    return withCe(crit ? critOf(b) : b, ownCe.get(id));
+  const searchBuild = (token, crit = false) => {
+    const shape=shapes.get(token);
+    if (!shape) throw Error('没有可用的战斗外观，请检查再临与灵衣设置。');
+    if (!shape.mine) { const { ce, ceLv, ceMlb, ...b } = shape.friend; return withCe(b, supportCe); }
+    return withCe(crit ? critOf(shape.mine) : shape.mine, ownCe.get(shape.id));
   };
 
   // 御主礼装：默认七件或自选名单，统一按 10 级参加搜索和后续比较
   const choice = codeChoice(s);
   const wanted=codeLevels(data.mysticCodes,choice);
+  // 保持编队输入校验在读取游戏数据之前。预案复用御主礼装这次读取的技能表。
+  tables ??= combatTables(dataDir);
+  const costOfSkill=id=>tables.BS.get(id)?.script?.NP_HIGHER?.at(-1)??0;
   const codes=mysticCodeOptions(dataDir,wanted,tables).all;
   const refineCodes=codes.map(({id,level})=>({id,level}));
   return { svt, q, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
-    searchBuild, codes, refineCodes };
+    searchBuild, codes, refineCodes, shapes, costOfSkill };
 }
 
 /**
@@ -180,7 +186,8 @@ export function referenceFloor(o, st) {
   const at = front.findIndex((m) => m.kind === 'support');
   const borrow = at >= 0 ? ids[at] : null;
   const { variants } = referenceCells(ref, cells);
-  const best = referenceBond({ data, account, quest: o.quest, settings: o.bondSettings, scope: st.scope, supports: st.supports, variants, ids, borrow, build: st.searchBuild });
+  const best = referenceBond({ data, account, quest: o.quest, settings: o.bondSettings, scope: st.scope, supports: st.supports, variants, ids, borrow, build: st.searchBuild,
+    formChoices: st.shapes?.combinations(ids,front).map(tokens=>st.shapes.choice(tokens)) });
   if (!best) throw Error('参考打法：这三人在前排时凑不出合法的编成，请看 cost 上限、关卡编成限制和编队里的锁定');
   return { ids, borrow, score: best.score, bond: best.bond, layout: best.layout, support: best.support,
     note: '没有验证打法；后排和没选的礼装由羁绊计算挑。榜上只列羁绊比它高、验证过的结果' };
@@ -189,18 +196,31 @@ export function referenceFloor(o, st) {
 /** 跑一次。返回 { report, stats, plans, timing }。engines：[{ ask(req) }]，几个就同时用几个 */
 export async function runPractical(o) {
   const { data, account, s, quest, engines, signal = null, worker = {}, log = () => {}, onProgress = () => {}, onWin = () => {}, onRoute = () => {}, onStage = () => {} } = o;
-  const t0 = performance.now(), elapsed = () => (performance.now() - t0) / 1000;
+  const { pause = null } = o;
+  const paused = () => pause?.paused && !signal?.aborted;
+  // 暂停可能早于引擎就绪。使用同一时钟的差值，避免把启动前的暂停再扣一次。
+  const now = () => performance.now() - (pause?.elapsedMs() ?? 0);
+  const t0 = now(), elapsed = () => (now() - t0) / 1000;
   const st = practicalSetup(o);
   const { svt, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
-    searchBuild, codes, refineCodes } = st;
+    searchBuild, codes, refineCodes, shapes } = st;
   // 参考打法的羁绊（不用引擎）。填得不对在试伤之前就报错
-  const reference = referenceFloor(o, st);
+  // 活动以全程累计羁绊为目标，单局参考值、普通榜首和手动入榜成绩均不能用作下限。
+  const activityOnly = typeof o.onActivity === 'function';
+  let reference = activityOnly ? null : referenceFloor(o, st);
   if (reference) log(`参考打法：前排就是这三人时羁绊最高 ${reference.bond}，只找比它高的`);
   const stamps = [];
   const mark = (label) => { stamps.push([label, elapsed()]); onStage(label, elapsed()); };
   async function each(jobs, run) {
     let next = 0;
-    await Promise.all(engines.map(async (e) => { while (next < jobs.length && !signal?.aborted && !e.retired) { const j = jobs[next++]; await run(e, j); } }));
+    await Promise.all(engines.map(async (e) => {
+      while (true) {
+        while (paused()) await pause.wait();
+        if (next >= jobs.length || signal?.aborted || e.retired) return;
+        await run(e, jobs[next++]);
+      }
+    }));
+    while (paused()) await pause.wait();
   }
 
   // 算的过程中按“给电脑留的空闲内存”增减引擎（watchMemory）。memory：{ free() → 空闲字节数, keepFreeGB, max, grow, everyMs, settleMs }，
@@ -210,7 +230,7 @@ export async function runPractical(o) {
   const keep = o.memory?.keepFreeGB ?? KEEP_FREE_GB;
   const gb = (x) => (x / 2 ** 30).toFixed(1);
   const say = (n, m) => (o.onEngines ? o.onEngines(n, m) : log(m));
-  const watch = o.memory?.free ? watchMemory({ engines, free: o.memory.free, keepFreeGB: keep, max: o.memory.max ?? engines.length,
+  const watch = o.memory?.free ? watchMemory({ engines, pause, free: o.memory.free, keepFreeGB: keep, max: o.memory.max ?? engines.length,
     grow: o.memory.grow, everyMs: o.memory.everyMs, settleMs: o.memory.settleMs, onAdded: (e) => hooks.add?.(e),
     onChange: (step, n, free) => {
       if (step < 0) { changes.closed++; say(n, `空闲内存 ${gb(free)} GB，少于留的 ${keep} GB，关掉 1 个引擎，还剩 ${n} 个`); }
@@ -222,17 +242,36 @@ export async function runPractical(o) {
     stats: { tried: 0, found: 0, pruned: 0, stoppedBy: 'user' }, slow: [], plans, timing: stamps, seconds: elapsed(),
     bench: { ce: bench.ce, atk: bench.atk }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
     engines: engines.filter((e) => !e.retired).length, enginesAtStart: startCount, engineChanges: changes, engineNote: o.engineNote ?? null });
-  // 停止时兑现的 Promise：和还在算的步骤比谁先到
-
+  // 参考打法只更换三个前排和它们的礼装。账号、参与范围、关卡和配队设置一律取开算时的快照。
+  // 直接走羁绊计算，不等引擎空闲。若还在试伤，先发出参考编成，稍后建榜时沿用新下限。
+  let live=true,activeBond=null;
+  function applyReference(ref){
+    if(!live||stopped())throw Error('本轮计算已经停止，不能再应用参考打法。');
+    const next=referenceFloor({...o,s:{...s,reference:ref}},st);
+    if(!next||!Number.isSafeInteger(next.score))throw Error('请先启用并填好参考打法。');
+    if(reference&&next.score<reference.score)throw Error('本轮已有更高的参考打法。要降低参考下限，请重新计算。');
+    activeBond?.raiseFloor(next.score);
+    reference=next;
+    if(activeBond)hooks.referenceUpdated?.();
+    o.onBoard?.({...(activeBond?.report()??{board:[],backup:[],boardSize}),reference});
+    return reference;
+  }
   try {
+    if(reference)o.onBoard?.({board:[],backup:[],boardSize,reference});
+    if(!activityOnly)o.bindReference?.(applyReference);
     return await body();
-  } finally { watch?.stop(); }
+  } finally {
+    live=false;
+    watch?.stop();
+    o.bindReference?.(null);
+  }
 
   async function body() {
 
   // ① 单人试伤（己方两档；单独编号的助战一档）
+  while (paused()) await pause.wait();
   const probes = {}; let waves = null, failed = 0;
-  const probeIds = [...ids, ...entities];
+  const probeIds = shapes.tokens;
   if (!enough) {
     // 组不成队（走到这里一定是面数不知道、这关又没设过；例：第一层一个能上场的都没有、助战又限后排）。
     // 不试伤，只读一下关卡有几面（引擎的 rearCatalog 不用队伍）：单面本就退回原来的搜索（单面本默认三层全选）；
@@ -240,39 +279,68 @@ export async function runPractical(o) {
     if (!signal?.aborted) {
       const e = engines.find((x) => !x.retired) ?? engines[0];
       const r = await e.ask({ mode: 'rearCatalog', quest });
+      while (paused()) await pause.wait();
       if (stopped()) return stopResult();
       if (r?.ok && r.questMechanics?.waves === 1) return { singleWave: true };
     }
     throw lacking();
   }
   if (stopped()) return stopResult();
+  const cache=await o.openProbes?.(engines.find(e=>!e.retired));
+  if(stopped())return stopResult();
+  const askProbe=(e,req)=>cache?cache.request(e,req):e.ask(req);
   await each(probeIds, async (e, id) => {
-    const a = await e.ask({ mode: 'probe', quest, team: [searchBuild(id)], mysticCode: null, options: opts });
-    if (!a.ok) { failed++; return; }
-    const b = id >= SUPPORT_BASE ? a : await e.ask({ mode: 'probe', quest, team: [searchBuild(id, true)], mysticCode: null, options: opts });
+    const a = await askProbe(e,{ mode: 'probe', quest, team: [searchBuild(id)], mysticCode: null, options: opts });
+    while (paused()) await pause.wait();
+    if (stopped()) return;
+    const identity=shapes.identity(id);
+    const name=svt.get(identity)?.cn??identity;
+    const bld=searchBuild(id),look=bld.battleForm??bld.limitCount??4;
+    if (!a.ok || !a.profile) { failed++; log(`${name} 形态 ${look} 试伤失败，未参与本轮提名。原因为 ${a.error??'缺少试伤数据'}`); return; }
+    if (a.probeErrors?.length) log(`${name} 形态 ${look} 部分试伤未完成。原因为 ${a.probeErrors[0]}`);
+    // 第二份只取当前形态的普通卡。完整出击配置相同就直接用第一份。
+    const faceBuild = shapes.get(id).mine ? searchBuild(id, true) : null;
+    const b = !faceBuild || JSON.stringify(faceBuild) === JSON.stringify(bld) ? a :
+      await askProbe(e,{ mode: 'probe', facesOnly: true, quest, team: [faceBuild], mysticCode: null, options: opts });
+    if (stopped()) return;
     waves ??= a.waves;
     probes[id] = { profile: { ...a.profile, faces: b.ok ? b.profile.faces : a.profile.faces } };
   });
   if (stopped()) return stopResult();
   if (!waves) throw Error('试伤没有成功，请检查关卡和引擎');
   if (waves.length < 2) return { singleWave: true };
-  mark(`单人试伤 ${probeIds.length} 位`);
+  o.onMultiWave?.();
+  mark(`单人试伤 ${new Set(probeIds.map(shapes.identity)).size} 位${probeIds.length>ids.length+entities.length?'（含 '+probeIds.length+' 种出击配置）':''}${failed?' · '+failed+' 种试伤失败':''}`);
 
   // ② “出手者 + 辅助”实测
-  const rarity = (id) => svt.get(realOf(id))?.r ?? 5;
-  const rosterP = Object.entries(probes).map(([id, x]) => ({ ...settleBranches(x.profile), id: +id, rarity: rarity(+id), tdLv: searchBuild(+id).tdLv ?? 5 }));
+  const rarity = (id) => svt.get(shapes.identity(id))?.r ?? 5;
+  const rosterP = Object.entries(probes).map(([id, x]) => {
+    const p=settleBranches(x.profile);
+    return {...p,id:+id,person:shapes.identity(+id),rarity:rarity(+id),tdLv:searchBuild(+id).tdLv??5,
+      ...(p.npForms?.length && {npForms:p.npForms.map(v=>settleBranches(v))})};
+  });
   const first = readQuest({ waves, roster: rosterP });
-  const attackers = [...new Set(first.key.flatMap((w) => first.waves[w].attackers.filter((a) => a.cls < 5).slice(0, 8).map((a) => a.id)))];
+  const distinct=(rows,n)=>{
+    const seen=new Set(), out=[];
+    for(const r of rows){
+      const person=shapes.identity(r.id);
+      if(!seen.has(person)){seen.add(person);out.push(r.id);}
+      if(out.length===n)break;
+    }
+    return out;
+  };
+  const attackers = [...new Set(first.key.flatMap((w) => distinct(first.waves[w].attackers.filter((a) => a.cls < 5),8)))];
   const helpScore = (x) => Math.max(...first.key.map((w) => x.buff[w].all));
-  const helpers = first.sheet.slice().sort((a, b) => helpScore(b) - helpScore(a)).slice(0, 24).map((x) => x.id);
-  const pairList = attackers.flatMap((a) => helpers.filter((h) => h !== a).map((h) => [a, h]));
+  const helpers = distinct(first.sheet.slice().sort((a, b) => helpScore(b) - helpScore(a)),24);
+  const pairList = attackers.flatMap((a) => helpers.filter((h) => shapes.identity(h)!==shapes.identity(a)).map((h) => [a, h]));
   const pairs = {};
   await each(pairList, async (e, [a, h]) => {
-    const r = await e.ask({ mode: 'probePair', quest, team: [searchBuild(a), searchBuild(h)], mysticCode: null, options: opts });
+    const r = await askProbe(e,{ mode: 'probePair', npOnly: true, quest, team: [searchBuild(a), searchBuild(h)], mysticCode: null, options: opts });
     if (r.ok && !r.probeErrors) pairs[a + '/' + h] = { damage: r.pair.damage };
   });
   if (stopped()) return stopResult();
-  mark(`实测 ${pairList.length} 对`);
+  const reused=cache?.finish();
+  mark(`实测 ${pairList.length} 对`+(reused?'（单人和搭档共复用 '+reused+' 次试伤）':''));
 
   // ③ 读本，打法方案（用户勾掉的不试）
   const reading = readQuest({ waves, roster: rosterP, pairs });
@@ -285,11 +353,19 @@ export async function runPractical(o) {
     const { battleForm, limitCount } = searchBuild(id);
     return [id, { battleForm, limitCount }];
   }));
-  const pool = bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports, frontForms }, log });
+  while (paused()) await pause.wait();
+  if (stopped()) return stopResult(plans);
+  const pool = activityOnly ? { n:0, count:()=>0, close(){} } : bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports, frontForms }, log, pause, signal });
   try {
     let backupsDirty=false, sentBackup=false;
-    const bond = bondRace({ data, account, quest, options: opts, settings: o.bondSettings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,
-      backgroundWidth: pool.n + 2, build: (id) => searchBuild(id), atk, warn: log, floor: reference?.score ?? null, manualBest:o.manualBest,
+    const settings = activityOnly && o.activityCells ? {...o.bondSettings,cells:o.activityCells} : o.bondSettings;
+    const required=activityOnly?settings.cells?.slice(0,3).map(c=>c?.id).filter(Boolean):null;
+    // 只有用户锁死的前排身份可以在生成前过滤。助战单独编号时仍按真实从者匹配。
+    const allowTrio=required?.length ?
+      t=>required.every(id=>t.some(token=>shapes.identity(token)===id))&&shapes.allowed(t,scope) :
+      t=>shapes.allowed(t,scope);
+    const bond = bondRace({ data, account, quest, options: opts, settings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,
+      backgroundWidth: pool.n + 2, build: (id) => searchBuild(id), atk, warn: log, floor: reference?.score ?? null, manualBest:activityOnly?null:o.manualBest,
       onBackup:()=>{backupsDirty=true;if(!sentBackup)sendBoard();},
       // onBoard(report)：每出一个结果把当前的羁绊榜和备选榜交出去（页面用原来的结果区显示，SPEC 第 10 节 2026-12-10）
       onWin: (...a) => { onWin(...a); sendBoard(); } });
@@ -300,17 +376,18 @@ export async function runPractical(o) {
       backupsDirty=false;
       o.onBoard?.(report());
     }
-    if (reference) sendBoard();
+    activeBond=bond;
     const out = await race({ reading, roster: rosterP, pairs, codes, rules: {
-      tierOf, maxTier: Infinity, planAllowed: (i) => plans[i]?.on !== false,
-      // 单独编号的助战每队最多一位；助战限定前排时，三人里要有能借的
-      allowTrio: (t) => { const n = t.filter((id) => id >= SUPPORT_BASE).length; if (n > 1) return false;
-        return scope !== 'front' || n === 1 || t.some((id) => supports[id]); },
-    }, engines, quest, options: opts, build: (id) => searchBuild(id), bond, warn: log, signal,
-      seconds: { valueOf: () => Math.max(0, (o.seconds ?? 3600) - elapsed()) }, retryBounds: true, stopAfter, progressSeconds: o.progressSeconds ?? 60, hooks,
+      tierOf: token=>tierOf(shapes.owner(token)), maxTier: Infinity, planAllowed: (i) => plans[i]?.on !== false,
+      // 外观可参与读本，但同一人不能同时占两个位置。送到羁绊计算前还原原始编号和身份。
+      owner:shapes.owner, formChoice:shapes.choice,
+      costOfSkill:st.costOfSkill,
+      allowTrio,
+    }, engines, quest, options: opts, build: (id) => searchBuild(id), bond, warn: log, signal, pause,
+      seconds: { valueOf: () => Math.max(0, (o.seconds ?? 3600) - elapsed()) }, retryBounds: true, onActivity:o.onActivity, stopAfter:activityOnly?0:stopAfter, progressSeconds: o.progressSeconds ?? 60, hooks,
       onProgress: (x) => {if(backupsDirty)sendBoard();onProgress({ ...x, uppers: pool.count(), seconds: elapsed(), engines: engines.filter((e) => !e.retired).length, free: o.memory?.free?.() });}, onRoute, onReady: () => mark('组队算账完毕') });
     // slow：每个试过的三人组用了多少引擎时间（[秒, 三人, 安排数, 找到打法]），排查慢在哪类组上用
-    return { report: report(), stats: { ...out.stats, pruned: bond.stats.skipped, uppers: pool.count() }, slow: out.slow, plans, timing: stamps, seconds: elapsed(),
+    return { report: report(), stats: { ...out.stats, pruned: bond.stats.skipped, uppers: pool.count(), ...(reused&&{reusedProbes:reused}) }, slow: out.slow, plans, timing: stamps, seconds: elapsed(),
       bench: { ce: bench.ce, atk: bench.atk }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
       engines: engines.filter((e) => !e.retired).length, enginesAtStart: startCount, engineChanges: changes, engineNote: o.engineNote ?? null };
   } finally { pool.close(); }
@@ -356,9 +433,11 @@ export async function recheckBackup(o) {
     supports: st.supports, refineCodes:selected, codeProfiles:codes, build: (id) => st.searchBuild(id), atk: st.atk, floor: reference?.score ?? null,
     warn: (msg) => { if (!signal?.aborted) log(msg); } });
   // 找打法时的队伍（和 race 一样按三人的顺序），实际编成只换礼装
-  const baseline = ids.map((id) => st.searchBuild(id));
+  const tokens=st.shapes.restore(ids,entry.formChoice??entry.route.formChoice);
+  const formChoice=st.shapes.choice(tokens);
+  const baseline = tokens.map(token=>st.searchBuild(token));
   const result=await bond.recheck(ids, route, mc, askNow, () => signal?.aborted === true, baseline,
-    { done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, alternatives:selected, includeOriginal, onProgress,
+    { formChoice, placementChange:o.placementChange, done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, alternatives:selected, includeOriginal, onProgress,
       teamEffects:team=>readTeamEffects(o.dataDir, tables, team) });
   if(result.ok)result.allowMainBest=!result.win.mysticCode || st.codes.some(c=>c.id===result.win.mysticCode.id);
   return result;
@@ -371,7 +450,7 @@ export async function recheckBackup(o) {
  *   一次只增减一个，上一次做完（关掉的退出了、新开的载入了）以后至少隔 settleMs（默认 30 秒）才做下一次。
  * engines：[{ retire() → 退出时兑现的 Promise }]，新开的会 push 进来并交给 onAdded。返回 { stop, tick }；tick 给测试直接调用。
  */
-export function watchMemory({ engines, free, keepFreeGB = KEEP_FREE_GB, max = Infinity, grow = null, everyMs = 5000, settleMs = 30000,
+export function watchMemory({ engines, free, keepFreeGB = KEEP_FREE_GB, max = Infinity, grow = null, everyMs = 5000, settleMs = 30000, pause = null,
   now = () => Date.now(), onAdded = () => {}, onChange = () => {} }) {
   let busy = null, last = now();
   const done = () => { busy = null; last = now(); };
@@ -385,9 +464,10 @@ export function watchMemory({ engines, free, keepFreeGB = KEEP_FREE_GB, max = In
       e.retired = true;
       busy = Promise.resolve(e.retire?.()).catch(() => {}).finally(done);
       onChange(-1, live.length - 1, f);
-    } else if (grow && live.length < max && memoryRoomy(f, keepFreeGB)) {
+    } else if (grow && !pause?.paused && live.length < max && memoryRoomy(f, keepFreeGB)) {
       busy = Promise.resolve(grow()).then((e) => {
         if (!e) return;
+        if (pause?.paused) return e.retire?.();
         engines.push(e);
         onAdded(e);
         onChange(1, engines.filter((x) => !x.retired).length, f);
@@ -405,24 +485,36 @@ export function watchMemory({ engines, free, keepFreeGB = KEEP_FREE_GB, max = In
  * 返回 { engines（给 runPractical 的 [{ ask, retire }]）, ready（各引擎的就绪信息）, note（“引擎 N 个（…）”）, max, grow }。
  * grow：算的过程中再开一个，给 runPractical 的 memory.grow。
  */
-export async function startEngines(pool, { want, bondThreads, keepFreeGB = KEEP_FREE_GB, free, cpus, signal = null }) {
+export async function startEngines(pool, { want, bondThreads, keepFreeGB = KEEP_FREE_GB, free, cpus, signal = null, pause = null }) {
   const lim = engineLimits({ want, free: free(), cpus, bondThreads, keepFreeGB });
   const ready = await pool.start(1);
   const rest = Math.min(lim.count - 1, moreEngines({ free: free(), bondThreads, keepFreeGB }));
-  if (rest > 0 && !signal?.aborted) ready.push(...await pool.start(rest));
+  // 首引擎就绪便可绑定参考打法。在启动阶段暂停时只保留它，恢复后由 watchMemory 增开。
+  if (rest > 0 && !signal?.aborted && !pause?.paused) ready.push(...await pool.start(rest));
   const wrap = () => ({ ask: (req) => pool.request(req), retire: () => pool.retire() });
   const n = pool.workers.length;
   const engines = Array.from({ length: n }, wrap);
   const head = want === 'auto' ? `自动，CPU 允许 ${lim.cpu} 个` : `最多 ${lim.max} 个`;
   const note = `引擎 ${n} 个（${head}；给电脑留 ${keepFreeGB} GB 空闲内存时内存允许 ${lim.mem} 个${n < lim.count ? `；开了第一个以后空闲内存只够再开 ${n - 1} 个` : ''}）`;
-  const grow = async () => { if (signal?.aborted) return null; await pool.start(1); return wrap(); };
+  const grow = async () => { if (signal?.aborted || pause?.paused) return null; await pool.start(1); return wrap(); };
   return { engines, ready, note, max: lim.max, grow };
 }
 
 /** 后台线程池：固定每组三名参战者求羁绊上限 */
-function bondPool({ n, worker, log }) {
+function bondPool({ n, worker, log, pause, signal }) {
   const idle = [], queue = [], waiting = new Map(); let seq = 0, done = 0;
-  const pump = () => { while (idle.length && queue.length) { const w = idle.pop(), job = queue.shift(); w.job = job.id; w.postMessage(job); } };
+  let closed = false, sleeping = false;
+  const pump = () => {
+    if (closed || signal?.aborted || !idle.length || !queue.length) return;
+    if (pause?.paused) {
+      if (!sleeping) {
+        sleeping = true;
+        pause.wait().then(() => { sleeping = false; pump(); });
+      }
+      return;
+    }
+    while (idle.length && queue.length) { const w = idle.pop(), job = queue.shift(); w.job = job.id; w.postMessage(job); }
+  };
   const workers = Array.from({ length: Math.max(1, n) }, () => {
     const w = new Worker(new URL('./practicalBondWorker.js', import.meta.url), { workerData: worker });
     w.on('message', (m) => { if (!m.ready) { done++; waiting.get(m.id)?.(m.upper); waiting.delete(m.id); } idle.push(w); pump(); });
@@ -443,7 +535,14 @@ function bondPool({ n, worker, log }) {
   });
   return {
     n: workers.length,
-    upper: (ids, line, progress) => workers.every(w => w.lost) ? Promise.resolve(Infinity) : new Promise((r) => { const id = ++seq; waiting.set(id, r); queue.push({ id, ids, line, progress }); pump(); }),
-    count: () => done, close: () => workers.forEach((w) => w.terminate()),
+    upper: (ids, line, progress, formChoice) => closed || signal?.aborted || workers.every(w => w.lost) ? Promise.resolve(Infinity) : new Promise((r) => { const id = ++seq; waiting.set(id, r); queue.push({ id, ids, line, progress, formChoice }); pump(); }),
+    count: () => done,
+    close: () => {
+      closed = true;
+      for (const resolve of waiting.values()) resolve(Infinity);
+      waiting.clear();
+      queue.length = 0;
+      workers.forEach((w) => w.terminate());
+    },
   };
 }

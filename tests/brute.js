@@ -38,9 +38,15 @@ export function bruteForce(inp) {
     const lockedOwnCEs = new Set(slots.filter((s) => s[2] !== 'auto' && s[2] != null).map((s) => s[2]));
     const avail = ownAuto.filter((id) => !lockedOwnCEs.has(id));
 
-    const formRec = (k, forms) => {
+    const formRec = (k, forms, cost = 0) => {
       if (k === own.length) { ceRec(0, forms, [], new Set()); return; }
-      for (const f of formChoices[k]) { forms.push(f); formRec(k + 1, forms); forms.pop(); }
+      const sv = inp.servants[cells[own[k]].id];
+      for (const f of formChoices[k]) {
+        // 独立按出战形态扣费。费用非负，光从者就超出上限的分支无需枚举礼装。
+        const next = cost + (sv.forms[f].cost ?? sv.cost);
+        if (next > inp.costLimit) continue;
+        forms.push(f); formRec(k + 1, forms, next); forms.pop();
+      }
     };
     const ceRec = (k, forms, assign, used) => {
       if (k === slots.length) { supRec(0, forms, assign, []); return; }

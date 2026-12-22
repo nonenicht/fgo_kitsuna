@@ -52,7 +52,7 @@ export function buildEventBond(engineDir) {
 }
 
 // 函数中的特性是作用条件。只看本活动的追加特性，不能将其他活动的同名特性并进来。
-function matchingLimits(svt, eventId, traits) {
+export function matchingLimits(svt, eventId, traits) {
   const adds = (svt.traitAdd ?? []).filter(t => (!t.eventId || t.eventId === eventId) &&
     (!t.condType || t.condType === 'none'));
   const matches = list => list?.some(t => traits.has(t.id));

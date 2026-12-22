@@ -414,6 +414,12 @@ details.plan[open] > .plan-head::before { content: '▾'; }
 .manual-owner, .manual-kit button, .manual-wave button:has(.cmd-card), .manual-sequence button { display: inline-flex; align-items: center; gap: 4px; }
 .manual-chain button { flex-direction: column; min-width: 76px; }
 .manual-any { display: grid; place-items: center; min-height: 34px; font-size: .9rem; }
+.manual-colors { margin-top: 8px; }
+.manual-colors button:has(.manual-color) { padding: 3px; }
+.manual-color { display: inline-grid; place-items: center; min-width: 60px; min-height: 34px; color: #fff; font-weight: 700; border-radius: 5px; }
+.manual-color.buster { background: #ae2929; }
+.manual-color.arts { background: #1855a5; }
+.manual-color.quick { background: #117349; }
 .manual-sequence { padding-inline-start: 1.9rem; }
 .manual-wave small { font-size: .75rem; }
 .manual-submit { position: sticky; bottom: 0; padding: 8px 0; background: white; border-top: 1px solid var(--line); z-index: 2; }

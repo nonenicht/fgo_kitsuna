@@ -162,7 +162,33 @@ describe('数据更新', () => {
     }
   });
 
-  it('一小时内复用结果，到点并发复检只发一次请求，失败后下轮能恢复', async () => {
+  it('手动和重新打开可以绕过缓存，正在下载时复用同一份请求', async () => {
+    const b = bundledPair(), remote = { ...siteFiles(), ...remoteEngine(chaldeaDir({ 'a.json': '{}' }, { timestamp: 200 })) };
+    const fetchImpl = fakeFetch(remote);
+    const s = storeOf(tmp(), b, remote, { fetchImpl });
+    const old = await s.update();
+    expect(old.site.status).toBe('updated');
+    expect(old.nextCheckAt - old.checkedAt).toBe(3600000);
+    Object.assign(remote, siteFiles({version:'bee222', generatedAt:'2026-12-11T00:00:00Z'}));
+    expect(await s.update()).toBe(old);
+    const check = s.update({force:true});
+    expect(s.update({force:true})).toBe(check);
+    expect(s.update()).toBe(check);
+    expect((await check).site.version.version).toBe('bee222');
+    expect(fetchImpl.calls.filter(x => x === BASE + 'version.json')).toHaveLength(2);
+  });
+
+  it('站点格式比本机低或高都必须尝试本机补检，绝不能直接套用不兼容的内容', async () => {
+    for (const format of [1, 7]) {
+      const fallback = vi.fn(async () => null);
+      const s = storeOf(tmp(), bundledPair(), siteFiles({format}), { fallback });
+      expect((await s.update()).site).toEqual({status:'format', remoteFormat:format});
+      expect(fallback).toHaveBeenCalledOnce();
+      expect(s.current().bundled).toBe(true);
+    }
+  });
+
+  it('失败五分钟内复用结果，到点并发复检只发一次请求，成功缓存一小时', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
     try {
       const remote = siteFiles({ sha256: 'a'.repeat(64) });
@@ -172,10 +198,10 @@ describe('数据更新', () => {
       expect(first.site.status).toBe('error');
       expect(s.current().bundled).toBe(true);
       Object.assign(remote, siteFiles(), remoteEngine(chaldeaDir({ 'a.json': '{}' }, { timestamp: 200 })));
-      clock.mockReturnValue(3599999);
+      clock.mockReturnValue(299999);
       expect(await s.update()).toBe(first);
       expect(fetchImpl.calls.filter(u => u === BASE + 'version.json')).toHaveLength(1);
-      clock.mockReturnValue(3600000);
+      clock.mockReturnValue(300000);
       const next = s.update();
       expect(s.update()).toBe(next);
       const result = await next;
@@ -183,7 +209,9 @@ describe('数据更新', () => {
       expect(s.site().version.chaldea.timestamp).toBe(200);
       expect(s.engine().manifest.timestamp).toBe(200);
       expect(fetchImpl.calls.filter(u => u === BASE + 'version.json')).toHaveLength(2);
-      clock.mockReturnValue(7200000);
+      clock.mockReturnValue(3899999);
+      expect(await s.update()).toBe(result);
+      clock.mockReturnValue(3900000);
       expect((await s.update()).site.status).toBe('latest');
       expect(fetchImpl.calls.filter(u => u === BASE + 'version.json')).toHaveLength(3);
     } finally {

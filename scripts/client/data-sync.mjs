@@ -56,7 +56,7 @@ function checkManifest(m) {
 }
 
 async function getBytes(fetchImpl, url, timeoutMs = 120000) {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'fgo-kitsuna-client' } });
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'fgo-kitsuna-client', 'Cache-Control': 'no-cache' } });
   if (res.status === 404) return null;
   if (!res.ok) throw Error(`HTTP ${res.status}：${url}`);
   return Buffer.from(await res.arrayBuffer());
@@ -89,13 +89,24 @@ const tmpName = (root) => path.join(root, '.part-' + crypto.randomBytes(6).toStr
  * 内容版本和配套的 Chaldea 版本都没变就算最新（只有 Chaldea 变了也要更新，引擎数据才会跟着换）。
  * 返回 { status: 'none' | 'latest' | 'format' | 'updated', ... }。只下载，不切换；切换由 data-store 两份一起做。
  */
+export function isNewSnapshot(a, b) {
+  // 不允许任一数据源倒退。机器时钟不准或本机补检较晚时，以已知上游的进度为准。
+  for (const key of ['chaldea', 'atlas']) {
+    if (Number.isSafeInteger(b[key]?.timestamp) &&
+        (!Number.isSafeInteger(a[key]?.timestamp) || a[key].timestamp < b[key].timestamp)) return false;
+  }
+  // 旧清单缺少 Atlas 标记时无法证明两个来源都不落后，仍采用原来的生成时间规则。
+  const newer = ['chaldea', 'atlas'].every(k => Number.isSafeInteger(b[k]?.timestamp)) &&
+    (a.chaldea.timestamp > b.chaldea.timestamp || a.atlas.timestamp > b.atlas.timestamp);
+  return newer || String(a.generatedAt ?? '') > String(b.generatedAt ?? '');
+}
+
 export async function syncSiteData({ base, current, root, format, fetchImpl = fetch }) {
   const v = await getJson(fetchImpl, base + 'version.json');
   if (!v) return { status: 'none' };
   if (v.format !== format) return { status: 'format', remoteFormat: v.format ?? null };
   const same = v.version === current.version && v.chaldea?.timestamp === current.chaldea?.timestamp && v.atlas?.hash === current.atlas?.hash;
-  if (v.chaldea?.timestamp < current.chaldea?.timestamp || v.atlas?.timestamp < current.atlas?.timestamp) return { status: 'latest' };
-  if (same || !(String(v.generatedAt) > String(current.generatedAt))) return { status: 'latest' };
+  if (same || !isNewSnapshot(v, current)) return { status: 'latest' };
   if (!/^[0-9a-f]{6,40}$/.test(v.version ?? '') || !HEX64.test(v.sha256 ?? '') || !Number.isSafeInteger(v.chaldea?.timestamp))
     throw Error('网页数据的版本信息不对');
   const bytes = await getBytes(fetchImpl, base + 'data.json');
@@ -105,7 +116,7 @@ export async function syncSiteData({ base, current, root, format, fetchImpl = fe
   if (data.version !== v.version || data.generatedAt !== v.generatedAt || data.format !== format ||
       data.chaldea?.timestamp !== v.chaldea.timestamp) throw Error('data.json 和版本信息对不上');
   await fsp.mkdir(root, { recursive: true });
-  const tmp = tmpName(root), dest = path.join(root, v.version + '-' + v.chaldea.timestamp + (v.atlas?.timestamp > 0 ? '-' + Number(v.atlas.timestamp) : ''));
+  const tmp = tmpName(root), dest = path.join(root, v.version + '-' + v.chaldea.timestamp + (v.atlas?.timestamp > 0 ? '-' + Number(v.atlas.timestamp) + '-' + v.sha256.slice(0, 16) : ''));
   await fsp.mkdir(tmp);
   await fsp.writeFile(path.join(tmp, 'data.json'), bytes);
   await fsp.writeFile(path.join(tmp, 'version.json'), JSON.stringify(v));
@@ -133,8 +144,10 @@ export async function syncEngineData({ base, current, root, appVersion, want, fe
     let downloaded = 0, bytes = 0, done = 0;
     await mapLimit(names, 4, async (name) => {
       const want = remote.files[name], old = current.manifest?.files?.[name];
-      if (old && old.sha256 === want.sha256 && current.dir) {
-        await fsp.copyFile(path.join(current.dir, name), path.join(tmp, name));
+      const cached = old?.sha256 === want.sha256 && current.dir ?
+        await fsp.readFile(path.join(current.dir, name)).catch(() => null) : null;
+      if (cached && cached.length === want.size && sha256(cached) === want.sha256) {
+        await fsp.writeFile(path.join(tmp, name), cached);
       } else {
         const b = await getBytes(fetchImpl, base + 'engine/' + name);
         if (!b) throw Error('网站上缺少引擎数据文件 ' + name);

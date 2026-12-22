@@ -10,8 +10,10 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { workerData } from 'node:worker_threads';
 import { summarizeRestrictions } from '../src/core/quest.js';
-import { DATA_FORMAT } from '../src/dataFormat.js';
+import { DATA_FORMAT, PUBLISHED_FORMATS } from '../src/dataFormat.js';
+import { legacyView, writeData } from './data-compat.mjs';
 import { buildBondCampaigns, buildEventBondFromParts } from './event-bond.mjs';
+import { buildFarming } from './planner-data.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const localRefresh = workerData?.refresh;
@@ -123,7 +125,7 @@ function buildCEs(equips, ceNames) {
 const ATTRIBUTE_TRAIT = { sky: 200, earth: 201, human: 202, star: 203, beast: 204 };
 const ATTRIBUTE_TRAITS = new Set(Object.values(ATTRIBUTE_TRAIT));
 
-function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames, relevant, eventBond) {
+export function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames, relevant, eventBond, farming, { legacyCost = false } = {}) {
   const byForm = new Map();
   for (const rates of Object.values(eventBond)) for (const [id, rate] of Object.entries(rates)) {
     for (const part of [rate, ...(rate.additional ?? [])]) {
@@ -131,6 +133,12 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       if (!byForm.has(+id)) byForm.set(+id, []);
       byForm.get(+id).push(new Set(part.limits));
     }
+  }
+  // 活动掉落可能随再临改变。同加成的战斗外观才可合在一个选项里。
+  for (const event of farming) for (const {id, limits} of event.servantEffects) {
+    if (!limits) continue;
+    if (!byForm.has(id)) byForm.set(id, []);
+    byForm.get(id).push(new Set(limits));
   }
   const basicById = new Map(basic.map((s) => [s.id, s]));
   const wikiByNo = new Map(wikiSvts.map((w) => [w.collectionNo, w]));
@@ -155,6 +163,13 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
     const asc = s.ascensionAdd?.individuality?.ascension ?? {};
     const cos = s.ascensionAdd?.individuality?.costume ?? {};
     const bsc = basicById.get(s.id);
+    // overwriteCost.costume 用灵衣编号，不是战斗形象编号。0 也是合法的覆盖值。
+    const costs = legacyCost ? null : s.ascensionAdd?.overwriteCost;
+    const costOf = value => {
+      const result = value ?? s.cost;
+      if (!Number.isSafeInteger(result) || result < 0) throw Error('从者 ' + s.id + ' 存在无效的形态 Cost。');
+      return result;
+    };
     // 按再临/灵衣改变的天地人属性（ascensionAdd.attribute）。Atlas 的特性列表里不会跟着改，
     // 但游戏结算时按改后的属性算（实测：Ｕ－オルガマリー 第 3 阶段起是“人”，「异星之神」的“星”不再生效）
     const ascAttr = s.ascensionAdd?.attribute?.ascension ?? {};
@@ -166,16 +181,16 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
     const forms = [];
     for (let lc = 0; lc <= 4; lc++) {
       const t = withAttr(asc[lc]?.length ? asc[lc].map((x) => x.id) : base, ascAttr[lc]);
-      forms.push({ label: `再临${lc}`, lc, traits: [...t, ...addAll, ...(addByLimit[lc] ?? [])] });
+      forms.push({ label: `再临${lc}`, lc, cost: costOf(costs?.ascension?.[lc]), traits: [...t, ...addAll, ...(addByLimit[lc] ?? [])] });
     }
     for (const [cid, c] of Object.entries(bsc?.costume ?? {})) {
       if (!c.shortName) continue; // shortName 为空的是灵基阶段的战斗形象，不是灵衣（SPEC 3.2）
       const t = withAttr(cos[cid]?.length ? cos[cid].map((x) => x.id) : base, cosAttr[cid]);
       const cn = costumeNames[c.shortName]?.CN;
-      forms.push({ label: `灵衣：${cn || c.shortName}`, costume: +cid, traits: [...t, ...addAll] });
+      forms.push({ label: `灵衣：${cn || c.shortName}`, costume: +cid, cost: costOf(costs?.costume?.[c.id]), traits: [...t, ...addAll] });
     }
     // 先保留原有分组首项的下标，再把活动限定再临拆出的新组选项追加在末尾。
-    const groups = new Map(), split = new Map();
+    const groups = new Map(), split = new Map(), costSplit = new Map();
     const limits = byForm.get(s.id) ?? [];
     for (const f of forms) {
       const rel = [...new Set(f.traits.filter((x) => relevant.has(x)))].sort((a, b) => a - b);
@@ -187,6 +202,13 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
         const sub = key + ':' + band;
         if (!split.has(sub)) split.set(sub, { t: rel, labels: [], appearances: [] });
         group = split.get(sub);
+      }
+      // 旧设置按形态下标保存。先保留每个旧分组的首个外观，按费用拆出的新组统一追加。
+      group.cost ??= f.cost;
+      if (group.cost !== f.cost) {
+        const sub = key + ':' + band + ':' + f.cost;
+        if (!costSplit.has(sub)) costSplit.set(sub, { t: rel, labels: [], appearances: [], cost: f.cost });
+        group = costSplit.get(sub);
       }
       group.labels.push(f.label);
       // 羁绊等价的外观在战斗中仍可能有差异。灵衣用 Atlas battleCharaId。
@@ -202,7 +224,10 @@ function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, classNames
       align: base.filter((x) => x >= 300 && x < 320),
       gender: base.includes(1) ? 'm' : base.includes(2) ? 'f' : 'o',
       traits: [...allTraits].sort((a, b) => a - b),
-      forms: [...groups.values(), ...split.values()].map((g) => ({ label: compressLabels(g.labels), t: g.t, appearances: g.appearances })),
+      forms: [...groups.values(), ...split.values(), ...costSplit.values()].map(g => ({
+        label: compressLabels(g.labels), t: g.t, appearances: g.appearances,
+        ...(g.cost !== s.cost && { cost: g.cost }),
+      })),
       face: s.extraAssets?.faces?.ascension?.['1'] ?? null,
       ...iconsOf(s),
       ...(evTraits.size ? { evTraits: [...evTraits].sort((a, b) => a - b) } : {}),
@@ -469,12 +494,13 @@ async function main() {
   for (const c of ces) for (const e of [c.bond?.base, c.bond?.mlb]) for (const g of e?.cond ?? []) g.forEach((t) => relevant.add(t));
   const baseSkills = (await load('baseSkills')).flat();
   const events = (await load('events')).flat();
+  const svtParts = (await load('servants')).flat();
+  const baseFunctions = (await load('baseFunctions')).flat();
   const eventBondShopNames = {};
   const bondCampaigns = buildBondCampaigns(events);
   const eventBond = buildEventBondFromParts({
     campaigns: bondCampaigns,
-    servants: (await load('servants')).flat(), baseSkills,
-    baseFunctions: (await load('baseFunctions')).flat(), events,
+    servants: svtParts, baseSkills, baseFunctions, events,
     constData: (await load('constData'))[0],
     // 按可选被动的顺序标注赠礼。卡色来自技能原文，不根据名额编号推断。
     onShopSkill(eventId, slot, skillId) {
@@ -494,11 +520,22 @@ async function main() {
       if (names.size === 1) (eventBondShopNames[id] ??= {})[slot] = [...names][0];
     }
   }
-  const servants = buildServants(nice, basic, wikiSvts, mapping.svt_names ?? {}, mapping.costume_names ?? {}, mapping.enums?.svt_class ?? {}, relevant, eventBond);
   console.log('读取关卡详情…');
   const { quests, wars: warInfo, spots, missingBondPhases } = await buildQuests(wars, {
     questNames: mapping.quest_names ?? {}, warNames: mapping.war_names ?? {}, spotNames: mapping.spot_names ?? {}, eventNames: mapping.event_names ?? {},
   }, (await load('questPhaseDetails')).flat());
+
+  // GitHub 构建和桌面端补检走同一条路径。使用同一版本的掉落、商店、被动与奖励数据。
+  const farming = buildFarming({
+    quests, wars: warInfo, events, ces, mapping, baseSkills, baseFunctions, servants: svtParts,
+    craftEssences: (await load('craftEssences')).flat(), items: (await load('items')).flat(),
+    entities: (await load('entities')).flat(), commandCodes: (await load('commandCodes')).flat(),
+    dropData: (await load('dropData'))[0],
+  });
+  if (!farming.length || !farming.some(e => e.shop.length && e.ces.length && e.quests.some(q => q.items.length)))
+    throw Error('未提取到完整的活动周回数据，停止更新。');
+  console.log('活动周回：' + farming.length + ' 个活动，' + farming.reduce((n, e) => n + e.quests.filter(q => q.items.length).length, 0) + ' 个有掉落统计的 90+ / 90++ 副本。');
+  const servants = buildServants(nice, basic, wikiSvts, mapping.svt_names ?? {}, mapping.costume_names ?? {}, mapping.enums?.svt_class ?? {}, relevant, eventBond, farming);
 
   const classNames = {};
   for (const [id, v] of Object.entries(mapping.enums?.svt_class ?? {})) classNames[id] = { cn: v.CN ?? v.JP, name: v.name };
@@ -539,21 +576,27 @@ async function main() {
   }
 
   const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
-  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, eventBond, bondCampaigns, eventBondShopNames, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
-  const version = crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 12);
-  // format：格式版本；chaldea：用到的 Chaldea 数据版本（桌面版的引擎数据要和它一致）
-  const chaldea = { timestamp: ver.timestamp, minimalApp: ver.minimalApp };
-  const data = { version, generatedAt: new Date().toISOString(), server: 'JP', format: DATA_FORMAT, chaldea, warnings, ...body };
-
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  const text = JSON.stringify(data);
-  fs.writeFileSync(path.join(OUT_DIR, 'data.json'), text);
-  // sha256：桌面版下载 data.json 后用它核对
-  const sha256 = crypto.createHash('sha256').update(text).digest('hex');
-  fs.writeFileSync(path.join(OUT_DIR, 'version.json'), JSON.stringify({ version, generatedAt: data.generatedAt, format: DATA_FORMAT, chaldea, atlas, sha256 }));
+  const body = { servants, ces, quests, missingBondPhases, wars: warInfo, farming, eventBond, bondCampaigns, eventBondShopNames, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
+  const meta = { generatedAt: new Date().toISOString(), warnings, atlas,
+    chaldea: { timestamp: ver.timestamp, minimalApp: ver.minimalApp }, build: process.env.GITHUB_SHA || undefined };
+  const version = writeData(OUT_DIR, body, { ...meta, format: DATA_FORMAT });
+  if (!localRefresh && process.argv.includes('--compat')) {
+    const oldForms = new Map();
+    for (const format of PUBLISHED_FORMATS) {
+      if (format === DATA_FORMAT) continue;
+      const bondByForm = format >= 5;
+      if (!oldForms.has(bondByForm)) oldForms.set(bondByForm, buildServants(nice, basic, wikiSvts, mapping.svt_names ?? {},
+        mapping.costume_names ?? {}, mapping.enums?.svt_class ?? {}, relevant, bondByForm ? eventBond : {}, [], { legacyCost: true }));
+      const view = legacyView(body, format, oldForms.get(bondByForm));
+      writeData(path.join(CACHE_DIR, 'compat', String(format)), view, { ...meta, format });
+    }
+  }
   const nSvt = servants.length, nCe = ces.filter((c) => c.bond).length;
   console.log(`完成：从者 ${nSvt}，羁绊礼装 ${nCe}，关卡 ${quests.length}，版本 ${version}`);
   if (warnings.length) console.log(`警告 ${warnings.length} 条`);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+// 命令行和桌面补检线程负责生成数据；测试可单独调用形态构建，不触发下载。
+if (localRefresh || (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main().catch((e) => { console.error(e); process.exit(1); });
+}

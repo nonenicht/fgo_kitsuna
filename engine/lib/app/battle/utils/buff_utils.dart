@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+import 'package:chaldea/kitsuna/buff_index.dart';
+
 import 'package:chaldea/app/battle/models/buff.dart';
 import 'package:chaldea/models/db.dart';
 import 'package:chaldea/models/gamedata/gamedata.dart';
@@ -98,10 +100,9 @@ bool allMatch(Iterable<int> myTraits, Iterable<int> unsignedRequiredTraits) {
 }
 
 List<BuffData> collectBuffsPerAction(Iterable<BuffData> buffs, BuffAction buffAction) {
-  // 单项查询直接使用本次游戏数据，省去创建临时 HashSet。
-  final d = ConstData.buffActions[buffAction];
-  if (d == null) return <BuffData>[];
-  return [for (final b in buffs) if (d.plusTypes.contains(b.buff.type) || d.minusTypes.contains(b.buff.type)) b];
+  final row = BuffTypeIndex.current.types(buffAction);
+  if (row == null) return <BuffData>[];
+  return [for (final b in buffs) if (row[b.buff.type.index] != 0) b];
 }
 
 List<BuffData> collectBuffsPerType(Iterable<BuffData> buffs, BuffType buffType) {

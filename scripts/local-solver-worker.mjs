@@ -3,6 +3,10 @@ import {getHeapStatistics} from 'node:v8';
 import {mkdirSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {workerCount} from '../src/solver/practicalSchedule.js';
+import {practicalControl} from './practical-control.mjs';
+import {recentProbes} from './probe-reuse.mjs';
+import {linkedBorrower} from './linked-borrow.mjs';
+let borrow = null;
 let lastProgress,pressureStop=false,monitor;
 function diagnostic(data){
   try{
@@ -44,6 +48,7 @@ function cleanup() {
   engine = bonds = null;
 }
 function stop() {
+  control.close();
   cleanup();
   process.exit(0);
 }
@@ -53,7 +58,9 @@ let compact;
 const pack = msg => compact && msg.result && !msg.result.practical && !msg.result.practicalRecheck ? { ...msg, ...compact(msg.result) } : msg;
 const send = (msg) => { if (process.connected) process.send(pack(msg)); };
 
-async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, practicalRefine, practicalRecheck, traceRequest, playbookRequest, rearRequest, rearCheck, ceRequest, practical, account, settings, battleOptions: suppliedOptions, locks, minutes, unlimited = false, targetScope = 'all', targetTier = 'all', restr, version, substitutes = 0 }) {
+const control=practicalControl({signal,send});
+
+async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume, refine, practicalRefine, practicalRecheck, traceRequest, playbookRequest, rearRequest, rearCheck, ceRequest, practical, account, settings, battleOptions: suppliedOptions, locks, minutes, unlimited = false, targetScope = 'all', targetTier = 'all', restr, version, substitutes = 0 }) {
   if(routeReview){
     const exe=process.env.KITSUNA_ENGINE??'D:/dev/kitsuna-engine.exe',dataDir=process.env.KITSUNA_DATA??'D:/dev/chaldea-data/dist';
     const store=routes(routeReview.id);
@@ -95,7 +102,7 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
     const engineT0=Date.now();
     // 精细降配（新实战计算）开始和重算时多开几个引擎同时试（用户 2026-12-10），按“给电脑留的空闲内存”，最多 4 个；只核对一套时开 1 个
     let workers=1;
-    if(practicalRefine&&practicalRefine.mode!=='check'){
+    if(practicalRefine&&!['check','placement'].includes(practicalRefine.mode)){
       const {moreEngines}=await import('../src/solver/practicalSettings.js');
       workers=1+Math.max(0,Math.min(3,availableParallelism()-3,moreEngines({free:freemem(),bondThreads:0,keepFreeGB:practicalRefine.keepFreeGB??2})));
     }
@@ -110,11 +117,38 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
       const curves=pr.atkCurves(dataDir,entry.battleTeam.slice(0,3).filter(Boolean).map(t=>t.svtId));
       // 礼装等级和从者等级、芙芙联动（用户 2026-12-11）：只读没锁定的己方礼装的 ATK；锁定的不动，不用读
       const ceIds=entry.battleTeam.slice(0,3).filter((t,i)=>Number.isInteger(t?.ce?.id)&&entry.ceLocked?.[i]===false).map(t=>t.ce.id);
-      const model=pr.refineModel({entry,curves,ceCurves:pr.ceAtkCurves(dataDir,ceIds)});
+      if(!entry.activityStages&&entry.placement&&['start','compare','compareDeep'].includes(mode))
+        for(const slot of entry.placement)if(slot.free&&slot.ce?.id)ceIds.push(slot.ce.id);
+      const ceCurves=pr.ceAtkCurves(dataDir,ceIds);
+      const model=pr.refineModel({entry,curves,ceCurves});
       let checks=0,stage='',last=0;
       const tell=()=>{if(Date.now()-last>=1000){last=Date.now();send({type:'progress',result:{practicalRefine:{stage,checks,partial:true}}});}};
-      const ctx={entry,model,width:engine.workers.length,check:pr.makeCheck({entry,ask:req=>engine.request(req),onCheck:n=>{checks=n;tell();}})};
+      const activity=entry.activityStages ? await import('../src/solver/activityRefine.js') : null;
+      const ctx={entry,model,width:engine.workers.length,hintOf:activity?.activityHints,
+        check:(activity?.activityCheck??pr.makeCheck)({entry,signal,ask:req=>engine.request(req),onCheck:n=>{checks=n;tell();}})};
       const t0=Date.now();
+      async function improve(rows){
+        if(entry.manualPlacement||!entry.placement&&!entry.activityStages)return;
+        const {improvePlacement}=await import('../src/solver/refinePlacement.js');
+        const before=checks;
+        try{
+          const better=await improvePlacement({entry,model,rows,curves,ceCurves,ask:req=>engine.request(req),signal,
+            onCheck:n=>{checks=before+n;tell()}});
+          if(better)Object.assign(better.row,better.value);
+        }catch(e){
+          if(signal?.aborted)throw e;
+          console.warn('礼装换位未完成，保留原验证结果。'+e.message);
+        }
+      }
+      if(mode==='placement'){
+        const proof=await ctx.check.detail(entry.battleTeam.slice(0,3));
+        const {verified,hintPlanOf}=await import('../src/solver/proofPlan.js');
+        const {refinedPlan}=await import('../src/solver/refineCards.js');
+        const ok=verified(proof)&&!proof.budget;
+        const wave=Number.isInteger(proof.failAt)?'第 '+(proof.failAt+1)+' 面 · ':'';
+        return {practicalRefine:{ok,reason:ok?'':wave+(proof.reason||'换位后未通过'),checks,
+          ...(ok&&{hint:hintPlanOf(proof,[0,1,2],[0,1,2]),level:proof.level,plan:refinedPlan(proof,entry.verification.fixedPlan)})}};
+      }
       function fixedCeAtk(){
         const fixed=model.filter(m=>m.own && m.ceFixed && m.ce);
         const curves=pr.ceAtkCurves(dataDir,fixed.map(m=>m.ce.id));
@@ -122,16 +156,30 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
       }
       if(mode==='compare'||mode==='compareDeep'){
         const {allowedCodes,compareCodes}=await import('../src/solver/refineCodes.js');
-        const compare=mode==='compare'?(await import('../src/solver/refineShort.js')).shortCompare:compareCodes;
+        const compare=activity?.compareActivity??(mode==='compare'?(await import('../src/solver/refineShort.js')).shortCompare:compareCodes);
         const codes=allowedCodes(dataDir,data.mysticCodes,{practicalCodes:practicalRefine.codes},entry.refineCodes);
-        const result=await compare({entry,model,codes,preference:practicalRefine.preference,fixedCe:fixedCeAtk(),ask:req=>engine.request(req),width:ctx.width,signal,
+        const result=await compare({entry,model,codes,deep:mode==='compareDeep',preference:practicalRefine.preference,fixedCe:fixedCeAtk(),ask:req=>engine.request(req),width:ctx.width,signal,
           progress:p=>{if(p.found||Date.now()-last>=500){last=Date.now();send({type:'progress',result:{practicalRefine:{...p,partial:true}}});}}});
+        if(result.rows?.length){
+          const {preferred}=await import('../src/solver/refinePreference.js');
+          const best=preferred(result.rows,practicalRefine.preference??'atkFirst');
+          if(best?.attack>0){
+            await improve(result.rows.filter(r=>r.attack>0&&r.extra<=best.extra));
+            for(const row of result.rows.filter(r=>r.orders)){
+              const info=result.outfits?.find(c=>c.id===row.mysticCode.id);
+              if(info)info[row.mode]={attack:row.attack,extra:row.extra};
+            }
+          }
+        }
         return {practicalRefine:result};
       }
       if(mode==='linked'){
         const {linkedTable}=await import('../src/solver/refineTable.js');
         const result=await linkedTable(ctx,state,{exchangeSlot:practicalRefine.exchangeSlot,signal,onProgress:(n,total)=>{stage='已检查 '+n+' / '+total+' 组三人搭配';tell();}});
-        return {practicalRefine:{...result,fixedCe:fixedCeAtk()}};
+        const stages=entry.activityStages;
+        const stageAtk=stages&&pr.ceAtkCurves(dataDir,stages.flatMap(s=>s.verification.request.team.map(m=>m.ce?.id)));
+        const offsets=stages?.map(s=>s.verification.request.team.map(m=>stageAtk[m.ce?.id]?.[(m.ce?.lv??100)-1]??0));
+        return {practicalRefine:{...result,fixedCe:offsets?.[0]??fixedCeAtk(),stageOffsets:offsets}};
       }
       if(mode==='start'){
         const r=await pr.refineStart(ctx,{signal,onStage:x=>{stage=x;last=0;tell();}});
@@ -141,8 +189,10 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
           const actual=pr.discreteState(model,start);
           const proof=await ctx.check.detail(pr.teamOf(ctx,actual));
           checkedStarts[key]={actual,ok:verified(proof),reason:proof.reason,
-            hint:verified(proof)?hintPlanOf(proof,[0,1,2],[0,1,2]):null};
+            hint:verified(proof)?(ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2])):null};
         }
+        const first=checkedStarts[practicalRefine.preference??'atkFirst'];
+        await improve([first]);
         return {practicalRefine:{model,...r,checkedStarts,checks,seconds:(Date.now()-t0)/1000,engineMs:ctx.check.ms,sims:ctx.check.sims,engineStartMs,engines:engine.workers.length}};
       }
       if(mode==='need'){
@@ -155,7 +205,7 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
         const proof=await ctx.check.detail(pr.teamOf(ctx,state));
         const {verified,hintPlanOf}=await import('../src/solver/verifiedBond.js');
         const ok=verified(proof);
-        return {practicalRefine:{ok,reason:proof.reason,hint:ok?hintPlanOf(proof,[0,1,2],[0,1,2]):null,checks}};
+        return {practicalRefine:{ok,reason:proof.reason,hint:ok?(ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2])):null,checks}};
       }
       throw Error('精细降配的请求不对');
     }
@@ -255,8 +305,9 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
   }
   // 新实战计算（SPEC 第 10 节 2026-12-10）：普通多面本走 practicalRun.js；冠位战照旧；试伤发现是单面本时退回原来的搜索
   // 页面已经知道是单面本（practical.waves === 1，用户 2026-12-11 起数据里有面数）就直接用原来的搜索，候选页面已按单面本的默认算好
+  if (quest.r?.[phase]?.waves === 1) control.close();
   if (practical && quest.kind !== 'grand' && practical.waves !== 1) {
-    const r = await runPracticalJob({ practical, account, settings, data, file, quest, phase, battleOptions, minutes, unlimited });
+    const r = await runPracticalJob({ localProbes,practical, account, settings, data, file, quest, phase, battleOptions, minutes, unlimited });
     if (!r.singleWave) return r;
     // 点了停止：单面本也不再开原来的搜索（SPEC 第 10 节 2026-12-11）
     if (signal.aborted) return { practical: stoppedBoard() };
@@ -272,6 +323,7 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
     settings = { ...settings, candidates: withQuestCandidates({ ...settings, ...practical.s }, { data, account, quest, questCategory, waves: 1 }).candidates };
     send({ type: 'status', message: '这是单面本，用原来的搜索' });
   }
+  control.close();
   const {codeLevels}=await import('../src/solver/refineSelection.js');
   const mysticCodes = mysticCodeOptions(dataDir, codeLevels(data.mysticCodes,practical?.s?.practicalCodes??settings.practicalCodes)).all;
   engine = new EnginePool({
@@ -338,7 +390,7 @@ async function solve({ routeReview,inspectQuest,checkpointId, resume, refine, pr
 }
 
 // 新实战计算：引擎个数、后台线程、停止条件都来自页面设置（practical.s）
-async function runPracticalJob({ practical, account, settings, data, file, quest, phase, battleOptions, minutes, unlimited }) {
+async function runPracticalJob({ localProbes,practical, account, settings, data, file, quest, phase, battleOptions, minutes, unlimited }) {
   const { runPractical, startEngines } = await import('../src/solver/practicalRun.js');
   const { stopAndSpeed } = await import('../src/solver/practicalSettings.js');
   const s = { ...settings, ...practical.s };
@@ -365,15 +417,36 @@ async function runPracticalJob({ practical, account, settings, data, file, quest
   try {
     // 引擎个数（用户 2026-12-10）：按“给电脑留的空闲内存”定（startEngines），算的过程中由 runPractical 增减
     const { engines, ready, note: count, max, grow } = await startEngines(pool, { want: speed.engines, bondThreads: speed.bondThreads,
-      keepFreeGB: speed.keepFreeGB, free: freemem, cpus: availableParallelism(), signal });
+      keepFreeGB: speed.keepFreeGB, free: freemem, cpus: availableParallelism(), signal, pause:control.pause });
     if (signal.aborted) return { practical: stoppedBoard() };
     checkEngineOptions(ready, true, battleOptions);
     send({ type: 'status', message: `新实战计算：${count}。试伤、读本，然后组队找打法` });
+    borrow = linkedBorrower({pool, ready, quest:q, send, signal, activityOnly:!!practical.activityOnly});
     return await practicalBody({ engines, count, max, grow });
-  } finally { release(); }
+  } finally { borrow = null; release(); }
 
   async function practicalBody({ engines, count, max, grow }) {
-    const out = await runPractical({ data, account, s, quest: q, restr: quest.r?.[phase] ?? null, engines, dataDir, options: battleOptions,
+    if((quest.r?.[phase]?.waves??practical.waves)>1)control.onMultiWave();
+    // 只增量发送本次出现的候选。活动线程负责各阶段的实际证明，不写入战斗榜。
+    const activity=practical.activityOnly ? {
+      activityCells:practical.activityCells,
+      onActivity:candidates=>send({type:'progress',result:{partial:true,
+        practical:{quest:shown,activityDraft:candidates}}}),
+    } : {};
+    async function openProbes(e){
+      if(localProbes===undefined||!e||signal.aborted)return null;
+      try{
+        const meta=await e.ask({mode:'rearCatalog',quest:q});
+        if(!meta?.ok||meta.questMechanics?.waves<2||signal.aborted)return null;
+        return recentProbes({previous:localProbes,source:{
+          engine:engineStamp(pool.o.exe,dataDir),version:data.generatedAt,
+          questDigest:meta.questDigest,fieldDigest:meta.fieldDigest
+        },save:book=>send({type:'localProbes',book})});
+      }catch{return null}
+    }
+    const out = await runPractical({ ...activity, openProbes, data, account, s, quest: q, restr: quest.r?.[phase] ?? null, engines, dataDir, options: battleOptions,
+      pause:control.pause, onMultiWave:control.onMultiWave,
+      bindReference:fn=>control.bindReference(fn && (ref=>referenceRow(fn(ref)))),
       manualBest: () => verifiedManualBest,
       seconds: unlimited ? 3600 * 24 * 30 : minutes * 60, signal, bondSettings: practical.bondSettings ?? settings, waves: practical.waves ?? null, worker: { dataUrl: file.href, account },
       memory: { free: freemem, keepFreeGB: speed.keepFreeGB, max, grow }, engineNote: count,
@@ -412,7 +485,7 @@ async function runPracticalRecheck({ practicalRecheck, practical, account, setti
   const run=practicalRecheck.draft?(await import('../src/solver/manualBattle.js')).manualBattle:recheckBackup;
   const r = await run({ draft:practicalRecheck.draft, data, account, s: { ...settings, ...practical.s }, quest: q, restr: quest.r?.[phase] ?? null, dataDir,
     options: battleOptions, bondSettings: practical.bondSettings ?? settings, waves: practical.waves ?? null,
-    entry: practicalRecheck.entry, codeIds:practicalRecheck.codeIds, tryBare:practicalRecheck.tryBare, ask: async(req) => {
+    entry: practicalRecheck.entry, placementChange:practicalRecheck.placementChange, codeIds:practicalRecheck.codeIds, tryBare:practicalRecheck.tryBare, ask: async(req) => {
       await ready;
       if(signal.aborted)return {ok:false,cancelled:true};
       return engine.request(req);
@@ -429,7 +502,14 @@ async function runPracticalRecheck({ practicalRecheck, practical, account, setti
 process.once('message', async input => {
   if (!process.connected) return stop();
   process.on('message', message => {
+    if (message?.type === 'linkedCheck' || message?.type === 'linkedCancel') {
+      if (borrow) void borrow(message);
+      else if (message.type === 'linkedCheck')
+        send({type:'linkedReply', id:message.id, body:{retry:true, error:'等待主引擎就绪，稍后自动继续活动核验。'}});
+      return;
+    }
     if (message?.type === 'stop') controller.abort();
+    control.receive(message);
     if (message?.type === 'verifiedManualBest' && Number.isSafeInteger(message.score))
       verifiedManualBest = Math.max(verifiedManualBest, message.score);
   });
@@ -447,6 +527,7 @@ process.once('message', async input => {
       :{type:'error',message:reason,stack};
     message.stack=stack;
   } finally {
+    control.close();
     clearInterval(monitor);cleanup();
   }
   if (process.connected) process.send(pack(message), () => process.exit(0));

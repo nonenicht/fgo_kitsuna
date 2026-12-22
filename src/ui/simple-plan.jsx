@@ -3,7 +3,7 @@ import {fieldTeam,SkillActions,CardIcon,NpIcon,SvtIcon} from './icons.jsx';
 const color={1:'蓝',2:'红',3:'绿'};
 export function RuleCards({cards,team}){
  return <span class="cards">{cards.map((c,i)=><span key={i} class="act">
- {c.np!=null?<NpIcon sv={team[c.np]}/>:c.svt!=null&&c.color?<CardIcon sv={team[c.svt]} type={c.color} crit={c.critical}/>:<span class="chip">{c.svt!=null&&<SvtIcon sv={team[c.svt]}/>}{c.choice?'按下方选牌':c.color?color[c.color]+'卡':'任意卡'}{c.critical&&'（暴击）'}</span>}
+ {c.np!=null?<NpIcon sv={team[c.np]} type={c.color}/>:c.svt!=null&&c.color?<CardIcon sv={team[c.svt]} type={c.color} crit={c.critical}/>:<span class="chip">{c.svt!=null&&<SvtIcon sv={team[c.svt]}/>}{c.choice?'按下方选牌':c.color?color[c.color]+'卡':'任意卡'}{c.critical&&'（暴击）'}</span>}
  {c.lockedSlot!=null&&<small title="从者五张指令卡中的编号，按卡色和刻印识别">固定卡 {c.lockedSlot+1}</small>}
  </span>)}</span>;
 }

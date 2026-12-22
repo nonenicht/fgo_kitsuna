@@ -17,7 +17,7 @@ export function shareBondBounds(inp, solve) {
   for (const s of Object.values(inp.servants)) {
     const effects = s.forms.map(form => {
       const traits = new Set(form.t);
-      return [form.eventSelf ?? 0, ...conditions.map(c => condMatches(c, traits))];
+      return [form.cost ?? s.cost, form.eventSelf ?? 0, ...conditions.map(c => condMatches(c, traits))];
     });
     // 活动的自身和全队加成要分别相同，换到后排也不能改变其他人的得分。
     classes.set(s.id, fixed.has(s.id) ? 'fixed-' + s.id : JSON.stringify([

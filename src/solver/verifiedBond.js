@@ -1,10 +1,11 @@
+import {signature,moveEquipment,moveTeam,moveLayout} from './cePlacement.js';
+import {attackRoles,attackWeight,bestFrontOrder} from './frontCe.js';
 import {changedNpPlans} from './npChanges.js';
 import {sprint} from './manualSprint.js';
 import {createHash} from 'node:crypto';
 import {alternateAsk,nextRepair} from './manualPriority.js';
 // 实验引擎的满配试伤只提供打法。只有合法编成按相同最弱牌口径通过才能建立下界。
 // 每次运行独享缓存。未知上界为 Infinity，未证实的下界为 -Infinity。
-import {appearances} from './appearances.js';
 import {searchSettings} from './search.js';
 import {buildInput} from '../core/input.js';
 import {optimize} from '../core/optimizer.js';
@@ -20,6 +21,12 @@ import {bondObjective} from './bondObjective.js';
 export const SUPPORT_BASE=1e9;
 export const isSupportEntity=id=>id>=SUPPORT_BASE;
 export const realOf=id=>id!=null&&id>=SUPPORT_BASE?id-SUPPORT_BASE:id;
+
+// 同一三人组的不同战斗形态各自有试算、核验和上界断点。只有正式榜按三人合并。
+// formChoice 按原 ids 排列，每位的 own / support 分别是该身份的战斗外观，null 表示不可用。
+const trioKey=ids=>ids.slice().sort((a,b)=>a-b).join('/');
+const branchKey=(ids,choice)=>choice==null?ids.join('/'):
+  ids.map((id,i)=>id+':'+(choice[i]?.own??'-')+':'+(choice[i]?.support??'-')).join('/');
 
 // 单独编号只约束谁必须是助战。锁的是实际格子，技能和卡牌由 fixedPlan 按 order 映射。
 export function frontArrangements(ids,slots,scope,supports){
@@ -51,50 +58,14 @@ export function frontArrangements(ids,slots,scope,supports){
   return out;
 }
 
-export function isCandidate(r){
-  return r?.candidate===true && r.ok===true && !r.forced && r.turns?.length>0 && r.waves?.length===r.turns.length;
-}
-export function verified(r){
-  return r?.proof==="cards-v2" && r.ok===true && !r.forced && ['np','any','pick'].includes(r.level) &&
-    r.turns?.length>0 && r.waves?.length===r.turns.length &&
-    r.waves.every(w=>['np','any','pick'].includes(w.level));
-}
+import { isCandidate, verified, fixedPlan, hintPlanOf } from './proofPlan.js';
+export { isCandidate, verified, fixedPlan, hintPlanOf };
 // 与引擎 svtFromJson 的默认值一致。只忽略不参与战斗的礼装副本元数据。
 function battleId(team){
   return JSON.stringify(team.map(s=>({...s,battleForm:s.battleForm??s.limitCount??4,
     ce:s.ce?{id:s.ce.id,lv:s.ce.lv??100,limitBreak:s.ce.limitBreak??true}:null})),
     (_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
       Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
-}
-// 固定技能与宝具位置。每次重新验证普通卡。
-export function fixedPlan(route,ids,order,critAll){
-  const pos=i=>order.indexOf(ids[i]);
-  const {turns,waves}=route;
-  return {critAll,waves:turns.map(t=>({np:t.attack.cards.filter(c=>c.np).map(c=>pos(c.svt))})),
-    fixedTurns:turns.map((t,w)=>({...(route.anyOnly&&{anyOnly:true}),target:t.attack.target,skillTarget:t.skillTarget??t.attack.target,level:waves[w].level,
-      pattern:waves[w].pattern?.map(i=>i<0?-1-pos(-1-i):0),
-      skills:t.skills.map(m=>({...m,...(m.svt!=null&&{svt:pos(m.svt)}),target:pos(m.target)})),
-      cards:t.attack.cards.map(c=>c.np?{svt:pos(c.svt),np:true}:
-        {svt:pos(c.svt),card:c.card,...(c.critical&&{critical:true})})}))};
-}
-// 每面的技能安排（打法栏和引擎 certifyHands 的 hintPlan 格式）：[{ wave（从 1 起）, skills, nps, enemyTarget, level, chain }]。
-// 站位按 order（这份编成的前排顺序）；技能取路线里只留必要目标的写法（proofSkills）。结果交给原来的结果区时用（SPEC 第 10 节 2026-12-10）。
-// level：这一面的级别（np 宝具清场 / any 任意指令卡都能补 / pick 要挑卡）；chain：出卡顺序，宝具 { np: 站位 }，
-// 普通卡 { svt: 站位, card: 第几张, type: 1 蓝 2 红 3 绿, critical }。引擎读 hintPlan 时不看 level 和 chain。
-export function hintPlanOf(route,ids,order){
-  const pos=i=>order.indexOf(ids[i]);
-  return route.turns.map((t,w)=>{
-    const shown=route.waves?.[w]?.cards??[];
-    return {wave:w+1,...(t.skillTarget!=null&&t.skillTarget!==t.attack.target?{skillTarget:t.skillTarget}:{}),
-      skills:(t.proofSkills??t.skills).map(m=>({...m,...(m.svt!=null&&{svt:pos(m.svt)}),...(m.target!=null&&{target:pos(m.target)})})),
-      nps:t.attack.cards.filter(c=>c.np).map(c=>pos(c.svt)),
-      ...(t.attack.target!=null&&{enemyTarget:t.attack.target}),
-      level:route.waves?.[w]?.level??route.level,
-      ...(typeof route.waves?.[w]?.crit==='boolean'&&{critAll:route.waves[w].crit}),
-      ...(route.waves?.[w]?.choices&&{choices:route.waves[w].choices.map(row=>row.map(x=>{const [i,c]=x.split('/');return {svt:pos(+i),color:+c}}))}),
-      chain:t.attack.cards.map(c=>c.np?{np:pos(c.svt)}:{svt:pos(c.svt),card:c.card,
-        type:shown.find(x=>x.svt===c.svt&&x.card===c.card)?.type??null,...(c.critical&&{critical:true})})};
-  });
 }
 /**
  * 参考打法的羁绊（SPEC 第 10 节 2026-12-11）：前排就是这三人时，羁绊计算能排出的最高分。和 bondRace 里的算法是同一份。
@@ -103,12 +74,14 @@ export function hintPlanOf(route,ids,order){
  * ids：三人在组队里的编号（单独编号的助战是 SUPPORT_BASE + 真实编号）；borrow：借的那位的编号，助战在后排为 null。
  * 返回 { score, bond, layout, support, ... } 或 null（凑不出合法的编成）。
  */
-export function referenceBond({data,account,quest,settings={},scope='global',supports={},variants=[],ids,borrow=null,build}){
+export function referenceBond({data,account,quest,settings={},scope='global',supports={},variants=[],ids,borrow=null,build,formChoices}){
   let best=null;
   for(const cells of variants){
     const race=bondRace({data,account,quest,options:{},settings:{...settings,cells},scope,supports,build});
-    const r=race.bestFront(ids,borrow);
-    if(r&&(!best||r.score>best.score))best=r;
+    for(const choice of formChoices??[undefined]){
+      const r=race.bestFront(ids,borrow,choice);
+      if(r&&(!best||r.score>best.score))best=r;
+    }
   }
   return best;
 }
@@ -177,14 +150,13 @@ export function matchPrimaryHint(job,position,hint) {
 }
 // floor：参考打法的下限（排名分数，SPEC 第 10 节 2026-12-11）。给了就从一开始生效：只收分数严格高于它的结果，
 // 上限不超过它（≤）的三人组直接跳过，实际编成也只核对高于它的。上限照旧是真的上限，所以不会丢掉比它高的解。
-export function bondRace({data,account,quest,options,settings={},scope='global',targetRank=1,boardSize=5,supports={},refineCodes=null,codeProfiles=[],build,atk=()=>0,upperAsync=null,backgroundWidth=8,maxTries=Infinity,floor=null,manualBest=null,onBackup=()=>{},onWin=()=>{},warn=()=>{}}) {
+export function bondRace({data,account,quest,options,settings={},scope='global',targetRank=1,boardSize=5,supports={},refineCodes=null,codeProfiles=[],build,atk=()=>null,upperAsync=null,backgroundWidth=8,maxTries=Infinity,floor=null,manualBest=null,onBackup=()=>{},onWin=()=>{},warn=()=>{}}) {
   if(!['global','front','back'].includes(scope))throw Error('scope 必须是 global、front 或 back');
   if(floor!=null&&typeof floor!=='number')throw Error('参考打法的下限必须是数');
-  const low=Number.isFinite(floor)?floor:-Infinity;
+  let low=Number.isFinite(floor)?floor:-Infinity;
   const q=data.quests.find(x=>x.id===quest.id),restr=q.r?.[quest.phase]??null;
   const ctx=searchSettings({account,settings,data,questId:q.id,phase:quest.phase});
   const s={...ctx.s,cells:Array.from({length:6},(_,i)=>ctx.s.cells?.[i]??null)},obj=bondObjective(s),cache=new Map(),wins=new Map();
-  const forms=appearances(data,account,s,{profile:id=>supports[id]??{}});
   const stats={bounds:0,skipped:0,checks:0,unknown:0,improvements:0};
   if(!Number.isSafeInteger(targetRank)||targetRank<1)throw Error('目标名次必须为正整数');
   if(!Number.isSafeInteger(boardSize)||boardSize<1)throw Error('榜单名次数必须为正整数');
@@ -196,7 +168,6 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   // 实际编成的羁绊都不高于参考打法的三人组：换打法、换御主礼装也一样（实际编成只看三人和找打法时的队伍），不再试
   const hopeless=new Set();
   const byId=new Map(data.servants.map(v=>[v.id,v]));
-  const wantForm=p=>p?.battleForm??p?.limitCount??4;
   const MAX_TRIES=maxTries; // 找到打法后最多照搬核对几种（去重后），默认不限
   // 实际编成里礼装按几级算（SPEC 第 10 节 2026-12-11）：锁定的按格子里填的；没锁定的己方礼装，培养面板勾了
   // “礼装等级 · 允许升级”时按账号里那张的突破次数能升到的最高等级，不勾按账号的等级（ceStats.js 的 ceUseLevel）。
@@ -221,24 +192,52 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   const supported=!s.battleCEs?.length&&q.kind!=='grand'&&!restr?.npcSupport&&!restr?.front?.length&&!restr?.grand?.length&&!restr?.notes?.length;
   if(!supported)warn('此类编成继续保留基准路线，不使用实验羁绊剪枝');
   const rearOwn=new Set(s.cells.slice(3).filter(c=>c?.kind==='own').map(c=>c.id));
-  const arrangements=ids=>frontArrangements(ids,s.cells,scope,supports).filter(a=>
-    a.cells.slice(0,3).every(c=>c.kind==='support'||(s.ownedSvt?.[c.id]!==false&&!rearOwn.has(c.id))));
-
-  // 前排按找打法时的出击形态算礼装和活动加成，保留用户指定的形态。
-  // 只锁己方这一格。借来的同名从者不限制己方后排，结果也保留原形态下标，换人时能复算。
-  function pinForms(cells){
-    return cells.map((c,i)=>{
-      if(i>=3||c?.kind!=='own'||c.form!=null||s.forms?.[c.id]!=null)return c;
-      const groups=byId.get(c.id)?.forms;
-      if(!groups||groups.length<2)return c;
-      const want=wantForm(build?.(c.id)??account.servants[c.id]);
-      const form=groups.findIndex(f=>f?.appearances?.some(x=>(x.lc??x.costume)===want));
-      return form<0?c:{...c,form};
+  // 一份坐法只选一次外观。换位后按参战编号找回形态，借来的同名从者不限制己方后排。
+  // 默认 build 里的外观只用于没有分支的调用；显式外观锁和账号再临上限在所有路径都生效。
+  function arrangements(ids,formChoice){
+    const out=[];
+    for(const a of frontArrangements(ids,s.cells,scope,supports)){
+      const looks=[];
+      for(let i=0;i<3;i++){
+        const c=a.cells[i],entity=a.order[i],borrow=c.kind==='support',id=realOf(entity);
+        if(!borrow&&(s.ownedSvt?.[id]===false||rearOwn.has(id)))break;
+        const p=borrow?supports[entity]:build?.(id)??account.servants[id];
+        const max=p?.limitCount??4,groups=byId.get(id)?.forms;
+        const pin=s.battleForms?.[(borrow?'s':'o')+id]??(s.actualAppearance?max:null);
+        const group=borrow?null:c.form??s.forms?.[id];
+        const selected=formChoice?.[ids.indexOf(entity)]?.[borrow?'support':'own'];
+        if(formChoice!=null&&selected==null)break;
+        let look=selected??pin??p?.battleForm??max;
+        const allowed=x=>Number.isInteger(x)&&x>=0&&(x<=4?x<=max:s.costumes?.includes(x));
+        if(!allowed(look)||pin!=null&&pin!==look)break;
+        let form=groups?.findIndex(f=>f.appearances?.some(x=>(x.lc??x.costume)===look))??-1;
+        if(groups?.length===1&&!groups[0].appearances?.length&&look<=4)form=0;
+        // 旧数据只提供羁绊形态分组时，锁定的组取其中已解锁的一种外观。
+        if(group!=null&&form!==group&&selected==null&&pin==null&&p?.battleForm==null){
+          const first=groups?.[group]?.appearances?.map(x=>x.lc??x.costume).find(allowed);
+          if(first!=null){look=first;form=group}
+        }
+        if(group!=null&&form!==group)break;
+        if(form<0&&(groups?.length>1||look>4))break;
+        if(!borrow&&form>=0&&groups.length>1)a.cells[i]={...c,form};
+        looks.push(look);
+      }
+      if(looks.length===3)out.push({...a,looks});
+    }
+    return out;
+  }
+  // 实际结果保留具体战斗外观。形态分组相同的两个外观也可能有不同技能或宝具。
+  function restoreLayout(cells,looks,input){
+    // buildInput 会把全局锁定的形态压到下标 0。交给页面或其他计算器时还原原下标。
+    return ctx.inv.restore(cells).map((c,i)=>{
+      if(!c)return c;
+      const form=c.kind==='own'?input.servants[c.id]?.formIdxMap?.[c.form]:null;
+      return {...c,...(form!=null&&{form}),...(i<3&&{battleForm:looks[i]})};
     });
   }
   // raw / input 是羁绊求值用的编号（锁了未满破的助战礼装是临时编号），layout 换回实际礼装；unprep 把 raw 换回来
   function solve(a,n=1){
-    const p=prepareSupport(ctx.data,{...s,cells:pinForms(a.cells),topN:n,supportMlb:supportMlbOf(a.cells)});
+    const p=prepareSupport(ctx.data,{...s,cells:a.cells,topN:n,supportMlb:supportMlbOf(a.cells)});
     const b=buildInput(p.data,p.settings,restr);
     if(b.error)return null;
     const res=optimize(b.inp); // 剪枝需要可靠的羁绊上界，单次配装计算不设时限。
@@ -246,14 +245,14 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     return res.results.map(r=>{
       const v=evaluateLayout(b.inp,r.layout);
       if(v.problems.length||v.value!==r.score||!Number.isSafeInteger(r.score))throw Error('羁绊编成核对失败');
-      return {...a,exact:!res.stats?.timedOut,score:r.score,layout:ctx.inv.restore(p.restore(r.layout.cells)),raw:r.layout.cells,input:b.inp,unprep:p.restore};
+      return {...a,exact:!res.stats?.timedOut,score:r.score,layout:restoreLayout(p.restore(r.layout.cells),a.looks,b.inp),raw:r.layout.cells,input:b.inp,unprep:p.restore};
     });
   }
-  function bounds(ids){
-    const key=ids.join('/');
+  function bounds(ids,formChoice){
+    const key=branchKey(ids,formChoice);
     if(cache.has(key))return cache.get(key);
     let certain=supported,top=[];
-    if(supported)for(const a of arrangements(ids)){
+    if(supported)for(const a of arrangements(ids,formChoice)){
       try{stats.bounds++;const rows=solve(a);if(rows?.length)top.push(rows[0]);if(!rows||rows.length&&!rows[0].exact)certain=false}
       catch(e){certain=false;warn(e.message)}
     }
@@ -264,9 +263,9 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   }
   // 固定这三名参战者。只在合法的己方／助战站位之间取最大值；后排和礼装仍按用户设置优化。
   // 后台只返回分数，不留存完整布局。任一合法站位未算清时，整组暂不能剪。
-  function screenUpper(ids,line=Infinity,progress=null){
+  function screenUpper(ids,line=Infinity,progress=null,formChoice){
     if(!supported)return Infinity;
-    const seats=arrangements(ids);
+    const seats=arrangements(ids,formChoice);
     let upper=progress?.best??-Infinity;
     for(let i=progress?.next??0;i<seats.length;i++){
       const a=seats[i];
@@ -280,21 +279,21 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     }
     return upper;
   }
-  const upperNow=ids=>screenUpper(ids);
+  const upperNow=(ids,formChoice)=>screenUpper(ids,Infinity,null,formChoice);
   // 分数是整数。普通榜首允许同分，用户启用的参考打法要求严格超过。
-  const required=()=>Math.max(leader(),Number.isFinite(low)?low+1:-Infinity);
-  const known=ids=>{
-    const key=ids.join('/');
-    return ceilings.has(key)||(partialBounds.has(key)&&partialBounds.get(key).best>=required());
+  const required=(ids,choice)=>Math.max(leader(),low+1,choice==null?-Infinity:(wins.get(trioKey(ids))?.score??-Infinity)+1);
+  const known=(ids,formChoice)=>{
+    const key=branchKey(ids,formChoice);
+    return ceilings.has(key)||(partialBounds.has(key)&&partialBounds.get(key).best>=required(ids,formChoice));
   };
   // 让这一组的上限算出来。有后台入口就交给后台，同一组只算一次。
-  function ensure(ids){
-    const key=ids.join('/');
-    if(known(ids))return Promise.resolve();
-    if(!upperAsync){bounds(ids);return Promise.resolve()}
+  function ensure(ids,formChoice){
+    const key=branchKey(ids,formChoice);
+    if(known(ids,formChoice))return Promise.resolve();
+    if(!upperAsync){bounds(ids,formChoice);return Promise.resolve()}
     let p=inflight.get(key);
     if(!p){
-      p=Promise.resolve().then(()=>upperAsync(ids,required(),partialBounds.get(key))).then(u=>{
+      p=Promise.resolve().then(()=>upperAsync(ids,required(ids,formChoice),partialBounds.get(key),...(formChoice==null?[]:[formChoice]))).then(u=>{
         if(u&&typeof u==='object'){
           if(!ceilings.has(key))partialBounds.set(key,u);
         }else{
@@ -310,43 +309,74 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   // 参考打法的下限不一样：只要严格高于它的，上限等于它也跳过。
   // 只追第一名时，已在同轮实际编成核验过的手动榜首也是真实下界。同分仍保留。
   const leader=()=>targetRank===1 ? Math.max(threshold,manualBest?.()??-Infinity) : threshold;
-  const below=u=>u<leader()||(Number.isFinite(low)&&u<=low);
-  function beaten(ids){
-    const key=ids.join('/');
+  function beaten(ids,formChoice){
+    const key=branchKey(ids,formChoice);
     if(hopeless.has(key))return true;
     // 上限还没算出来（后台在算）时不剪。
-    if(!Number.isFinite(leader())&&!Number.isFinite(low))return false;
+    const line=required(ids,formChoice);
+    if(!Number.isFinite(line))return false;
     const u=ceilings.get(key);
-    if(u===undefined)return upperAsync?false:below(bounds(ids).upper);
-    return below(u);
+    if(u===undefined)return upperAsync?false:bounds(ids,formChoice).upper<line;
+    return u<line;
   }
-  // 同分时只交换未锁的己方礼装，固定副本随礼装移动。总分和合法性逐次重新核对。
-  function dress(row){
-    const slots=row.raw.flatMap((c,i)=>{
-      const pin=row.cells[i]?.ces?.[0];
-      return c?.kind==='own'&&(pin===undefined||pin==='auto')?[i]:[];
+  // 一套已知攻击力的全队羁绊礼装只选一次位置，不对后排作全排列。
+  function dress(row,plan){
+    const free=row.raw.map((c,i)=>{
+      const pin=row.cells[i]?.ces?.[0],id=c?.ces?.[0];
+      return c?.kind==='own'&&(pin===undefined||pin==='auto')&&row.input.ceEff[id]?.to!=='self';
     });
-    const cells=structuredClone(row.raw),seen=new Set(),out=[];
-    function visit(j){
-      if(j<slots.length){
-        const a=cells[slots[j]].ces;
-        for(let k=j;k<slots.length;k++){
-          const b=cells[slots[k]].ces;
-          [a[0],b[0]]=[b[0],a[0]];visit(j+1);[a[0],b[0]]=[b[0],a[0]];
+    const attack=row.layout.map(c=>{
+      const b=c?.ceBuilds?.[0];
+      return b?atk(b.id,useLv(b)):c?.ces?.[0]!=null?null:0;
+    });
+    const roles=attackRoles(plan);
+    const rearrange=order=>{
+      if(order.every((j,i)=>i===j))return row;
+      const cells=row.raw.map((c,i)=>order[i]===i?c:{...c,ces:[row.raw[order[i]].ces[0],...c.ces.slice(1)]});
+      const v=evaluateLayout(row.input,{cells});
+      if(v.problems.length||v.value!==row.score)return null;
+      const layout=restoreLayout(row.unprep(structuredClone(cells)),row.looks,row.input);
+      return {...row,layout,scoreDetails:v};
+    };
+    if(free.every((f,i)=>!f||Number.isFinite(attack[i]))){
+      const order=bestFrontOrder(free,attack,roles);
+      return [rearrange(order)??row];
+    }
+    // 老数据缺少攻击力曲线，不能按零攻击淘汰。仅区分实际前排，后排不重复。
+    const out=[],seen=new Set(),order=free.map((_,i)=>i);
+    function visit(i){
+      if(i===3){
+        const sig=order.slice(0,3).map(j=>row.raw[j].ces[0]).join('/');
+        if(!seen.has(sig)){
+          const v=rearrange(order);
+          if(v){seen.add(sig);out.push(v)}
         }
         return;
       }
-      const sig=cells.slice(0,3).map(c=>c.ces[0]).join('/');
-      if(seen.has(sig))return;
-      const v=evaluateLayout(row.input,{cells});
-      if(v.problems.length||v.value!==row.score)return;
-      seen.add(sig);
-      const layout=ctx.inv.restore((row.unprep??(x=>x))(structuredClone(cells)));
-      const attack=layout.slice(0,3).map(c=>c.ceBuilds?.[0]).filter(Boolean).map(b=>atk(b.id,useLv(b))??0);
-      out.push({...row,layout,strength:attack.reduce((a,b)=>a+b,0),scoreDetails:v});
+      for(let j=i;j<order.length;j++)if(i===j||free[i]&&free[j]){
+        [order[i],order[j]]=[order[j],order[i]];
+        visit(i+1);
+        [order[i],order[j]]=[order[j],order[i]];
+      }
     }
     visit(0);
-    return out.sort((a,b)=>b.strength-a.strength);
+    return out;
+  }
+  function placementOf(row,team){
+    return row.layout.map((c,i)=>{
+      const pin=row.cells[i]?.ces?.[0],id=row.raw[i]?.ces?.[0];
+      const b=c?.ceBuilds?.[0];
+      const ce=i<3?team[i]?.ce:b?battleCe(b):c?.ces?.[0]?{id:c.ces[0]}:null;
+      return {kind:c?.kind,id:c?.id??team[i]?.svtId,ce:ce??null,
+        atk:ce?.lv?atk(ce.id,ce.lv):ce?null:0,
+        free:c?.kind==='own'&&(pin===undefined||pin==='auto')&&!b?.locked&&row.input.ceEff[id]?.to!=='self'};
+    });
+  }
+  function movedJob(job,order,manual=false){
+    const r=job.result,placement=moveEquipment(r.placement,order);
+    const team=moveTeam(r.team,placement),layout=moveLayout(r.layout,order);
+    const req={...job.req,team},result={...r,team,layout,placement,manualPlacement:manual};
+    return {...job,req,result,same:false,sig:JSON.stringify([battleId(team),req.mysticCode,req.plan])};
   }
   // 验算用的队伍：把找打法时的那支队伍原样拿来，只把礼装换成这份编成里的实际礼装。
   // 从者、等级、技能、再临形态……礼装以外一概不动（用户 2026-12-10：“除了礼装变了以外，其他任何东西都不变”）。
@@ -372,33 +402,50 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
         const p=p0.ce==='auto'?{...p0,ce:id!=null?pinned??{id,lv:ceLv??100,limitBreak:true}:undefined}:p0;
         if(p.svtId!==realOf(row.borrow))throw Error("助战身份不符");
         if((p.ce?.id??null)!==(id??null)||id!=null&&!pinned&&!p.ce.limitBreak)throw Error('实际助战礼装与编成不符');
-        const look=p.battleForm==null?forms(row.layout,realOf(row.borrow)).next().value?.[i]:null;
-        return {...p,support:true,...(look!=null&&{battleForm:look})};
+        return {...p,support:true,battleForm:row.looks[i]};
       }
       const base=baseline?.[ids.indexOf(row.order[i])];
       if(!base||base.svtId!==row.order[i])throw Error('找不到找打法时的这位从者');
       const ce=c.ceBuilds?.[0];
       if(c.ces[0]!=null&&!ce)throw Error('缺少实际礼装副本');
       const {ce:drop,...rest}=base;
+      if((rest.battleForm??rest.limitCount??4)!==row.looks[i])rest.battleForm=row.looks[i];
       // 只交 { id, lv, limitBreak }，和找打法时的写法一样（battleId 才对得上）
       return ce?{...rest,ce:battleCe(ce)}:rest;
     });
   }
-  // 硬检查：除礼装外，和找打法时的队伍必须一模一样（助战那一格除外）
-  const sameButCe=(team,expect,skip)=>{
+  // 硬检查：己方练度不变。外观来自本分支，外观有变必须重新核验，不能复用基准结果。
+  const sameButCe=(team,expect,skip,looks)=>{
     const strip=t=>JSON.stringify(t,(k,v)=>k==='ce'?undefined:v);
-    return team.every((t,i)=>i===skip||strip(t)===strip(expect[i]));
+    return team.every((t,i)=>(t.battleForm??t.limitCount??4)===looks[i]&&
+      (i===skip||strip({...t,battleForm:looks[i]})===strip({...expect[i],battleForm:looks[i]})));
   };
   // 找到打法以后：这三个人的实际编成按羁绊从高到低，把这条打法完全照搬（技能、目标、宝具、指令卡都不变）
-  // 逐份核对，第一份通过的就是这组的结果。超得过榜线就上榜；找到了但比榜线低、或实际编成都没过，另存一份。
-  // 只有实际编成通过才停止该组。
+  // 同一三人按实际借用身份各试一份。低分先过可先入榜，后面仍核对所有能继续提分的编成。
   const completed = new Map();
-  async function accept(ids,route,mc,ask,expired,baseline){
+  // 运行中只能提高参考下限。已剪掉的组没有保留队列，降低下限需要重新开算。
+  function raiseFloor(score){
+    if(!Number.isSafeInteger(score))throw Error('参考打法的排名分数无效');
+    if(score<low)throw Error('本轮已有更高的参考打法。要降低参考下限，请重新计算。');
+    if(score===low)return;
+    low=score;
+    for(const [key,w] of wins)if(w.score<=low)wins.delete(key);
+    for(const [key,c] of completed)if(c.score!=null&&c.score<=low)completed.delete(key);
+    // 未取得羁绊分数的记录不能按 0 处理。
+    for(const [key,b] of side)if(Number.isFinite(b.score)&&b.score<=low)side.delete(key);
+    const order=[...wins.values()].sort((a,b)=>b.score-a.score);
+    best=order[0]??null;
+    threshold=order[targetRank-1]?.score??-Infinity;
+  }
+  async function accept(ids,route,mc,ask,expired,baseline,formChoice,defer,onVerified){
     if(!verified(route) && !isCandidate(route))return false;
-    const key=ids.join('/');
+    const key=branchKey(ids,formChoice),trio=trioKey(ids);
+    const canImprove=score=>score>low&&score>(wins.get(trio)?.score??-Infinity);
     // 备选榜的一条。layoutsFailed 带上路线和已有确定结论的实际编成（指纹），手动核验要用（用户 2026-12-11）
     const keep=(x)=>{
-      side.set(x.position ? key+'|'+x.position : key,{ids,scope,mysticCode:mc,level:route.level,route:routeOf(route),...x,preview:hintPlanOf(x.route??route,ids,ids)});
+      const branch=formChoice==null?{}:{formChoice};
+      const improveOver=wins.get(trio)?.score;
+      side.set(x.position ? key+'|'+x.position : key,{ids,scope,mysticCode:mc,level:route.level,route:{...routeOf(route),...branch,...(Number.isFinite(improveOver)&&{improveOver})},...branch,...x,preview:hintPlanOf(x.route??route,ids,ids)});
       if(x.kind==='layoutsFailed')onBackup();
     };
     if(!supported){
@@ -407,52 +454,92 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       const req={mode:'planCheck',quest,team:baseline,mysticCode:mc,options,plan};
       const checked=verified(route)?route:await tryLayout({req,sig:JSON.stringify(req),route},ask);
       if(verified(checked)){
-        completed.set(key,checked);
+        completed.set(key,{plan:checked});
+        onVerified?.(checked,false);
         keep({kind:'unsupported',score:null,bond:null,level:checked.level,route:routeOf(checked),reason:'战斗打法已复核，此模式仅记录打法'});
       }else keep({kind:'unsupported',score:null,bond:null,reason:checked?.reason??'清场候选待复核'});
       return false;
     }
-    const {jobs,cut,upper}=layoutJobs(ids,route,mc,baseline);
+    const {jobs,cut,upper}=layoutJobs(ids,route,mc,baseline,null,null,formChoice);
     // 实际编成都不高于参考打法：这组怎么打都进不了榜，以后跳过（不进备选榜，和按上限剪掉的一样）
     if(!jobs.length&&cut>0&&upper<=low){hopeless.add(key);return false}
-    const positions=new Map();
-    // jobs 已按羁绊降序，各分区首次出现的就是该区最高候选。
+    const positions=new Map(),first=[],rest=[],borrowers=new Set();
+    // 站位分区仍是前排、后排。每个分区内部保留原顺序和原来的次数额度。
     for(const job of jobs){
-      const position=job.req.team.some(t=>t.support)?'front':'back';
-      if(!positions.has(position))positions.set(position,[]);
-      positions.get(position).push(job);
+      const helper=job.req.team.find(t=>t.support);
+      const position=helper?'front':'back',who=helper?.svtId??null;
+      if(!positions.has(position))positions.set(position,{position,group:[],attempted:new Set(),done:new Set(),failHint:null});
+      const part=positions.get(position);
+      part.group.push(job);
+      (borrowers.has(who)?rest:first).push({job,part});
+      borrowers.add(who);
     }
     if(!positions.size)keep({kind:'layoutsFailed',score:null,bond:null,jobs:0,reason:'没有凑得出来的实际编成'});
-    for(const [position,group] of positions){
-      const top=group[0].result;
-      if((wins.get(key)?.score??-Infinity)>=top.score)continue;
-      let tried=0,passed=null,failHint=null;
-      for(const job of group){
-        let plan;
-        if(job.same&&verified(route)){stats.reused++;plan=route} // 和找打法时是同一场战斗，不用再打
-        else{
-          plan=proofCache.get(job.sig);
-          if(!plan){
-            if(expired()||tried>=MAX_TRIES)break;
-            tried++;plan=await tryLayout(job,ask);
-          }
+    async function check({job,part},execute){
+      if(!canImprove(job.result.score))return;
+      let plan;
+      if(job.same&&verified(route)){stats.reused++;plan=route}
+      else{
+        plan=proofCache.get(job.sig);
+        if(!plan){
+          if(expired()||part.attempted.size>=MAX_TRIES)return;
+          part.attempted.add(job.sig);
+          plan=await tryLayout(job,execute);
         }
-        if(plan&&verified(plan)){passed={job,plan};break}
-        if(job===group[0]&&!reorderedFailures.has(plan))failHint=compactFailure(job,position,plan);
       }
-      if(!passed){
-        const done=group.filter(j=>proofCache.has(j.sig)).map(j=>digest(j.sig));
-        keep({kind:'layoutsFailed',position,score:top.score,bond:top.bond,tried,jobs:group.length,...(failHint&&{failHint}),
-          left:group.length-done.length,done,reason:'实际编成待核验，显示本分组的候选羁绊'+(group.length>done.length?`，还有 ${group.length-done.length} 种未取得确定结论`:'')});
-        continue;
+      if(proofCache.has(job.sig))part.done.add(job.sig);
+      if(!canImprove(job.result.score))return;
+      if(!plan||!verified(plan)){
+        if(job===part.group[0]&&!reorderedFailures.has(plan))part.failHint=compactFailure(job,part.position,plan);
+        return;
       }
-      const {job}=passed;
-      const plan=await simplifyCut(job,passed.plan,ask,expired);
-      side.delete(key+'|'+position);
-      if(job.result.score>(wins.get(key)?.score??-Infinity))completed.set(key,plan);
-      publish(job.result,plan);
+      const proof=await simplifyCut(job,plan,execute,expired);
+      if(!canImprove(job.result.score))return;
+      completed.set(key,{plan:proof,score:job.result.score});
+      publish(job.result,proof);
+      onVerified?.(proof,true);
     }
-    return wins.has(key);
+    let next=0,closed=false;
+    function close(){
+      if(closed)return;
+      closed=true;
+      for(const {position,group,attempted,failHint,done:finished} of positions.values()){
+        const top=group[0].result;
+        if(!canImprove(top.score))continue;
+        const eligible=group.filter(j=>canImprove(j.result.score));
+        const tried=eligible.filter(j=>attempted.has(j.sig)).length;
+        const done=eligible.filter(j=>finished.has(j.sig)||proofCache.has(j.sig)).map(j=>digest(j.sig));
+        // 备选预览沿用原顺序。实际编成可能移动站位或把自有编号改借为助战。
+        const opening=ids.map(id=>{
+          const t=top.team.find(m=>m.svtId===realOf(id));
+          return t?.battleForm??t?.limitCount??null;
+        });
+        keep({kind:'layoutsFailed',placement:top.placement,position,score:top.score,bond:top.bond,opening,support:top.support,tried,jobs:eligible.length,...(failHint&&{failHint}),
+          left:eligible.length-done.length,done,reason:'实际编成待核验，显示本分组的候选羁绊'+(eligible.length>done.length?`，还有 ${eligible.length-done.length} 种未取得确定结论`:'')});
+      }
+    }
+    // 剩余编成仍按原分数降序。分段核验可以换引擎，不保留已退役引擎的请求入口。
+    const more=()=>next<rest.length&&canImprove(rest[next].job.result.score);
+    async function resume(execute,quota){
+      while(!closed&&more()&&!expired()&&quota>0){
+        quota--;
+        await check(rest[next++],execute);
+      }
+      if(!closed&&more()&&!expired())return false;
+      close();return true;
+    }
+    for(const slot of first)await check(slot,ask);
+    // 首轮已经刷新榜首时，另一站位若还能提分，立即再核一份。
+    // 避免它排在几十个同站位的换装之后，其他分支仍按原分数顺序续核。
+    const win=wins.get(trio);
+    if(win&&win===best&&completed.get(key)?.score===win.score&&!expired()){
+      const opposite=win.team.some(t=>t.support)?'back':'front';
+      const i=rest.findIndex(({part,job})=>part.position===opposite&&canImprove(job.result.score));
+      if(i>=0)await check(rest.splice(i,1)[0],ask);
+    }
+    if(more()&&!expired()&&defer?.({resume,close}))return completed.has(key);
+    await resume(ask,Infinity);
+    return completed.has(key);
   }
   // 对已通过的真实编成最多额外核验一次。删除御主的纯减冷却操作后必须重新过同一手牌证明。
   async function simplifyCut(job, proof, ask, expired) {
@@ -474,12 +561,20 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   // 备选榜的手动核验（用户 2026-12-11）：只给“基准队伍找到打法、实际编成都没过”的三人组，用户点了才跑，不限时，expired() 为真就停。
   // 照搬分批补齐，先给最高分编成一次修补与原分工深搜。不同编成和礼装在完整请求之间轮换。
   // left 记录还有几份实际编成没有搜完全部勾选礼装。started 是已经开始重排的编成数。
-  async function recheck(ids,route,mc,execute,expired,baseline,{done=[],onProgress=()=>{},position=null,varyNp=position!=null,alternatives=[],includeOriginal=true,teamEffects}={}){
+  async function recheck(ids,route,mc,execute,expired,baseline,{placementChange,done=[],onProgress=()=>{},position=null,varyNp=position!=null,alternatives=[],includeOriginal=true,teamEffects,formChoice=route?.formChoice}={}){
     if(!supported)throw Error('这类编成不核对实际编成，不能手动核验');
     if(!verified(route)&&!isCandidate(route))throw Error('这条打法没有在基准队伍上通过，不能手动核验');
-    const key=ids.join('/');
-    const {jobs:all,cut}=layoutJobs(ids,route,mc,baseline,null,position);
-    const original=all.filter(j=>!position||(j.req.team.some(t=>t.support)?'front':'back')===position);
+    const key=branchKey(ids,formChoice),trio=trioKey(ids);
+    const {jobs:all,cut}=layoutJobs(ids,route,mc,baseline,null,position,formChoice);
+    // 同组已有低分通过时，手动核验只追该组更高的实装，不据此设置全局剪枝线。
+    let original=all.filter(j=>(!Number.isSafeInteger(route.improveOver)||j.result.score>route.improveOver)&&
+      (!position||(j.req.team.some(t=>t.support)?'front':'back')===position));
+    if(placementChange){
+      const base=original.find(j=>signature(j.result.placement)===placementChange.key);
+      if(!base)throw Error('这份编成或礼装已变化，请重新展开备选榜');
+      original=[movedJob(base,placementChange.order,true)];
+      done=[];
+    }
     const primaryHint=includeOriginal?matchPrimaryHint(original[0],position,route.failHint):null;
     const outfits=[...(includeOriginal?[mc]:[]),...alternatives.filter(c=>c.id!==mc?.id)];
     if(!outfits.length)throw Error('请至少选择一件御主礼装');
@@ -662,9 +757,9 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       const {job}=passed;
       const plan=await simplifyCut(job,passed.plan,ask,expired);
       side.delete(position?key+'|'+position:key);
-      if(job.result.score>(wins.get(key)?.score??-Infinity))completed.set(key,plan);
+      if(job.result.score>(wins.get(trio)?.score??-Infinity))completed.set(key,{plan,score:job.result.score});
       publish(job.result,plan);
-      return {ok:true,win:wins.get(key)};
+      return {ok:true,win:wins.get(trio)};
     }
     const stopped=expired(),searched=[...finished.values()].filter(n=>n===outfits.length).length;
     const left=jobs.length-searched;
@@ -676,14 +771,15 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     return {ok:false,reason,tried:checks,jobs:jobs.length,left,started:started.size,deep,stopped};
   }
   // 这三个人的实际编成（按羁绊从高到低、战斗配置相同的只留一份），每份照搬这条打法的核对请求
-  function layoutJobs(ids,route,mc,baseline,requested=null,position=null){
-    const result=bounds(ids),upper=result.upper;
+  function layoutJobs(ids,route,mc,baseline,requested=null,position=null,formChoice=route?.formChoice){
+    const result=bounds(ids,formChoice),upper=result.upper;
     // 按助战分区的手动核验不必再为另一分区展开后排和所有礼装互换。整组上界仍共用。
     const top=position?result.top.filter(a=>(a.borrow==null?'back':'front')===position):result.top;
     const candidates=[];
     // 手填队伍可以指定羁绊排序靠后的前排礼装。用真实库存副本固定这些格，
     // 再求后排；已有锁位优先。非手填搜索无须构造这些编成。
-    if(requested)for(const a of top){
+    // 全部为自动时，top 已是同一输入的求解结果，不再无条件重算一次。
+    if(requested?.some(m=>m.ce!==undefined))for(const a of top){
       if(!a.order.every((id,i)=>id===ids[i] && !!requested[i].support===(a.borrow===id)))continue;
       const cells=structuredClone(a.cells);
       const used=new Set(cells.flatMap(c=>c?.kind==='own'||c?.kind==='ownAny'?c.ces??[]:[]).filter(Number.isInteger));
@@ -715,19 +811,31 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
         if(ce&&v==null){ok=false;break}
         used.add(v);cells[i].ces=[v,null];
       }
-      if(ok)try{candidates.push(...(solve({...a,cells})??[]))}catch(e){warn(e.message)}
+      if(ok)try{
+        // L0 只是选这批副本时的临时指定，换位仍按原编队锁定和原输入复核。
+        for(const row of solve({...a,cells})??[])candidates.push({...row,cells:a.cells,input:a.input,unprep:a.unprep});
+      }catch(e){warn(e.message)}
     }
     function* attempts(){
-      yield* candidates;
-      for(const a of top)yield* dress(a);
+      for(const a of [...candidates,...top])yield* dress(a,planOf(a));
       const own=top.find(a=>a.borrow==null&&a.order.every((v,i)=>v===ids[i]));
-      if(own)for(const a of solve(own,5)??[])yield* dress(a);
+      if(own)for(const a of solve(own,5)??[])yield* dress(a,planOf(a));
+    }
+    const plans=new Map();
+    function planOf(a){
+      if(!plans.has(a.order))plans.set(a.order,fixedPlan(route,ids,a.order,options.critAll??42));
+      return plans.get(a.order);
     }
     const seen=new Map();
     for(const row of attempts()){
       let team;try{team=realTeam(row,ids,baseline)}catch(e){warn(e.message);continue}
       if(!team)continue;
-      if(!sameButCe(team,row.order.map(id=>baseline[ids.indexOf(id)]),row.order.indexOf(row.borrow))){
+      if(requested&&team.some((t,i)=>{
+        const m=requested[i],ce=m.ce;
+        return t.svtId!==m.id||!!t.support!==!!m.support||
+          (ce!==undefined&&(ce?ce.id!==t.ce?.id||ce.lv!==t.ce.lv||!!ce.limitBreak!==!!t.ce.limitBreak:!!t.ce));
+      }))continue;
+      if(!sameButCe(team,row.order.map(id=>baseline[ids.indexOf(id)]),row.order.indexOf(row.borrow),row.looks)){
         stats.mismatch=(stats.mismatch??0)+1;warn('验算用的队伍和找打法时的不一致（礼装以外），这份没有核对');continue;
       }
       const plan=fixedPlan(route,ids,row.order,options.critAll??42);
@@ -737,10 +845,10 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       // （引擎 plan_cards.dart 的 repair 规则；单怪不换、不试“卡卡宝”。用户 2026-12-11）
       plan.repairMulti=true;
       const sig=JSON.stringify([battleId(team),mc,plan]);
-      const result={ids,scope,options,score:row.score,bond:obj.primary(row.score),
+      const result={ids,scope,options,...(formChoice!=null&&{formChoice}),score:row.score,bond:obj.primary(row.score),
         upper:Number.isFinite(upper)?obj.primary(upper):null,layout:row.layout,
         support:row.borrow!=null?realOf(row.borrow):s.cells.find(c=>c?.kind==='support')?.id??null,
-        team,mysticCode:mc,ceLocked:ceLock(row),supportMlb:supportMlbOf(row.cells),
+        placement:placementOf(row,team),team,mysticCode:mc,ceLocked:ceLock(row),supportMlb:supportMlbOf(row.cells),
         // 给原来的结果区用：羁绊明细、每面的技能安排（站位按这份编成）
         scoreDetails:row.scoreDetails??evaluateLayout(row.input,{cells:row.raw}),hintPlan:hintPlanOf(route,ids,row.order),
         // 精细降配按新规则判断（SPEC 第 10 节 2026-12-10）：照搬这套固定打法，过不了就算过不了，不重新找打法
@@ -751,29 +859,47 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     }
     // 战斗配置完全相同（队伍、礼装、御主礼装、打法）的编成只核对一次，取其中羁绊最高的那份。按羁绊从高到低逐种试。
     // 有参考打法时，不高于它的不核对（cut：去掉了几种）
-    const all=[...seen.values()].sort((a,b)=>b.result.score-a.result.score);
+    // 不同来源（含手填自动、原基准礼装）的同分编成也统一比较，避免先插入者占先。
+    const ranks=new Map();
+    function strength(job){
+      if(!ranks.has(job)){
+        const roles=attackRoles(job.req.plan);
+        const a=job.req.team.map(t=>t?.ce?atk(t.ce.id,t.ce.lv)??0:0);
+        ranks.set(job,[a.reduce((s,x)=>s+x,0),a.reduce((s,x,i)=>s+x*attackWeight(roles[i]),0)]);
+      }
+      return ranks.get(job);
+    }
+    const all=[...seen.values()].sort((a,b)=>b.result.score-a.result.score||
+      strength(b)[0]-strength(a)[0]||strength(b)[1]-strength(a)[1]);
     const jobs=all.filter(j=>!(Number.isFinite(low)&&j.result.score<=low));
     return {jobs,upper,cut:all.length-jobs.length};
   }
   function publish(result,r){
-    const k=result.ids.join('/');
+    const k=trioKey(result.ids);
     if(Number.isFinite(low)&&result.score<=low)return; // 不高于参考打法的不进榜
     if(result.score<=(wins.get(k)?.score??-Infinity))return;
     if(wins.has(k))stats.improvements++;
     const slots=[0,1,2];
     const win={...result,refineCodes,hintPlan:hintPlanOf(r,slots,slots),fixedPlan:{...fixedPlan(r,slots,slots,result.options.critAll??42),critFocus:result.options.critFocus??25},coverage:100,coverageModel:'cards-v2',level:r.level,turns:r.turns,waves:r.waves};
     wins.set(k,win);
+    // 换形态得到更高的已验证结果后，仍保留同三人可能更高的未核验编成。
+    for(const [key,b] of side){
+      if(b.score==null||trioKey(b.ids)!==k)continue;
+      if(b.score<=win.score)side.delete(key);
+      else if(b.kind==='layoutsFailed')side.set(key,{...b,route:{...b.route,improveOver:win.score}});
+    }
     if(!best||win.score>best.score)best=win;
     const order=[...wins.values()].sort((a,b)=>b.score-a.score);
     if(wins.size>=targetRank)threshold=order[targetRank-1].score; // 剪枝门槛：第 targetRank 名（默认第 1 名）
     onWin(win,best,order.indexOf(win)+1,boardSize);
   }
   // 把这份实际编成交给引擎照搬打一遍。返回引擎的结果（过没过用 verified 判）；引擎不支持时返回 null。
-  async function tryLayout({req,sig,route},ask){
+  async function tryLayout({req,sig,route,result},ask){
     const cached=proofCache.get(sig);
     if(cached)return cached;
     stats.checks++;
     let q=await ask(req);
+    if(result?.score<=low)return null;
     // 仅在技能不可用时，将已实际使用过的减冷却移到该回合受益者开技之后。
     if(q.ok && q.plan?.kind==='state' && q.plan.failAt>0 && isCandidate(route)){
       const fixedTurns=structuredClone(req.plan.fixedTurns);
@@ -804,9 +930,9 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   }
   // 参考打法（referenceBond 用）：前排就是这三人，借的是 borrow（null：助战在后排），其余交给羁绊计算，最高的一份。
   // 和 bounds 是同一套算法，只留这种借法的坐法。凑不出来返回 null。
-  function bestFront(ids,borrow=null){
+  function bestFront(ids,borrow=null,formChoice){
     let top=null;
-    for(const a of arrangements(ids)){
+    for(const a of arrangements(ids,formChoice)){
       if((a.borrow??null)!==(borrow??null))continue;
       const rows=solve(a);
       if(rows?.[0]&&(!top||rows[0].score>top.score))top=rows[0];
@@ -816,10 +942,28 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       support:top.borrow!=null?realOf(top.borrow):s.cells.find(c=>c?.kind==='support')?.id??null,
       scoreDetails:evaluateLayout(top.input,{cells:top.raw})};
   }
-  return {layoutJobs,manualPending:ids=>['','|front','|back'].some(suffix=>side.get(ids.join('/')+suffix)?.kind==='layoutsFailed'),completedRoute:ids=>completed.get(ids.join('/')),beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
+  // 活动优先沿用相同的编队和外观限制。提交待核验打法，去掉试算礼装及其证明。
+  function activityCandidates(ids,route,mc,baseline,formChoice){
+    const result=[];
+    for(const a of arrangements(ids,formChoice)){
+      const team=a.order.map((entity,i)=>{
+        const source=a.borrow===entity?supports[entity]:baseline[ids.indexOf(entity)];
+        const {ce,ceLv,ceMlb,...t}=source;
+        if(t.svtId!==realOf(entity))throw Error('活动前排身份不一致');
+        return {...t,...(a.borrow===entity&&{support:true}),battleForm:a.looks[i]};
+      });
+      const plan=fixedPlan(route,ids,a.order,options.critAll??42);
+      plan.critFocus=options.critFocus??25;
+      result.push({team,requestQuest:quest,mysticCode:mc,options,fixedPlan:plan,refineCodes,
+        hint:hintPlanOf(route,ids,a.order)});
+    }
+    return result;
+  }
+  return {activityCandidates,layoutJobs,manualPending:(ids,choice)=>['','|front','|back'].some(suffix=>side.get(branchKey(ids,choice)+suffix)?.kind==='layoutsFailed'),completedRoute:(ids,choice)=>completed.get(branchKey(ids,choice))?.plan,beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
+    cachedUpper:(ids,choice)=>{const score=ceilings.get(branchKey(ids,choice));return Number.isFinite(score)?score:null},
     // 有参考打法的下限时，从一开始就有“榜线”：没算出上限的组先等上限（practicalRace.js 的 step）
-    hasLine:()=>Number.isFinite(leader())||Number.isFinite(low),count:()=>wins.size,stats,background:upperAsync?backgroundWidth:0,
-    won:ids=>wins.has(ids.join('/')),
+    raiseFloor,hasLine:()=>Number.isFinite(leader())||Number.isFinite(low),count:()=>wins.size,stats,background:upperAsync?backgroundWidth:0,
+    won:(ids,choice)=>completed.get(branchKey(ids,choice))?.score!=null,
     report:()=>({scope,targetRank,boardSize,best,stats,
       wins:[...wins.values()].sort((a,b)=>b.score-a.score),
       ...rankBoard(wins.values(),side.values(),boardSize)})};

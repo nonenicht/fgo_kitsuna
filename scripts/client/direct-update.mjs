@@ -53,7 +53,7 @@ export async function directUpdate({ cur, siteRoot, engineRoot, engineApp, forma
     if (version?.format !== format || version.atlas?.hash !== atlas.hash ||
         version.chaldea?.timestamp !== manifest.timestamp || data.chaldea?.timestamp !== manifest.timestamp ||
         data.format !== format || data.version !== version.version || data.generatedAt !== version.generatedAt ||
-        !data.quests?.length || !data.servants?.length || !data.eventBond || !Array.isArray(data.bondCampaigns) ||
+        !data.quests?.length || !data.servants?.length || (format >= 7 && !data.farming?.length) || !data.eventBond || !Array.isArray(data.bondCampaigns) ||
         version.sha256 !== crypto.createHash('sha256').update(bytes).digest('hex')) throw Error('补检数据不完整或版本不匹配');
     const suffix = '-local-' + crypto.randomBytes(6).toString('hex');
     const siteDir = path.join(siteRoot, String(manifest.timestamp) + suffix);

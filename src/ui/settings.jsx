@@ -1,7 +1,7 @@
 import {Roster} from './roster.jsx';
 import {Modal} from './common.jsx';
 import { useState } from 'preact/hooks';
-import { ServantList, ServantPickerModal, Face, svtName, CEName, ceEffectText, className } from './common.jsx';
+import { ServantList, ServantPickerModal, Face, svtName, CEName, ceEffectText, className, formOption } from './common.jsx';
 import { isOwnedSvt, isOwnedCE, questCategory, svtAllowed, classTraitOf } from '../core/input.js';
 import { grandKeys, grandLabel } from './team.jsx';
 import { exportSettings, importSettings } from '../store.js';
@@ -26,7 +26,7 @@ export function ServantSettings({ data, s, update, session, account, all }) {
       {editing!=null&&session&&<Modal wide title="编辑当前练度" onClose={()=>setEditing(null)}>
         <Roster data={data} session={session} account={account} all={all} servantId={editing}/>
       </Modal>}
-      <ServantList servants={data.servants}
+      <ServantList servants={data.servants} selectedForms={s.forms}
         isSelected={(id) => isOwnedSvt(s, id)}
         onToggle={(id) => setMap('ownedSvt', id, isOwnedSvt(s, id) ? false : undefined)}
         extra={(sv) => (
@@ -40,7 +40,7 @@ export function ServantSettings({ data, s, update, session, account, all }) {
             {sv.forms.length > 1 && (
               <select value={s.forms[sv.id] ?? ''} onChange={(e) => setMap('forms', sv.id, e.currentTarget.value === '' ? undefined : +e.currentTarget.value)} title="形态">
                 <option value="">形态：自动</option>
-                {sv.forms.map((f, k) => <option value={k}>{f.label}</option>)}
+                {sv.forms.map((f, k) => <option value={k}>{formOption(sv, k)}</option>)}
               </select>
             )}
           </span>
@@ -128,7 +128,7 @@ export function GrandSettings({ data, s, update }) {
       </div>
       {pick && (
         <ServantPickerModal title={`${pick.k.label} 的冠位从者${pick.k.ex ? (pick.slot === 'grands' ? '（第 1 骑）' : '（第 2 骑）') : ''}`}
-          servants={data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!pick.k.allow || pick.k.allow.some((t) => sv.traits.includes(t)))
+          selectedForms={s.forms} servants={data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!pick.k.allow || pick.k.allow.some((t) => sv.traits.includes(t)))
             && sv.id !== other?.id && (otherCls == null || classTraitOf(sv, pick.k.allow) !== otherCls))}
           onPick={(id) => update((o) => ({ [pick.slot]: { ...o[pick.slot], [pick.k.key]: id } }))}
           onClose={() => setPick(null)} />

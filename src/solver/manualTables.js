@@ -10,6 +10,7 @@ export function readTeamEffects(dir, {BS, BF}, team) {
     if(refs.size===need.size)break;
   }
   if(!refs.size)return [];
+  const hides=readdirSync(dir).includes('constData.json')?load('constData.json').svtLimitHides??{}:{};
   const tds=new Map(load('baseTds.json').map(x=>[x.id,x]));
   function effects(base,level){
     if(!level)return [];
@@ -24,13 +25,15 @@ export function readTeamEffects(dir, {BS, BF}, team) {
   }
   return team.map(t=>{
     const s=refs.get(t.svtId);
+    const look=t.battleForm??t.limitCount??4;
+    const rules=[...(hides[-1]??[]),...(hides[t.svtId]??[])].filter(h=>h.limits?.includes(look)||h.limits?.includes(-1));
     const eligible=k=>(k.condLimitCount??0)<=(t.limitCount??4);
     const skills=[0,1,2].map(i=>{
-      const choice=(s?.skills??[]).filter(k=>k.num===i+1&&eligible(k))
+      const choice=(s?.skills??[]).filter(k=>k.num===i+1&&eligible(k)&&!rules.some(r=>r.activeSkills?.[k.num]?.includes(k.id)))
         .sort((a,b)=>(b.priority??0)-(a.priority??0)||b.id-a.id)[0];
       return choice?effects(BS.get(choice.id)??choice,t.skillLvs?.[i]??10):[];
     });
-    const blocks=(s?.noblePhantasms??[]).some(n=>eligible(n)&&effects(tds.get(n.id)??n,t.tdLv??1)
+    const blocks=(s?.noblePhantasms??[]).some(n=>eligible(n)&&!rules.some(r=>r.tds?.includes(n.id))&&effects(tds.get(n.id)??n,t.tdLv??1)
       .some(e=>/^enemy/.test(e.range)&&['invincible','avoidance','specialInvincible'].includes(e.type)));
     return {skills,blocks};
   });

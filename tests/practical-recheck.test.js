@@ -551,3 +551,180 @@ describe('本机服务的位子', () => {
     await refine.pending;
   });
 });
+
+describe('按借用身份首核、续核及同组提分', () => {
+  // 固定后排，让借 1、2、3 分别失去不同的活动自身加成。每种身份都有多种同分前排礼装。
+  const make = (extra = {}) => bondRace({
+    data: { ...data, quests: [{ ...data.quests[0], w: 8 }], wars: { 8: { ev: 42 } },
+      eventBond: { 42: { 2: { self: 300 }, 3: { self: 600 } } } },
+    account: { ...account, servants: { ...account.servants, 6: svt(6) } },
+    settings: { cells: [null, null, null, ...[4, 5, 6].map(id => ({ kind: 'own', id, ces: ['auto', null] }))] },
+    quest, options: {}, scope: 'front', build: svt,
+    supports: Object.fromEntries(ids.map(id => [id, { ...svt(id), ce: 'auto' }])),
+    ...extra,
+  });
+  const who = req => req.team.find(t => t.support)?.svtId ?? null;
+  const pass = { ...route, fixedWeakHand: true };
+  const active = () => false;
+  const prepare = bond => {
+    const { jobs } = bond.layoutJobs(ids, route, null, baseline);
+    const by = id => jobs.filter(j => who(j.req) === id);
+    expect(ids.every(id => by(id).length >= 3)).toBe(true);
+    const scores = ids.map(id => by(id)[0].result.score);
+    expect(scores[0]).toBeGreaterThan(scores[1]);
+    expect(scores[1]).toBeGreaterThan(scores[2]);
+    return { jobs, by, scores };
+  };
+
+  it('先试每个助战一份，低分先入榜，后续切换引擎按原顺序续核并提分', async () => {
+    const wins = [], b = make({ onWin: w => wins.push(w.score) });
+    const { by, scores } = prepare(b);
+    const first = engine({ check: req => who(req) === 3 ? pass : fail });
+    let task;
+    await b.accept(ids, route, null, first.ask, active, baseline, undefined, t => { task = t; return true; });
+    expect(first.asks.map(who)).toEqual([1, 2, 3]);
+    expect(wins).toEqual([scores[2]]);
+    expect(b.won(ids)).toBe(true);
+    const next = engine({ check: (_, n) => n === 2 ? found : fail });
+    expect(await task.resume(next.ask, 1)).toBe(false);
+    expect(next.asks).toHaveLength(1);
+    expect(await task.resume(next.ask, 1)).toBe(true);
+    expect(next.asks).toEqual(by(1).slice(1, 3).map(j => j.req));
+    expect(first.asks).toHaveLength(3);
+    expect(wins).toEqual([scores[2], scores[0]]);
+    expect(b.report().board).toHaveLength(1);
+    expect(b.report().best).toMatchObject({ score: scores[0], support: 1 });
+    expect(b.completedRoute(ids)).toEqual(found);
+    expect(b.report().backup).toEqual([]);
+  });
+
+  it('各身份首份和余下编成全部失败时，前后排不串组，每份恰好核一次', async () => {
+    const b = make({ scope: 'global', settings: { cells: plain } });
+    const { jobs } = b.layoutJobs(ids, route, null, baseline);
+    const first = jobs.filter((j, i) => jobs.findIndex(k => who(k.req) === who(j.req)) === i);
+    expect(new Set(first.map(j => who(j.req)))).toEqual(new Set([1, 2, 3, null]));
+    const e = engine();
+    let task;
+    await b.accept(ids, route, null, e.ask, active, baseline, undefined, t => { task = t; return true; });
+    expect(e.asks).toEqual(first.map(j => j.req));
+    expect(await task.resume(e.ask, Infinity)).toBe(true);
+    expect(e.asks).toEqual([...first, ...jobs.filter(j => !first.includes(j))].map(j => j.req));
+    const { backup, board } = b.report();
+    expect(board).toEqual([]);
+    expect(backup).toHaveLength(2);
+    for (const position of ['front', 'back']) {
+      const n = jobs.filter(j => (who(j.req) != null) === (position === 'front')).length;
+      const row = backup.find(x => x.position === position);
+      expect(row).toMatchObject({ jobs: n, tried: n, left: 0 });
+      expect(new Set(row.done).size).toBe(n);
+    }
+  });
+
+  it('停止时只把可提分的编成转手动核验，未决和未尝试不记作已核完', async () => {
+    let stopped = false, task, sent = 0;
+    const b = make({ onBackup: () => sent++ });
+    const { by, scores } = prepare(b);
+    const e = engine({ check: req => who(req) === 2 ? pass : fail });
+    await b.accept(ids, route, null, e.ask, () => stopped, baseline, undefined, t => { task = t; return true; });
+    expect(e.asks.map(who)).toEqual([1, 2]);
+    const pending = engine({ check: () => ({ ...fail, budget: true }) });
+    expect(await task.resume(pending.ask, 1)).toBe(false);
+    stopped = true;
+    task.close();
+    task.close();
+    expect(sent).toBe(1);
+    expect(b.report().best.score).toBe(scores[1]);
+    const row = JSON.parse(JSON.stringify(backupRow(b.report().backup[0])));
+    expect(row).toMatchObject({ kind: 'layoutsFailed', position: 'front', score: scores[0],
+      jobs: by(1).length, tried: 2, left: by(1).length - 1, route: { improveOver: scores[1] } });
+    expect(row.done).toHaveLength(1);
+    expect(row.tried).toBeLessThanOrEqual(row.jobs);
+    const manual = engine({ check: () => pass });
+    const result = await make().recheck(ids, row.route, null, manual.ask, active, baseline,
+      { position: row.position, done: row.done, varyNp: false });
+    expect(manual.asks).toHaveLength(1);
+    expect(manual.asks[0].team).toEqual(by(1)[1].req.team);
+    expect(result.win.score).toBe(scores[0]);
+  });
+
+  it('另一个形态提分后旧备选也只追更高分，手动核验不会因已上榜的较低分而提前成功', async () => {
+    const b = make(), { by, scores } = prepare(b);
+    const first = engine({ check: req => who(req) === 3 ? pass : fail });
+    await b.accept(ids, route, null, first.ask, active, baseline);
+    expect(b.report().backup[0].route.improveOver).toBe(scores[2]);
+    expect(b.report().backup[0].tried).toBeLessThanOrEqual(b.report().backup[0].jobs);
+    const other = ids.map(() => ({ own: 3, support: 3 }));
+    const improved = engine({ check: req => who(req) === 2 ? pass : fail });
+    await b.accept(ids, route, null, improved.ask, active, baseline, other);
+    expect(b.report().best.score).toBe(scores[1]);
+    const old = b.report().backup.find(x => !x.formChoice);
+    const page = JSON.parse(JSON.stringify(backupRow(old)));
+    expect(page.route.improveOver).toBe(scores[1]);
+    const manual = engine({ check: req => who(req) === 1 ? fail : pass,
+      search: req => who(req) === 1 ? fail : found });
+    const result = await make().recheck(ids, page.route, null, manual.ask, active, baseline,
+      { position: page.position, done: page.done, varyNp: false });
+    expect(result).toMatchObject({ ok: false, jobs: by(1).length, left: 0 });
+    expect(manual.asks.length).toBeGreaterThan(0);
+    expect(manual.asks.every(req => who(req) === 1)).toBe(true);
+    const best = engine({ check: () => pass });
+    await b.accept(ids, route, { id: 70, level: 10 }, best.ask, active, baseline);
+    expect(b.report().best.score).toBe(scores[0]);
+    expect(b.report().backup).toEqual([]);
+  });
+
+  it('调度只读缓存里的完整上界，部分站位已达标不等于整组上界', async () => {
+    let line = 100, calls = 0;
+    const b = make({ manualBest: () => line, upperAsync: async () => {
+      calls++;
+      return calls === 1 ? { best: 105, next: 1 } : 117;
+    } });
+    expect(b.cachedUpper(ids)).toBeNull();
+    expect(calls).toBe(0);
+    await b.ensure(ids);
+    expect(b.known(ids)).toBe(true);
+    expect(b.cachedUpper(ids)).toBeNull();
+    line = 120;
+    await b.ensure(ids);
+    expect(b.cachedUpper(ids)).toBe(117);
+    expect(b.cachedUpper(ids, ids.map(() => ({ own: 3, support: 3 })))).toBeNull();
+    expect(calls).toBe(2);
+  });
+
+  it('暂停核验期间提高参考线，已过低分失效，仍保留更高分的原任务与回调', async () => {
+    const b = make(), { scores } = prepare(b), delivered = [];
+    const first = engine({ check: req => who(req) === 3 ? pass : fail });
+    let task;
+    await b.accept(ids, route, null, first.ask, active, baseline, undefined,
+      t => { task = t; return true; }, (plan, ranked) => delivered.push([plan, ranked]));
+    expect(delivered).toEqual([[pass, true]]);
+    b.raiseFloor(scores[1]);
+    expect(b.report().board).toEqual([]);
+    expect(b.won(ids)).toBe(false);
+    const next = engine({ check: () => found });
+    expect(await task.resume(next.ask, 2)).toBe(true);
+    expect(next.asks.map(who)).toEqual([1]);
+    expect(delivered).toEqual([[pass, true], [found, true]]);
+    expect(b.report().best.score).toBe(scores[0]);
+    expect(b.report().backup).toEqual([]);
+  });
+
+  it('首轮刷新榜首后立即再核另一站位的最高分剩余编成', async () => {
+    const wins = [];
+    const b = make({ scope: 'global', settings: { cells: plain },
+      supports: { 1: { ...svt(1), ce: 'auto' } }, onWin: w => wins.push(w.score) });
+    const { jobs } = b.layoutJobs(ids, route, null, baseline);
+    const front = jobs.filter(j => who(j.req) === 1);
+    const back = jobs.find(j => who(j.req) === null);
+    expect(front[1].result.score).toBeGreaterThan(back.result.score);
+    // 前排首份失败，后排先过。前排第二份若进入延后队列，这次调用就只会留下较低分。
+    const e = engine({ check: (req, n) => who(req) === null ? pass : n === 3 ? found : fail });
+    let deferred = false;
+    await b.accept(ids, route, null, e.ask, active, baseline, undefined, () => { deferred = true; return true; });
+    expect(e.asks).toEqual([front[0].req, back.req, front[1].req]);
+    expect(deferred).toBe(false);
+    expect(wins).toEqual([back.result.score, front[1].result.score]);
+    expect(b.report().best).toMatchObject({ score: front[1].result.score, support: 1 });
+    expect(b.report().backup).toEqual([]);
+  });
+});

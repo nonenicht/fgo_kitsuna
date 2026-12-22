@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from 'preact/hooks';
 import {allocate,ceAdjustable,sOf,requiredFouAtk} from '../solver/refineAtk.js';
 import {cheapest,pinMatches} from '../solver/refineSelection.js';
 import {svtName,Face,ceLabel} from './common.jsx';
-import {SimplePlan} from './simple-plan.jsx';
-import {weakHandProgram} from '../solver/practicalEntries.js';
+import {RefinedPlan} from './refined-plan.jsx';
+import {rangesOf} from '../planner/refineStages.js';
 
 const emptyPins=()=>[null,null,null];
 export function LinkedPanel({data,entry,model,seed,initialTable,request,busy}){
@@ -78,7 +78,7 @@ export function LinkedPanel({data,entry,model,seed,initialTable,request,busy}){
     {model.map((m,i)=>{
       if(!m.own)return <p>{i+1} 号 · 助战，沿用助战练度</p>;
       const sv=data.servants.find(s=>s.id===m.svtId),name=svtName(sv),x=row?.actual[i];
-      const values=x?axis(i):[],fixed=lock[i]!=null,ceOffset=table?.fixedCe?.[i]??0;
+      const values=x?axis(i):[],fixed=lock[i]!=null,ceOffset=entry.activityStages?0:(table?.fixedCe?.[i]??0);
       const part=(label,key,min,max,step)=> <label class="prf-row"><span>{label}</span><input type="range" aria-label={name+' '+label} min={min} max={max} step={step}
         value={x[key]} disabled={busy||edit||min===max} onInput={e=>changePart(i,key,+e.currentTarget.value)}/><output>{x[key]}</output></label>;
       return <section class="prf-card" key={i}>
@@ -86,19 +86,23 @@ export function LinkedPanel({data,entry,model,seed,initialTable,request,busy}){
         {edit?<div>{apps[i].map((v,j)=><label>追加 {j+1} <select value={v} onChange={e=>setApps(apps.map((a,k)=>k===i?a.map((b,h)=>h===j?+e.currentTarget.value:b):a))}>
           {Array.from({length:m.appMax[j]-m.appMin[j]+1},(_,n)=><option value={m.appMin[j]+n}>{m.appMin[j]+n}</option>)}</select> </label>)}</div>:<p>Append 已锁定 · {apps[i].join(' / ')}</p>}
         {x&&<>
-          <label class="prf-row"><span>总 ATK</span><input type="range" aria-label={name+' 总 ATK'} min="0" max={values.length-1} value={values.indexOf(row.atk[i])}
+          <label class="prf-row"><span>{entry.activityStages?'自身 ATK（含芙芙）':'总 ATK'}</span><input type="range" aria-label={name+' 总 ATK'} min="0" max={values.length-1} value={values.indexOf(row.atk[i])}
             disabled={busy||edit||fixed||values.length<2} onInput={e=>choose(i,values[+e.currentTarget.value])}/><output>{(row.atk[i]+ceOffset).toLocaleString()}</output></label>
           <button type="button" disabled={busy||edit} onClick={()=>toggleLock(i)}>{fixed?'解锁总 ATK':'锁定总 ATK'}</button>
           {!fixed&&pins[i]!=null&&<button type="button" disabled={busy||edit} onClick={()=>{const p=pins.map((v,k)=>k===i?null:v);setPins(p);const best=cheapest(table.rows,p,row.atk);setRow({...best,actual:best.actual.map((v,k)=>best.atk[k]===row.atk[k]?row.actual[k]:v)});}}>恢复自动分配</button>}
-          {m.ce&&<p>{ceLabel(data,m.ce.id)} · Lv.{x.ceLv??m.ce.lv}</p>}
+          {entry.activityStages?.map((s,j)=>{
+            const ce=s.verification.request.team[i].ce,offset=table.stageOffsets?.[j]?.[i];
+            return <p key={j} class="small">第 {rangesOf(s)} 局 · {ce?ceLabel(data,ce.id)+' Lv.'+ce.lv:'无礼装'}{offset!=null?' · 总 ATK '+(row.atk[i]+offset).toLocaleString():''}</p>;
+          })}
+          {!entry.activityStages&&m.ce&&<p>{ceLabel(data,m.ce.id)} · Lv.{x.ceLv??m.ce.lv}</p>}
           {ceAdjustable(m)&&part('概念礼装等级','ceLv',m.ceLvMin,m.ceLvMax,1)}
           {part('从者等级','lv',m.lvMin,m.lvMax,1)}
           {part('ATK 芙芙','fou',m.fouMin,m.fouMax,20)}
-          {fixed&&<p>参考总 ATK {(lock[i]+ceOffset).toLocaleString()} · 当前等级所需 ATK 芙芙 {requiredFouAtk(m,lock[i],x.lv,x.ceLv)}</p>}
+          {fixed&&<p>{entry.activityStages?'参考自身 ATK ':'参考总 ATK '}{(lock[i]+ceOffset).toLocaleString()} · 当前等级所需 ATK 芙芙 {requiredFouAtk(m,lock[i],x.lv,x.ceLv)}</p>}
         </>}
       </section>;
     })}
     {row&&!edit&&<><p class="chip ok">整队已验证 · 额外 ATK {row.atk.reduce((n,v,i)=>n+(v==null?0:v-model[i].sMin),0)}</p>
-      <SimplePlan data={data} entry={entry} verification={{...entry.verification,kind:'practical',coverageModel:'cards-v2',coveragePercent:100,strategy:weakHandProgram(table.hints[row.hint])}}/></>}
+      <RefinedPlan data={data} entry={entry} hint={table.hints[row.hint]}/></>}
   </div>;
 }

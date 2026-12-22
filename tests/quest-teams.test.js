@@ -2,7 +2,7 @@
 // 用编造的从者，不用任何真实关卡编号或从者编号。数值都能手算。
 import { it, expect } from 'vitest';
 import { readQuest } from '../src/solver/questRead.js';
-import { teamAssessor, pickTeams, describeTeam, planScript } from '../src/solver/questTeams.js';
+import { teamAssessor, pickTeams, describeTeam, planScript, teamStream } from '../src/solver/questTeams.js';
 
 // 一位从者：开场 20、自充 self（默认 30），宝具对任意敌人打 dmg
 const svt = (id, { aoe = false, dmg = 100000, adv = false, sp = false, crit = 20000, effects = [], self = 30, extra = {} } = {}) => ({
@@ -48,6 +48,30 @@ const waves = [[300000], [35000, 36000, 49000], [56000, 750000]];
 const reading = readQuest({ waves, roster });
 const { assess } = teamAssessor({ reading, roster });
 const member = (t, id) => t.members.find((m) => m.id === id);
+
+it('主搜索先筛粗账，与完整算完再筛保留相同分工、得分、礼装及次序', () => {
+  const input = {reading:readQuest({waves:[[200000],[35000,36000,49000],[56000,240000]],roster}),
+    roster:roster.filter(p=>[200,300,600,700,800,840,850,860].includes(p.id)), codes};
+  const all=teamStream(input), quick=teamStream({...input,viableOnly:true});
+  const expected=Array.from(all.groups, rows=>rows.filter(r=>r.ok));
+  expect(Array.from(quick.groups)).toEqual(expected);
+  expect(quick.count.rows).toBe(all.count.rows);
+  expect(expected.flat().length).toBeGreaterThan(0);
+  expect(expected.flat().length).toBeLessThan(all.count.rows);
+});
+
+it('共享减冷却计算时，各件御主礼装的充能与增伤不能串用', () => {
+  const reading=readQuest({waves:[[200000],[35000,36000,49000],[56000,240000]],roster});
+  const full=teamAssessor({reading,roster,codes});
+  const singles=codes.map(mc=>teamAssessor({reading,roster,codes:[mc]}));
+  for (const ids of [[800,840,850],[600,800,840],[300,700,860],[200,300,800]]) {
+    const rows=full.assessAll(ids);
+    singles.forEach((one,i)=>{
+      const id=codes[i].id;
+      expect(one.assessAll(ids).map(t=>t.mcTry.includes(id))).toEqual(rows.map(t=>t.mcTry.includes(id)));
+    });
+  }
+});
 
 it('给定三个人：定出谁在哪几面放宝具；队里有不出手的人时，有人要打两面，能量按人按次记', () => {
   const t = assess([200, 300, 601]);

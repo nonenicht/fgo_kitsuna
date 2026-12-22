@@ -10,7 +10,7 @@ rl.on('line', (line) => {
   try { req = JSON.parse(line); } catch { return; }
   open++;
   setTimeout(() => {
-    console.log(JSON.stringify({ id: req.id, ok: true, pid: process.pid }));
+    console.log(JSON.stringify({ id: req.id, ok: true, pid: process.pid, plan: req.testPlan }));
     open--;
     if (ended && !open) process.exit(0);
   }, req.delay ?? 0);

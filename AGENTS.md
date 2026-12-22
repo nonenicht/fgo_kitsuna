@@ -61,7 +61,7 @@ node scripts/build-client.mjs   打包桌面版到 release/Kitsuna/（网页数�
   - 抓到的账号文件在 `tools/capture/captures/`，是个人数据，已在 .gitignore 里，不要提交。
   - 桌面版的“从模拟器抓取”和单独的抓号小程序用的也是 `capture.ps1`。改了它的参数或结束方式（done 文件），要同步 `scripts/client/capture.mjs` 和测试用的 `tests/fixtures/fake-capture.mjs`。自动测试里不要碰真的模拟器。
 - 桌面版（`scripts/client/`，见 ARCHITECTURE 第 20 节）：
-  - 改了 `data.json` 的结构（增删或改动前端、求解器要用的字段），要把 `src/dataFormat.js` 的 `DATA_FORMAT` 加 1。否则旧客户端会下载到读不懂的新数据。
+  - 按用户 2026-12-22 的要求，应用发版和增加可选字段不改 `DATA_FORMAT`。保留既有字段含义和全部已发布的下载地址。若未来必须引入不兼容结构，先保留旧读取视图、加入转换和跨版本回归，再开放新地址。见 docs/data-updates.md。
   - 打包后源文件不在了。新加“用 `import.meta.url` 读源码文件”的地方，要像 `checkpoint.js` 的 `codeDigest()` 那样，打包时先算好再用 `define` 写进去。
   - `Kitsuna.exe` 被 `fork` 时会重新执行自己的入口，不管传了什么脚本；子进程只能靠环境变量 `KITSUNA_ROLE` 区分角色（`bootstrap.cjs`）。`app/` 里的代码是被 `require` 载入的 ES 模块，不能有顶层 await。
   - 手动测客户端时一定要设 `KITSUNA_HOME` 指向临时目录，别碰用户真实的 `%LOCALAPPDATA%\FGO_Kitsuna`（账号、断点都在里面）。`KITSUNA_NO_WINDOW=1` 不开窗口，`KITSUNA_UPDATE_BASE` 指向假的 Pages 测更新。

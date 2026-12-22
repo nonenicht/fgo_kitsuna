@@ -4,6 +4,7 @@ import {margin,bondTracker} from './depth.js';
 import {reviewKey,challengeBank} from './family.js';
 import {rosterKey,transferPrograms} from './teamPlans.js';
 import {appearances} from './appearances.js';
+import {combatForms} from './combatForms.js';
 // 联合搜索。羁绊上界负责剪枝，战斗估分、邻队和既有打法只决定先试什么。
 // 每个前排保留最低已验证档。各档累积开放，较高档可以原样使用低档的配置。
 // 快筛失败和超时都保留为未决，不能据此排除较低档或签发无解结论。
@@ -226,6 +227,7 @@ export async function jointSearch(o) {
   const journal=o.history?.();
   journal?.wrap(o.engine,()=>Date.now()-t0);
   checkpoint?.wrap(o.engine);
+  const shapeIndex=o.engine.battleForms&&o.engine.o?.dataDir?combatForms(o.engine.o.dataDir,data):null;
   const timing=timeRequests(o.engine);
   o={...o,engine:timing.engine};
   let restoring=false;
@@ -240,7 +242,7 @@ export async function jointSearch(o) {
   const concrete=six||rankMode==='six';
   // 助战格锁定的礼装按格子里填的突破和等级（SPEC 第 10 节 2026-12-11），盖过助战预设
   const config = createSupportConfig({ ...(o.locks ?? {}), ...supportCeLocks(s.cells, base.inp.supportSlots) }, {grandQuest, supports, data, supportSlots:base.inp.supportSlots});
-  const appearancesFor=o.engine.battleForms?appearances(data,account,s,config):function*(){yield []};
+  const appearancesFor=o.engine.battleForms?appearances(data,account,s,config,shapeIndex):function*(){yield []};
   s.allowedGroups={};
   for(const [id,sv] of Object.entries(base.inp.servants)){
     const valid=sv.forms.flatMap((_,form)=>appearancesFor([{kind:'own',id:+id,form}],null).next().done?[]:[form]);

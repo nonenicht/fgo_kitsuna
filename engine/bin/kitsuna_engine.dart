@@ -196,9 +196,9 @@ Future<void> serve(List<String> args) async {
       if (const {'suggestWaves','proveNp','boundNp','proveHands','certifyHands','replayHands','traceHands','auditPolicy'}.contains(req['mode'])) {
         out = {'id': id, 'ok': true, ...await _proof(req, quest, battle)};
       } else if (req['mode'] == 'probe') {
-        out = {'id': id, 'ok': true, ...await probeDamage(battle)};
+        out = {'id': id, 'ok': true, ...await probeDamage(battle, facesOnly: req['facesOnly'] == true)};
       } else if (req['mode'] == 'probePair') {
-        out = {'id': id, 'ok': true, ...await probePair(battle)};
+        out = {'id': id, 'ok': true, ...await probePair(battle, npOnly: req['npOnly'] == true)};
       } else if (req['mode'] == 'planCheck') {
         // 照方案打一遍（简化验证，见 lib/kitsuna/plan_check.dart）
         out = {'id': id, 'ok': true, ...await planCheck(battle, {...req['plan'] as Map,'_actualInput':jsonEncode({...req}..remove('plan')..remove('id'))})};

@@ -18,10 +18,12 @@ import 'event_passives.dart';
 import 'rear_catalog.dart' show validateFieldProgress;
 import 'package:chaldea/app/battle/utils/battle_utils.dart' show BattleUtils;
 import 'package:chaldea/app/battle/models/battle.dart';
+import 'package:chaldea/app/battle/functions/battle_point_calc.dart' show BattlePointCalc;
 import 'package:chaldea/app/battle/utils/battle_logger.dart';
 import 'package:chaldea/models/models.dart';
 import 'package:chaldea/models/gamedata/individuality.dart';
 import 'skill_effects.dart';
+import 'verifier.dart' show activateSelectedSkill;
 
 class EngineError implements Exception {
   final String message;
@@ -239,11 +241,16 @@ Future<Map<String, dynamic>> playTurn(BattleData battle, Map turn) async {
   // 先选敌人再开技能：和找打法（planCheck）、固定打法核对的先后一样，真实游戏里也是先点敌人。
   // 以前是开完技能、出手前才选，对“给选中的敌人上状态”的技能会重放错（2026-12-10，莉莉丝一技能）。
   // targetFirst: false 可以退回旧的先后；dropCardNp: true 把普通指令卡回的能量扣掉（查问题用）。
-  if (turn['targetFirst'] != false && (turn['attack'] as Map?)?['target'] != null) battle.enemyTargetIndex = (turn['attack'] as Map)['target'];
+  final skillTarget = turn['skillTarget'] ?? (turn['attack'] as Map?)?['target'];
+  if (turn['targetFirst'] != false && skillTarget != null) battle.enemyTargetIndex = skillTarget;
   for (final s in (turn['skills'] as List? ?? const [])) {
     final m = s as Map;
     if (m['target'] != null) battle.playerTargetIndex = m['target'];
-    if (m['mc'] != null) {
+    if (m['choice'] != null || m['tdChoice'] != null) {
+      if (!await activateSelectedSkill(battle, m['svt'], m['skill'] ?? m['mc'], choice: m['choice'], tdChoice: m['tdChoice'])) {
+        throw EngineError('技能选项不可用，请检查当前形态与宝具选择');
+      }
+    } else if (m['mc'] != null) {
       await battle.activateMysticCodeSkill(m['mc']);
     } else {
       await battle.activateSvtSkill(m['svt'], m['skill']);
@@ -501,6 +508,10 @@ Map<String, dynamic> _role(BattleServantData p) {
     for (final e in best.entries) out[e.key] = before[e.key]! + e.value;
   }
   final td = p.getCurrentNP();
+  out['td'] = td?.id;
+  out['color'] = td?.svt.card;
+  out['battleForm'] = p.limitCount;
+  out['skillIds'] = [for (final k in p.skillInfoList) k.skill?.id];
   slot++;if (td != null) collect(td.functions, p.playerSvtData?.tdLv ?? 1, np: true);
   return out;
 }
@@ -508,7 +519,101 @@ Map<String, dynamic> _role(BattleServantData p) {
 // 每一面都从未开技能的快照出发。跳面只用于取得真实敌方属性和特攻条件。
 // 忽略沿途充能与技能冷却，强制充满后测宝具，因此这里的伤害不构成通关见证。
 
-Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
+typedef _Change = ({int? index, int? choice, int? tdChoice, TdChangeByBattlePoint? threshold});
+
+Future<void> _probeChange(BattleData battle, _Change button) async {
+  final svt = battle.nonnullPlayers.first;
+  // 辅助宝具变身、战斗点数变宝具只做虚拟试伤。正式复核从原始队伍开始，
+  // 必须在较早的面付出一次宝具，或在实战中达到所需点数。
+  if (button.index == null) {
+    final before = svt.getCurrentNP()?.id;
+    final threshold = button.threshold;
+    if (threshold == null) {
+      final card = svt.getNPCard();
+      if (card == null) throw EngineError('没有用于切换形态的宝具');
+      await battle.withAction(() async {
+        svt.np = 10000;
+        card.np = svt.np;
+        battle.recorder.startPlayerCard(svt, card);
+        await svt.activateNP(battle, card, 0);
+        battle.recorder.endPlayerCard(svt, card);
+        svt.usedNpThisTurn = false;
+      });
+    } else {
+      final id = threshold.battlePointId;
+      final def = BattlePointCalc.getBattlePointDefinition(svt, id);
+      if (def == null || !BattlePointCalc.canReceiveBattlePoint(svt, id)) throw EngineError('该从者无法获得指定战斗点数');
+      final point = BattlePointCalc.getOrCreateBattlePoint(svt, id);
+      final values = def.phases.where((p) => p.phase >= threshold.phase).map((p) => p.value);
+      if (values.isEmpty) throw EngineError('没有这个战斗点数阶段');
+      final v = values.reduce((a, b) => a < b ? a : b);
+      point.value = def.flags.contains(BattlePointFlag.battlePointCheckAsPercentage)
+          ? (v * (point.maxValue ?? 0) + 999) ~/ 1000 : v;
+    }
+    if (svt.getCurrentNP()?.id == before) throw EngineError('未切换到其他宝具');
+    return;
+  }
+  final i = button.index!;
+  battle.playerTargetIndex = svt.fieldIndex;
+  if (!battle.canUseSvtSkillIgnoreCoolDown(svt.fieldIndex, i) || svt.skillInfoList[i].chargeTurn > 0 ||
+      !await activateSelectedSkill(battle, svt.fieldIndex, i, choice: button.choice, tdChoice: button.tdChoice)) {
+    throw EngineError('当前无法选择这个技能版本');
+  }
+}
+
+Future<Map<String, dynamic>> probeDamage(BattleData battle, {bool facesOnly = false}) async {
+  // 第二份试伤只取初始形态的普通卡。变身取样仍全部归第一份。
+  if (facesOnly) return _probeCurrent(battle, facesOnly: true);
+  final actor = battle.nonnullPlayers.first;
+  final alternatives = <Map<String, dynamic>>[];
+  final errors = <String>[];
+  final buttons = <_Change>[];
+  for (int i = 0; i < actor.skillInfoList.length; i++) {
+    final info = actor.skillInfoList[i];
+    if (info.skill == null || !changesBattleForm(anySkillFunctions(info.skill!, info.skillLv))) continue;
+    for (final option in changeOptions(info.skill!, info.skillLv, actor.getBaseTD()).toSet()) {
+      buttons.add((index: i, choice: option.choice, tdChoice: option.tdChoice, threshold: null));
+    }
+  }
+  final td = actor.getCurrentNP();
+  if (td != null && changesBattleForm(td.functions)) {
+    buttons.add((index: null, choice: null, tdChoice: null, threshold: null));
+  }
+  final threshold = td?.script?.tdChangeByBattlePoint?.firstOrNull;
+  if (threshold != null && BattlePointCalc.canReceiveBattlePoint(actor, threshold.battlePointId)) {
+    buttons.add((index: null, choice: null, tdChoice: null, threshold: threshold));
+  }
+  // 每个版本独立取样。绝不能把开技能前的“单体”标签混上变身后的全体伤害。
+  // 取样仅用于提名；能否施放、技能顺序、持续时间在正式战斗中逐步判断。
+  for (final button in buttons) {
+    final depth = battle.snapshots.length;
+    battle.pushSnapshot();
+    try {
+      final measured = await _probeCurrent(battle, change: button);
+      final alternative = measured['profile'] as Map<String, dynamic>;
+      alternatives.add({...alternative, 'change': {
+        if (button.index != null) 'skill': button.index
+        else if (button.threshold != null) ...{'battlePointId':button.threshold!.battlePointId,'phase':button.threshold!.phase}
+        else 'np':true,
+        if (button.choice != null) 'choice': button.choice,
+        if (button.tdChoice != null) 'tdChoice': button.tdChoice,
+      }});
+      errors.addAll((measured['probeErrors'] as List<String>?) ?? const []);
+    } catch (error) {
+      // 一个版本取样失败不能阻塞未切换的版本。
+      errors.add('切换形态：$error');
+    } finally {
+      while (battle.snapshots.length > depth) battle.popSnapshot();
+    }
+  }
+  final result = await _probeCurrent(battle);
+  if (alternatives.isNotEmpty) result['profile']['npForms'] = alternatives;
+  if (errors.isNotEmpty) (result['probeErrors'] ??= <String>[]).addAll(errors);
+  return result;
+}
+
+Future<Map<String, dynamic>> _probeCurrent(BattleData battle,
+    {_Change? change, bool facesOnly = false}) async {
   // 与 activateExtraPassive 共用活动、优先级及羁绊等级筛选。记录技能原文，
   // 不承诺其中每个条件效果在每次攻击时都触发。
   final event = battle.niceQuest?.war?.eventId ?? 0;
@@ -542,7 +647,20 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
         });
     }
   }
-  final profile = _role(battle.nonnullPlayers.first);
+  late final Map<String, dynamic> profile;
+  if (change == null) {
+    profile = _role(battle.nonnullPlayers.first);
+  } else {
+    final initial = battle.nonnullPlayers.first.np / 100;
+    final depth = battle.snapshots.length;
+    battle.pushSnapshot();
+    try {
+      await _probeChange(battle, change);
+      profile = _role(battle.nonnullPlayers.first)..['initial'] = initial;
+    } finally {
+      while (battle.snapshots.length > depth) battle.popSnapshot();
+    }
+  }
   final waves = <List<int>>[
     for (final stage in battle.niceQuest!.stages)
       [
@@ -557,6 +675,8 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
   profile['refund']=refund;
   final faces=[for(final _ in waves)<Map<String,dynamic>>[]];
   profile['faces']=faces;
+  final targetFields=List<int?>.filled(waves.length,null);
+  profile['targetFields']=targetFields;
   // 全是多敌面时，只补一份首卡样本。记录实际目标，跨敌人折算仅用于提名。
   final faceTarget=List<int>.filled(waves.length,0);
   final needReference=!waves.any((wave)=>wave.length==1);
@@ -578,6 +698,9 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
       ...battle.backupEnemies.whereType<BattleServantData>(),
     ];
     waves[i] = [for (final e in enemies) e.hp];
+    // 每一面都先按原顺序 skipWave，保留进场效果。仅跳过无需采样的独立快照。
+    final sample = enemies.length == 1 || (needReference && i == 0);
+    if (facesOnly && !sample) continue;
     // 带敌人特性条件的加成：这一面每个敌人是否满足。判断方式和战斗里的增益生效检查相同。
     for (final e in (profile['effects'] as List).cast<Map<String,dynamic>>()) {
       final need = (e['foe'] as List?)?.cast<int>();
@@ -596,10 +719,13 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
         (a, b) => a.hp >= b.hp ? a : b,
       );
       battle.enemyTargetIndex = strongest.fieldIndex;
+      targetFields[i]=strongest.fieldIndex;
       final start = battle.recorder.records.length;
-      final sample=enemies.length==1||(needReference&&i==0);
       if(sample)faceTarget[i]=enemies.indexOf(strongest);
-      final skillSpecial = await _probeTurn(battle,sample?faces[i]:null);
+      // 一回合有效的切换也从本面才开，避免跳到下一面后已经恢复原宝具。
+      if (change != null) await _probeChange(battle, change);
+      final skillSpecial = await _probeTurn(battle, sample ? faces[i] : null, facesOnly);
+      if (facesOnly) continue;
       for (final r
           in battle.recorder.records
               .skip(start)
@@ -651,7 +777,7 @@ Future<Map<String, dynamic>> probeDamage(BattleData battle) async {
 /// 两人把技能都开掉，单体技能一律指向出手者；只有出手者放宝具。队友的加成由战斗结算，
 /// 生效条件（敌人特性、卡色、只对宝具或普通卡等）都由它判断，程序不再自己重算。
 /// 每一面各自从满技能开始量，相当于把加成全压在这一面。单怪面顺带取出手者的普通卡样本。
-Future<Map<String, dynamic>> probePair(BattleData battle) async {
+Future<Map<String, dynamic>> probePair(BattleData battle, {bool npOnly = false}) async {
   final waves = <List<int>>[
     for (final stage in battle.niceQuest!.stages)
       [for (final e in stage.enemies) if (e.deck == DeckType.enemy) e.hp],
@@ -688,7 +814,7 @@ Future<Map<String, dynamic>> probePair(BattleData battle) async {
           await battle.activateSvtSkill(s, j);
         }
       }
-      if (enemies.length == 1) await _probeFaces(battle, faces[i]);
+      if (!npOnly && enemies.length == 1) await _probeFaces(battle, faces[i]);
       final attacker = battle.onFieldAllyServants[0];
       final card = attacker?.getNPCard();
       final start = battle.recorder.records.length;
@@ -724,7 +850,7 @@ Future<void> _probeFaces(BattleData b,List<Map<String,dynamic>> out) async {
     final first=colors.indexOf(color);
     for(final critical in [false,true]){
       final depth=b.snapshots.length;
-      b.pushSnapshot();
+      // 这里只新建出牌，未改动战斗状态，直接退回 playerTurn 的快照。
       try{
         final actor=b.nonnullPlayers.first;
         final cards=actor.getCards();
@@ -747,7 +873,8 @@ Future<void> _probeFaces(BattleData b,List<Map<String,dynamic>> out) async {
   }
 }
 
-Future<Map<String, int>> _probeTurn(BattleData battle,[List<Map<String,dynamic>>? faces]) async {
+Future<Map<String, int>> _probeTurn(BattleData battle,
+    [List<Map<String,dynamic>>? faces, bool facesOnly = false]) async {
   for (int i = 0; i < battle.onFieldAllyServants.length; i++) {
     final svt = battle.onFieldAllyServants[i];
     if (svt == null) continue;
@@ -757,10 +884,8 @@ Future<Map<String, int>> _probeTurn(BattleData battle,[List<Map<String,dynamic>>
           info.chargeTurn > 0 ||
           !battle.canUseSvtSkillIgnoreCoolDown(i, j))
         continue;
-      if (anySkillFunctions(info.skill!, info.skillLv).any(
-        (f) => f.funcType == FuncType.replaceMember,
-      ))
-        continue;
+      final fs = anySkillFunctions(info.skill!, info.skillLv);
+      if (changesBattleForm(fs) || fs.any((f) => f.funcType == FuncType.replaceMember)) continue;
       battle.playerTargetIndex = i;
       await battle.activateSvtSkill(i, j);
     }
@@ -776,6 +901,7 @@ Future<Map<String, int>> _probeTurn(BattleData battle,[List<Map<String,dynamic>>
     await battle.activateMysticCodeSkill(k);
   }
   if(faces!=null)await _probeFaces(battle,faces);
+  if (facesOnly) return const {};
   // 技能特攻（SPEC 第 10 节 2026-12-09）：放完技能、宝具前，对每个敌人算两次威力加成，
   // 一次按敌人实际的特性和状态，一次当作敌人没有任何特性（只算普通威力加成）。差值就是技能特攻。
   // 状态没上去（成功率低于概率门槛）就没有。读取增益会把计次增益标成已用，所以在快照里算完再退回。

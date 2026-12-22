@@ -147,6 +147,39 @@ describe('助战格锁定的礼装', () => {
   });
 });
 
+describe('活动优先的候选交接', () => {
+  const base = [1, 2, 3].map(id => ({ ...svt(id), ce: bench, ceLv: 100, ceMlb: true }));
+  const props = cells => ({data, account, quest, settings: {cells}, scope: 'global',
+    supports: {1: {...svt(1), lv: 80, ce: bench}, [SUPPORT_BASE + 6]: svt(6)}, options: {}});
+  it('单局参考线不能排掉活动候选。保留前后排两种助战和真实等级，去掉基准礼装和证明', () => {
+    const b = bondRace({...props(six()), floor: 9999999});
+    const list = b.activityCandidates([1,2,3],route,null,base);
+    expect(list).toHaveLength(2);
+    expect(list.map(w => w.team[0].lv).sort()).toEqual([80,90]);
+    expect(list.filter(w => w.team[0].support)).toHaveLength(1);
+    for (const w of list) {
+      expect(w.team.every(m => m.ce == null && m.ceLv == null && m.ceMlb == null)).toBe(true);
+      expect(w.coverageModel).toBeUndefined();
+      expect(w.fixedPlan.fixedTurns).toHaveLength(1);
+    }
+    expect(base[0].ce).toBe(bench);
+    expect(b.report().wins).toHaveLength(0);
+    expect(b.stats.skipped).toBe(0);
+  });
+  it('借用未持有的从者时，按指定位置重排实际宝具出手者。后排锁定同一己方则没有合法前排', () => {
+    const ids = [1,2,SUPPORT_BASE+6];
+    const cells = six({0:{kind:'support',id:6},1:{kind:'own',id:1}});
+    const b = bondRace(props(cells));
+    const input = [base[0],base[1],svt(6)];
+    const [w] = b.activityCandidates(ids,route,null,input);
+    expect(w.team.map(m => m.svtId)).toEqual([6,1,2]);
+    expect(w.team[0].support).toBe(true);
+    expect(w.fixedPlan.fixedTurns[0].cards[0].svt).toBe(1);
+    const locked = bondRace(props(six({3:{kind:'own',id:1}})));
+    expect(locked.activityCandidates(ids,route,null,input)).toEqual([]);
+  });
+});
+
 describe('旧结果没有 ceLocked', () => {
   it('当作全部锁定：礼装不进培养清单', async () => {
     const { win } = await run({ training: raise });

@@ -40,6 +40,28 @@ part 'simple.dart';
 part 'trace.dart';
 part 'wave_search.dart';
 
+/// 主搜索、手动验证和重放共用与手牌证明相同的选择校验。
+/// 只有引擎真的询问过并且当时可选，按钮才算生效。调用者负责丢弃失败分支的快照。
+Future<bool> activateSelectedSkill(BattleData b, int? owner, int index, {int? choice, int? tdChoice}) async {
+  final previous = b.delegate;
+  final selected = _Decisions(b, _Move(_Slot(owner, index, const []), b.playerTargetIndex, null, choice, tdChoice));
+  try {
+    if (owner == null) {
+      await b.activateMysticCodeSkill(index);
+    } else {
+      await b.activateSvtSkill(owner, index);
+    }
+    selected.check();
+    return true;
+  } on _IllegalChoice {
+    return false;
+  } on UnsupportedError {
+    return false;
+  } finally {
+    b.delegate = previous;
+  }
+}
+
 const _kAssumption = '剪枝假设：多开一个技能不会让本回合打得更差';
 
 class _Slot {

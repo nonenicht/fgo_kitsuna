@@ -42,6 +42,30 @@ function kitOf(p) {
     cutList: [...new Map(pick('shortenSkill', (e) => [e.skill + '/' + reach(e.target), { skill: e.skill, v: e.v || 0, to: reach(e.target) }])).values()],
     // 自己的宝具放完给全队（或队友）充多少
     npGive: (p.effects ?? []).filter((e) => e.np && e.type === 'gainNp' && /^ptAll|^ptFull|^ptOther/.test(e.target ?? '')).reduce((n, e) => n + e.v / 100, 0) };
+  // 这里仅估算可用资源上限。对互斥的切换分支取各项最大值，不在实战中发放这份资源。
+  if (p.npForms?.length) {
+    const all = [k, ...p.npForms.map(kitOf)];
+    const merge = name => {
+      const rows = new Map();
+      for (const form of all) {
+        const seen = new Map();
+        for (const effect of form[name]) {
+          const base = [effect.skill,effect.to,effect.turn].join('/');
+          const count = (seen.get(base)??0)+1;
+          seen.set(base,count);
+          const key = base+'/'+count;
+          if (!rows.has(key)||rows.get(key).v < effect.v) rows.set(key,effect);
+        }
+      }
+      return [...rows.values()];
+    };
+    const skills = k.skills.map((s,i) => {
+      const a=all.map(t=>t.skills[i]).filter(Boolean);
+      return {cd:Math.min(...a.map(t=>t.cd)), ready:Math.min(...a.map(t=>t.ready)),reload:Math.max(...a.map(t=>t.reload))};
+    });
+    k={...k,skills,cd:skills.map(s=>s.cd),charges:merge('charges'),regen:merge('regen'),cutList:merge('cutList'),
+      cuts:Math.max(...all.map(t=>t.cuts)),npGive:Math.max(...all.map(t=>t.npGive))};
+  }
   kits.set(p, k);
   return k;
 }
@@ -90,6 +114,14 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   const at = waves.map((w) => new Map(w.attackers.map((a) => [a.id, a])));
   const sets = new WeakMap();
   const has = (list, id) => { let s = sets.get(list); if (!s) sets.set(list, s = new Set(list)); return s.has(id); };
+  // 试伤数据在一次读本内不变。御主礼装的倍率只依赖该件礼装和宝具颜色。
+  const multipliers = new WeakMap();
+  const multiplier = (mc, color) => {
+    let table = multipliers.get(mc);
+    if (!table) multipliers.set(mc, table = new Map());
+    if (!table.has(color)) table.set(color, npMultiplier(mc, color));
+    return table.get(color);
+  };
   // 队友 h 把加成全开时，让出手者 a 在第 w 面多打多少
   const lifts = new Map();
   const lift = (a, h, w) => {
@@ -98,6 +130,13 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     if (!v) {
       const top = waves[w].top, d = pairs?.[a + '/' + h]?.damage?.[w]?.[top], base = byId.get(a)?.damage?.[w]?.[top];
       v = d && base ? { x: d / base, real: 1 } : { x: approxBoost(byId.get(a), byId.get(h), w, top), real: 0 };
+      const actor=byId.get(a), helper=byId.get(h);
+      if (actor.npForms?.length||helper.npForms?.length) {
+        for (const x of [actor,...(actor.npForms??[])]) for(const y of [helper,...(helper.npForms??[])]) {
+          const m=approxBoost(x,y,w,top);
+          if(m>v.x) v={x:m,real:0};
+        }
+      }
       lifts.set(key, v);
     }
     return v;
@@ -149,15 +188,19 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
             if (again) cost += 4;
             cands.push({ it, cost, again });
           }
-          let best = null;
+          let bestMask = 0, bestGap, bestOver, bestCost, bestCount;
           for (let mask = 0; mask < 1 << cands.length; mask++) {
             let sum = 0, cost = 0, count = 0;
             for (let i = 0; i < cands.length; i++) if (mask & (1 << i)) { sum += cands[i].it.v; cost += cands[i].cost; count++; }
-            const key = [Math.max(0, lack - sum), Math.max(0, sum - lack), cost, count];
-            if (!best || key.some((x, i) => x !== best.key[i]) && key.findIndex((x, i) => x !== best.key[i]) === key.findIndex((x, i) => x < best.key[i])) best = { mask, key };
+            // 缺口、溢出、代价、技能数逐项比较。完全相同仍保留最先枚举的一组。
+            const gap = Math.max(0, lack - sum), over = Math.max(0, sum - lack);
+            if (!mask || gap < bestGap || (gap === bestGap && (over < bestOver ||
+                (over === bestOver && (cost < bestCost || (cost === bestCost && count < bestCount)))))) {
+              bestMask = mask; bestGap = gap; bestOver = over; bestCost = cost; bestCount = count;
+            }
           }
           cands.forEach((c, i) => {
-            if (!(best.mask & (1 << i))) return;
+            if (!(bestMask & (1 << i))) return;
             if (c.again) { recast = true; cuts = 0; }
             give(c.it, f); c.it.at = w;
             used.push({ by: c.it.owner, skill: c.it.skill, v: c.it.v });
@@ -180,17 +223,23 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     return rows;
   }
 
-  function evaluate(ids, tuple, pat, plan) {
-    const must = plan.extra.filter((e) => !e.optional);
-    if (must.some((e) => !ids.some((id) => has(e.all, id)))) return null;
+  function meetsExtras(ids, must) {
+    if (must.some((e) => !ids.some((id) => has(e.all, id)))) return false;
     // 锁卡的面：被锁的人和锁卡的人不能是同一个，除非他能锁自己
     for (let w = 0; w < waves.length; w++) {
       const cards = must.find((e) => e.wave === w && e.role === 'cards'), lock = must.find((e) => e.wave === w && e.role === 'lock');
-      if (cards && lock && !ids.some((c) => has(cards.all, c) && ids.some((l) => has(lock.all, l) && (l !== c || row.get(c)?.lockSelf)))) return null;
+      if (cards && lock && !ids.some((c) => has(cards.all, c) && ids.some((l) => has(lock.all, l) && (l !== c || row.get(c)?.lockSelf)))) return false;
     }
-    const npOf = new Map(tuple.map((id, g) => [id, pat.people[g].waves]));
+    return true;
+  }
+  const equipment = [null, ...codes];
+  function evaluate(ids, tuple, npOf, plan, must, limits, viableOnly) {
     const firing = waves.map((_, w) => tuple.filter((id) => npOf.get(id).includes(w)));
     const npWaves = waves.map((_, w) => w).filter((w) => firing[w].length && !CARDS.has(plan.picks[w]));
+    // 原先排完技能、充能和御主礼装才判 ok。这个条件只读分工及试伤数据，
+    // 不依赖下方的细账。主搜索不消费 ok=false 的行，直接跳过这些行的细账。
+    const possible = possibleCodes(ids, npOf, firing, npWaves, limits);
+    if (viableOnly && !possible.size) return null;
     // 加成可以开在哪几面：要加成的宝具面。都不要加成就不用排。
     const want = npWaves.filter((w) => plan.burst.includes(w) || plan.lasting.includes(w));
     // 只有帮得上别人的人才需要排“开在哪一面”
@@ -216,7 +265,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
       if (!best || better(t, best)) best = t;
     }
     const measured = !pairs ? 0 : tuple.reduce((n, a) => n + ids.filter((h) => h !== a && pairs[a + '/' + h]).length, 0);
-    return { ids, npOf, firing, npWaves,
+    return { ids, npOf, firing, npWaves, possible,
       // solo：他放宝具的每一面，单独（不算队友）能打掉血最多那个敌人的多少
       members: ids.map((id, k) => ({ id, aoe: !!(at[0].get(id) ?? at[last].get(id))?.aoe, np: npOf.get(id) ?? [], solo: (npOf.get(id) ?? []).map((w) => +(at[w].get(id)?.frac ?? 0).toFixed(3)),
         roles: must.filter((e) => has(e.all, id)).map((e) => e.role + '@' + e.wave), spend: best.spend[k] })),
@@ -238,9 +287,11 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   //   开场要等的技能（ready）：第 2 回合能用算两次，第 3 回合才能用算一次，三回合里都用不了算零次。
   // 返回 times(从者编号, 技能序号) → 0 到 3。
   // 只跟这三个人和礼装有关，和谁在哪一面放宝具无关：同一组人的几十种安排共用一次计算
+  // usesOf 和 usesOptions 中，御主礼装只影响减冷却量。充能和增伤仍按各件单独结算。
+  const usesKey = (ids, mc) => ids.join() + '|' + (mc ? codeKit(mc).cuts : 0);
   const usesMemo = new Map();
   function uses(ids, mc) {
-    const key = ids.join() + '|' + (mc?.id ?? 0);
+    const key = usesKey(ids, mc);
     let f = usesMemo.get(key);
     if (!f) {
       if (usesMemo.size > 4096) usesMemo.clear();
@@ -252,7 +303,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   // 三个人同时都按“全给我”算，比任何一种真实的堆法都宽）。单体减冷却的来源一般只有一两个（加上礼装），几种到几十种。
   const optionsMemo = new Map();
   function usesOptions(ids, mc) {
-    const key = ids.join() + '|' + (mc?.id ?? 0);
+    const key = usesKey(ids, mc);
     let list = optionsMemo.get(key);
     if (!list) {
       const n = ids.reduce((k, id) => k + kitOf(byId.get(id)).cutList.filter((c) => c.to === 'one').length, 0) + (mc && codeKit(mc).cuts ? 1 : 0);
@@ -312,34 +363,73 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   //     出手者自己有技能能再开的同样放宽三成；礼装的增伤按这件礼装自己的；
   //     这一面还能出指令卡，宝具打到读本定的比例（rules.finish）就行，否则要打到九成。
   // 返回说得通的礼装（null 表示不带礼装也说得通），一件都没有就是明确不可能。够不够由引擎在方案范围内找打法来定。
-  function possibleWith(ids, npOf, firing, npWaves, mc) {
-    return usesOptions(ids, mc).some((times) => possibleGiven(ids, npOf, firing, npWaves, mc, times));
+  // 同一组三人、相同减冷却量、相同分配时，技能次数和充能来源与分工无关。
+  // 把固定的加法按原顺序记下来。每个分工仍按各自的宝具次数、回收及队友宝具回充算缺口。
+  // 御主礼装只共享这部分计算，单件的充能与增伤始终成对判断。
+  const byCut = new Map();
+  for (const mc of equipment) {
+    const cuts = mc ? codeKit(mc).cuts : 0;
+    if (!byCut.has(cuts)) byCut.set(cuts, []);
+    byCut.get(cuts).push({mc, charge: mc ? codeKit(mc).charges.reduce((n,c) => n + c.v, 0) : 0});
   }
-  function possibleGiven(ids, npOf, firing, npWaves, mc, times) {
-    const kit = (id) => kitOf(byId.get(id));
-    const have = new Map(ids.map((id) => [id, kit(id).initial]));
-    const add = (id, v) => have.set(id, have.get(id) + v);
-    let shared = mc ? codeKit(mc).charges.reduce((n, c) => n + c.v, 0) : 0;
-    for (const id of ids) {
-      for (const c of kit(id).charges) {
-        const n = typeof c.skill === 'number' ? times(id, c.skill) : 1;
-        if (c.to === 'self') add(id, c.v * n);
-        else if (c.to === 'one') shared += c.v * n;
-        else for (const x of ids) if (c.to === 'all' || x !== id) add(x, c.v * n);
+  function limitsFor(ids) {
+    const initial = ids.map(id => kitOf(byId.get(id)).initial);
+    const options = [];
+    for (const group of byCut.values()) {
+      for (const times of usesOptions(ids, group[0].mc)) {
+        const most = new Map();
+        const choices = group.map(({mc, charge}) => ({mc, shared: charge}));
+        const sources = ids.map((id, i) => {
+          const kit = kitOf(byId.get(id)), adds = [];
+          const add = (to, amount) => adds.push({to, amount});
+          most.set(id, Math.max(1, ...kit.skills.map((_, j) => times(id, j+1))));
+          for (const c of kit.charges) {
+            const v = c.v * (typeof c.skill === 'number' ? times(id, c.skill) : 1);
+            if (c.to === 'self') add(i, v);
+            else if (c.to === 'one') for (const choice of choices) choice.shared += v;
+            else for (let j=0; j<ids.length; j++) if (c.to === 'all' || j !== i) add(j, v);
+          }
+          for (const r of kit.regen) for (let j=0; j<ids.length; j++) {
+            if (r.to === 'all' || (r.to === 'self' && j === i) || (r.to === 'others' && j !== i)) add(j, r.v * Math.min(r.turn, last));
+          }
+          return {id, adds, give: kit.npGive};
+        });
+        options.push({most, choices, sources});
       }
-      for (const r of kit(id).regen) for (const x of ids) if (r.to === 'all' || (r.to === 'self' && x === id) || (r.to === 'others' && x !== id)) add(x, r.v * Math.min(r.turn, last));
-      const ws = npOf.get(id) ?? [];
-      add(id, ws.slice(0, -1).reduce((n, w) => n + 2 * (byId.get(id).refund?.[w] ?? 0), 0));
-      const early = ws.filter((w) => w < last).length;
-      if (early) for (const x of ids) add(x, kit(id).npGive * early);
     }
-    const lack = ids.reduce((n, id) => n + Math.max(0, 100 * (npOf.get(id)?.length ?? 0) - have.get(id)), 0);
-    if (lack > shared) return false;
-    // 每个人的技能最多能开几次
-    const most = new Map(ids.map((id) => [id, Math.max(1, ...kit(id).skills.map((_, i) => times(id, i + 1)))]));
+    return {initial, options};
+  }
+  function possibleCodes(ids, npOf, firing, npWaves, {initial, options}) {
+    const possible = new Set();
+    for (const {most, choices, sources} of options) {
+      if (choices.every(c => possible.has(c.mc))) continue;
+      const have = initial.slice();
+      for (let i=0; i<sources.length; i++) {
+        const {id, adds, give} = sources[i];
+        for (const {to, amount} of adds) have[to] += amount;
+        const ws = npOf.get(id);
+        if (!ws?.length) continue;
+        let refund = 0, early = 0;
+        for (let j=0; j<ws.length; j++) {
+          const w = ws[j];
+          if (j+1 < ws.length) refund += 2 * (at[w].get(id)?.refund ?? byId.get(id).refund?.[w] ?? 0);
+          if (w < last) early++;
+        }
+        have[i] += refund;
+        if (early && give) for (let j=0; j<ids.length; j++) have[j] += give * early;
+      }
+      const lack = ids.reduce((n, id, i) => n + Math.max(0, 100 * (npOf.get(id)?.length ?? 0) - have[i]), 0);
+      for (const {mc, shared} of choices) {
+        if (lack > shared || possible.has(mc)) continue;
+        if (damageEnough(ids, firing, npWaves, mc, most)) possible.add(mc);
+      }
+    }
+    return possible;
+  }
+  function damageEnough(ids, firing, npWaves, mc, most) {
     return npWaves.every((w) => {
       const raw = firing[w].reduce((n, a) => {
-        let x = (at[w].get(a)?.frac ?? 0) * (mc ? npMultiplier(mc, at[w].get(a)?.color ?? 2) : 1) * (most.get(a) > 1 ? 1.3 : 1);
+        let x = (at[w].get(a)?.frac ?? 0) * (mc ? (byId.get(a).npForms?.length ? Math.max(multiplier(mc,1), multiplier(mc,2), multiplier(mc,3)) : multiplier(mc, at[w].get(a)?.color ?? 2)) : 1) * (most.get(a) > 1 ? 1.3 : 1);
         for (const h of ids) if (h !== a) { const l = lift(a, h, w); x *= 1 + (l.x - 1) * (l.real ? 1 : 1.3) * (most.get(h) > 1 ? 1.3 : 1); }
         return n + x;
       }, 0);
@@ -367,15 +457,17 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   }
   // 定了安排以后，挑御主礼装：每件把能量账和伤害账重算一遍
   function dress(t, plan) {
-    const { npOf, firing, npWaves, ...out } = t;
+    const { npOf, firing, npWaves, possible, ...out } = t;
     // 御主礼装的增伤算在出手者单独打得最少的那一面
     const soloAt = (w) => firing[w].reduce((s, a) => s + (at[w].get(a)?.frac ?? 0), 0);
     const hard = npWaves.length ? npWaves.reduce((b, w) => (soloAt(w) < soloAt(b) ? w : b)) : null;
     const color = hard == null ? 2 : at[hard].get(firing[hard][0])?.color ?? 2;
     const shortOf = (raw) => waves.map((_, w) => (npWaves.includes(w) ? Math.max(0, +(need(plan, w) - raw[w]).toFixed(3)) : 0));
-    const rows = [null, ...codes].map((m) => {
-      const energy = m ? energyOf(t.ids, npOf, firing, m) : t.energy, gap = energy.reduce((s, e) => s + e.gap, 0);
-      const mul = m ? npMultiplier(m, color) : 1, raw = t.raw.map((x, w) => (w === hard ? +(x * mul).toFixed(3) : x)), short = shortOf(raw);
+    const rows = equipment.map((m) => {
+      // 不提供充能或减冷却的礼装与空礼装的能量账完全一致，伤害账仍逐件算。
+      const energy = m && (codeKit(m).charges.length || codeKit(m).cuts) ? energyOf(t.ids, npOf, firing, m) : t.energy;
+      const gap = energy.reduce((s, e) => s + e.gap, 0);
+      const mul = m ? multiplier(m, color) : 1, raw = t.raw.map((x, w) => (w === hard ? +(x * mul).toFixed(3) : x)), short = shortOf(raw);
       const ok = gap <= LEDGER.npTol && short.every((x, w) => x <= LEDGER.dmgTol * need(plan, w));
       // 只给本安排在指定面实际用到的重开计分。保留礼装的其他效果，单独扣掉减 CD 对照。
       let cdGain = 0;
@@ -397,7 +489,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     const pickOf = (x) => (x?.m ? { id: x.m.id, name: x.m.name } : null);
     const top = rows[0];
     // 说得通的礼装，按先后：细账也够的在前；其次看礼装提前重开实际补上的 NP，再看增伤
-    const fits = rows.filter((r) => possibleWith(t.ids, npOf, firing, npWaves, r.m))
+    const fits = rows.filter((r) => possible.has(r.m))
       .sort((a, b) => (b.ok - a.ok) || (b.cdGain - a.cdGain) || b.mul - a.mul);
     return { ...out, raw: top.raw, est: top.raw.map((x) => Math.min(1, x)), energy: top.energy, gap: Math.round(top.gap),
       mc: pickOf(top), mcAlt: rows[1] && rows[1].ok ? pickOf(rows[1]) : null, short: top.short,
@@ -408,21 +500,31 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   // 分数只用来排先后，不能用来挑：只留分数最高的一种，会把“账面分数低、实际打得通”的安排丢掉。
   // 用户给的解就这样丢过两次：领主 + 小哈（只留总分最高的）、月姬 + 堤丰 + 奥伯龙（同一套方案下只留一种分工，
   // 留下的是三人各打一面，“月姬打第一面、堤丰打第二、三面、奥伯龙不出手”被挤掉）。
-  function assessAll(ids) {
+  const patterns = reading.plans.flatMap((p, pi) => {
+    const must = p.extra.filter(e => !e.optional);
+    return p.patterns.map((pat, ti) => ({p, pi, pat, ti, must}));
+  });
+  let index;
+  function assessAll(ids, {viableOnly = false, count} = {}) {
     const out = [];
-    reading.plans.forEach((p, pi) => {
-      const seen = new Set();
-      p.patterns.forEach((pat, ti) => {
-        for (const tuple of assignments(pat.people, ids, has)) {
-          const t = evaluate(ids, tuple, pat, p);
-          if (!t) continue;
-          const sig = ids.map((id) => (t.npOf.get(id) ?? []).join('')).join('|');
-          if (seen.has(sig)) continue;
-          seen.add(sig);
-          out.push(dress({ ...t, plan: pi, pattern: ti, picks: p.picks, also: p.also ?? p.picks.map(() => null) }, p));
-        }
-      });
-    });
+    let current = -1, seen, limits;
+    for (const {p, pi, pat, ti, must} of ids.length === 3 ? (index ??= indexPatterns(patterns))(ids) : patterns) {
+      if (pi !== current) {
+        current = pi;
+        seen = !must.length || meetsExtras(ids, must) ? new Set() : null;
+      }
+      if (!seen) continue;
+      for (const tuple of assignments(pat.people, ids, has)) {
+        const npOf = new Map(tuple.map((id, g) => [id, pat.people[g].waves]));
+        const sig = ids.map((id) => (npOf.get(id) ?? []).join('')).join('|');
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        if (count) count.rows++;
+        const t = evaluate(ids, tuple, npOf, p, must, limits ??= limitsFor(ids), viableOnly);
+        if (!t) continue;
+        out.push(dress({ ...t, plan: pi, pattern: ti, picks: p.picks, also: p.also ?? p.picks.map(() => null) }, p));
+      }
+    }
     return out;
   }
   // 这三个人总分最高的那一种安排
@@ -440,7 +542,8 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
  * 返回的每一队格式见 teamAssessor。
  */
 // 一个三人组的所有分工一起产出。分批只改变派发时机，不能截断候选。
-export function teamStream({reading,roster,pairs=null,codes=[],rules={}}){
+export function teamStream({reading,roster,pairs=null,codes=[],rules={},viableOnly=false}){
+  const count={rows:0};
   const {assessAll,better}=teamAssessor({reading,roster,pairs,codes});
   const tierOf=rules.tierOf??(()=>0),limit=rules.maxTier??Infinity;
   const ids=roster.map(p=>p.id).filter(id=>tierOf(id)<=limit).sort((a,b)=>tierOf(a)-tierOf(b)||a-b);
@@ -466,15 +569,15 @@ export function teamStream({reading,roster,pairs=null,codes=[],rules={}}){
         for(let n=unrestricted?i+1:0;n<finish;n++){
           const j=unrestricted?n:previous[n];
           if(j<=i)continue;
-          const triple=[ids[i],ids[j],ids[k]].sort((a,b)=>a-b);
+          const triple=[ids[i],ids[j],ids[k]].sort((a,b)=>(rules.owner?.(a)??a)-(rules.owner?.(b)??b));
           if(!allow(triple))continue;
           const tier=tierOf(ids[k]);
-          yield assessAll(triple).map(t=>({...t,tier})).sort(compare);
+          yield assessAll(triple,{viableOnly,count}).map(t=>({...t,tier})).sort(compare);
         }
       }
     }
   }
-  return {groups:groups(),compare};
+  return {groups:groups(),compare,count};
 }
 export function pickTeams({ reading, roster, pairs = null, codes = [], rules = {} }) {
   const R = { ...PICK, ...rules };
@@ -511,6 +614,39 @@ export function planScript(t, order = t.ids) {
     }),
     mcSpend: t.mcSpend ?? t.picks.length - 1,
     unsupported: t.picks.some((x) => CARDS.has(x)),
+  };
+}
+
+// 原顺序每 32 种分工存为一个字。某人能承担第 k 个位置，就在其第 k 列置位。
+// 不足三个位置的分工把空位视为任意人。三人六种排列取并集，只有没有匹配的分工才会跳过。
+// 真正的出手顺序仍由 assignments 枚举，保留原来同分时的先后。索引只在本次读本内复用。
+function indexPatterns(patterns) {
+  const width = 3 * Math.ceil(patterns.length / 32);
+  const optional = new Uint32Array(width), roles = new Map();
+  patterns.forEach(({pat}, i) => {
+    const bit = 1 << (i & 31), base = 3 * (i >>> 5);
+    for (let k = 0; k < 3; k++) {
+      if (k >= pat.people.length) { optional[base+k] |= bit; continue; }
+      for (const id of pat.people[k].all) {
+        let bits = roles.get(id);
+        if (!bits) roles.set(id, bits = new Uint32Array(width));
+        bits[base+k] |= bit;
+      }
+    }
+  });
+  for (const bits of roles.values()) for (let j = 0; j < width; j++) bits[j] |= optional[j];
+  return function* matches(ids) {
+    const a = roles.get(ids[0]) ?? optional, b = roles.get(ids[1]) ?? optional, c = roles.get(ids[2]) ?? optional;
+    for (let j = 0; j < width; j += 3) {
+      let hits = a[j] & ((b[j+1] & c[j+2]) | (c[j+1] & b[j+2])) |
+                 b[j] & ((a[j+1] & c[j+2]) | (c[j+1] & a[j+2])) |
+                 c[j] & ((a[j+1] & b[j+2]) | (b[j+1] & a[j+2]));
+      while (hits) {
+        const low = hits & -hits;
+        yield patterns[j/3 * 32 + 31 - Math.clz32(low)];
+        hits ^= low;
+      }
+    }
   };
 }
 

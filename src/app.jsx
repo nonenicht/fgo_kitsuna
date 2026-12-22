@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ProfilePanel } from './ui/profile.jsx';
+import { Planner } from './planner/Planner.jsx';
 import { effective, settingsPatch } from './account/profile.js';
 import './profile.css';
 import { useSettings } from './store.js';
 import { buildInput, questCategory } from './core/input.js';
 import { bondWindow } from './core/campaign-bond.js';
 import { withRearRange } from './solver/practicalSettings.js';
-import { checkAppUpdate, checkClientUpdate, IS_CLIENT, FULL, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
+import { useClientUpdates } from './ui/client-update.jsx';
+import { IS_CLIENT, FULL, openExternal, cachedRestr, fetchQuestRestr } from './data.js';
 import { phaseOf } from './core/quest.js';
 import { QuestPicker, TeamGrid } from './ui/team.jsx';
 import { EventBondPanel } from './ui/event-bond.jsx';
@@ -22,6 +24,7 @@ import { ceEffect } from './core/bond.js';
 
 const TABS = [
   ['calc', '配队计算'],
+  ['farm', '活动周回规划'],
   ['account', '账号'],
   ['svt', '拥有从者 · 绊15'],
   ['ce', '礼装'],
@@ -62,33 +65,20 @@ export function App({ initialData }) {
     return ()=>{window.removeEventListener('beforeunload',warn);document.removeEventListener('visibilitychange',flush);};
   },[session]);
   const [tab, setTab] = useState(initialData.unavailable?'account':'calc');
-  const [notice, setNotice] = useState(null);
-  const [appUpdate, setAppUpdate] = useState(null);
-
-  // 长期开着的桌面版也检查上游。本机服务合并并发并缓存一小时。
+  const [linkedEdit, setLinkedEdit] = useState(null);
+  function goTab(next, activity = null) {
+    setLinkedEdit(activity);
+    setTab(next);
+    if (activity) window.scrollTo(0, 0);
+  }
   useEffect(() => {
-    if (!IS_CLIENT || initialData.unavailable) return;
-    let current = initialData, due = 0, busy = false, disposed = false;
-    const check = async () => {
-      if (busy || Date.now() < due) return;
-      busy = true;
-      due = Date.now() + 3600000;
-      try {
-        const { data: d, notes } = await checkClientUpdate(current);
-        if (disposed) return;
-        if (d) { current = d; setData(d); }
-        const msg = [d && `数据已自动更新（${d.generatedAt.slice(0, 10)}）`, ...notes].filter(Boolean).join('；');
-        if (msg) setNotice(msg);
-      } catch (e) {
-        if (!disposed) setNotice(`检查数据更新失败：${e.message}（继续使用本地数据）`);
-      } finally { busy = false; }
-    };
-    check();
-    const timer = setInterval(check, 60000);
-    window.addEventListener('focus', check);
-    checkAppUpdate().then(setAppUpdate).catch(() => {});
-    return () => { disposed = true; clearInterval(timer); window.removeEventListener('focus', check); };
-  }, []);
+    if (!linkedEdit || tab === 'farm') return;
+    if (tab === 'calc') document.querySelector('.linked-options')?.scrollIntoView({block:'center'});
+    setLinkedEdit(null);
+  }, [tab, linkedEdit]);
+  const [notice, setNotice] = useState(null);
+  const updates = useClientUpdates(initialData, setData);
+  const appUpdate = updates.release;
 
   const quest = data.quests.find((q) => q.id === s.questId) ?? null;
 
@@ -97,11 +87,21 @@ export function App({ initialData }) {
       <header>
         <h1>FGO 羁绊配队计算器 <small>日服</small></h1>
         <nav>{TABS.filter(([k])=>!data.unavailable||k==='account'||k==='backup').map(([k, label]) => <button class={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{label}</button>)}</nav>
-        <span class="muted small">数据 {data.generatedAt.slice(0, 10)} · v{__APP_VERSION__}</span>
+        <div class="row gap wrap">
+          <span class="muted small" title={'本地数据生成时间 ' + new Date(data.generatedAt).toLocaleString()}>数据 {data.generatedAt.slice(0, 10)} · v{__APP_VERSION__}</span>
+          {IS_CLIENT && <button class="small" disabled={updates.busy} onClick={updates.check}
+            title={'从 GitHub 检查游戏数据和程序版本' + (updates.checkedAt ? '。上次检查 ' + new Date(updates.checkedAt).toLocaleString() : '')}>
+            {updates.busy ? '检查更新中…' : '检查更新'}
+          </button>}
+        </div>
       </header>
       {appUpdate && (
         <div class="banner">程序有新版本 v{appUpdate.version}。<button class="link" onClick={() => openExternal(appUpdate.url)}>前往下载</button></div>
       )}
+      {updates.notice && <div role="status" class="banner info row gap wrap">
+        <span>{updates.checkedAt ? new Date(updates.checkedAt).toLocaleTimeString() + ' · ' : ''}{updates.notice}</span>
+        <button class="link" onClick={updates.dismiss}>关闭</button>
+      </div>}
       {notice && <div class="banner info" onClick={() => setNotice(null)}>{notice}</div>}
       <div class="banner info row gap wrap">
         {session?<><b>{account.profileName} · {all?'全图鉴假设':'账号持有'} · {Object.keys(account.servants).length} 骑</b>
@@ -116,8 +116,18 @@ export function App({ initialData }) {
         {(tab==='account'||tab==='backup')&&<ProfilePanel dataVersion={data.unavailable?null:data.generatedAt} {...{session,login,logout,notify,changed,status,resetView}}/>}
         {/* 本机计算可能持续数分钟。切换到设置页时保留本次任务和结果。 */}
         {!data.unavailable && (FULL || tab === 'calc') && <div hidden={tab !== 'calc'}>
-          <CalcPage key={generation} {...{account,consumeAll,onFavorite}} data={data} s={s} update={update} quest={quest} goTab={setTab} />
+          <CalcPage key={generation} {...{account,consumeAll,onFavorite}} data={data} s={s} update={update} quest={quest} goTab={goTab} />
         </div>}
+        {tab === 'farm' && linkedEdit && <div class="card">
+          <div class="row gap wrap">
+            <button type="button" onClick={()=>setTab('calc')}>返回战斗配队</button>
+            <b>活动周回联动 · {linkedEdit.questName}</b>
+          </div>
+          <div class="small muted">{s.planner?.id === linkedEdit.id
+            ? '在这里调整库存、进度和兑换目标。联动只计算战斗页所选关卡，这里的混刷选项仍可用于单独规划。'
+            : '已切到其他活动。返回后联动仍按原战斗关卡对应的活动计算。'}</div>
+        </div>}
+        {tab === 'farm' && <Planner key={account?.profileId??'guest'} data={data} settings={s} {...{account,update}}/>}
         {tab === 'account' && session && !data.unavailable && <AccountSettings {...{data,account,session,all,setAll}} />}
         {tab === 'svt' && <ServantSettings {...{data,s,update,session,account,all}} />}
         {tab === 'ce' && <CESettings data={data} s={s} update={update} />}
@@ -315,7 +325,7 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
       </section>
 
       {pickTarget && (
-        <ServantPickerModal title="选择目标从者"
+        <ServantPickerModal title="选择目标从者" selectedForms={s.forms}
           servants={data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!quest || svtAllowed(quest, sv, restr)) && s.bond15[sv.id] !== 1)}
           onPick={(id) => update({ targetId: id })} onClose={() => setPickTarget(false)} />
       )}

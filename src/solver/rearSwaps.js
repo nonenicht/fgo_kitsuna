@@ -19,13 +19,20 @@ function context({ entry, quest, account, settings, data, restr }) {
   const ctx = searchSettings({ account, settings, data, questId: q.id, phase });
   // 结果里存的是真实礼装编号和副本练度；搜索内部按副本拆成不同编号。
   // 编队锁定的格子用这次锁定的编号，其余按练度和突破找回同一种副本（inventory.js 的 internal）。
-  const internal = ctx.inv.internal(entry.layout);
+  const original = ctx.inv.internal(entry.layout);
   // 助战礼装满不满破：结果里存的；没存时按编队助战格锁定的礼装填的突破（SPEC 第 10 节 2026-12-11）
   const supportMlb = entry.supportMlb ?? lockedSupportMlb(ctx.s.cells, q.kind === 'grand' ? 2 : 1);
-  const prepared = prepareSupport(ctx.data, { ...ctx.s, cells: internal, supportMlb });
+  const prepared = prepareSupport(ctx.data, { ...ctx.s, cells: original, supportMlb });
   const built = buildInput(prepared.data, prepared.settings, rq);
   if (built.error) throw Error(built.error);
   const inp = built.inp;
+  // 结果中的 form 是原始形态下标，evaluateLayout 读的是本次 buildInput 裁过的形态表。
+  const internal = original.map(c => {
+    if (c?.kind !== 'own' || c.form == null) return c;
+    const form = inp.servants[c.id]?.formIdxMap?.indexOf(c.form);
+    if (!(form >= 0)) throw Error('这套编成的再临或灵衣和当前设置不符，请重新计算');
+    return form === c.form ? c : { ...c, form };
+  });
   const evaluate = (cells) => evaluateLayout(inp, { cells: prepared.encode(cells) });
   return { q, rq, ctx, inp, internal, evaluate };
 }

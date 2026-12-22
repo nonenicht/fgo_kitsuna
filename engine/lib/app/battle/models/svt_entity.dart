@@ -9,6 +9,7 @@ import 'package:chaldea/app/battle/utils/battle_logger.dart';
 import 'package:chaldea/app/battle/utils/battle_utils.dart';
 import 'package:chaldea/app/battle/utils/buff_utils.dart';
 import 'package:chaldea/generated/l10n.dart';
+import 'package:chaldea/kitsuna/buff_index.dart';
 import 'package:chaldea/models/gamedata/individuality.dart';
 import 'package:chaldea/models/models.dart';
 import 'package:chaldea/utils/utils.dart';
@@ -86,10 +87,11 @@ class BattleServantData {
   int baseAtk = 0;
   int hp = 0;
   int _maxHp = 0;
-  int get maxHp {
-    final addition = getMaxHpBuffValue(percent: false);
-    final percentAddition = toModifier(getMaxHpBuffValue(percent: true) * _maxHp).toInt();
+  int get maxHp => _computedMaxHp(hasHpTypes: true);
 
+  int _computedMaxHp({required bool hasHpTypes}) {
+    final addition = getMaxHpBuffValue(percent: false, hasHpTypes: hasHpTypes);
+    final percentAddition = toModifier(getMaxHpBuffValue(percent: true, hasHpTypes: hasHpTypes) * _maxHp).toInt();
     return max(_maxHp + addition + percentAddition, 1);
   }
 
@@ -554,7 +556,7 @@ class BattleServantData {
     }
   }
 
-  void updateActProcessing(List<BuffData> buffs) {
+  void updateActProcessing(List<BuffData> buffs, {bool hasHpTypes = true}) {
     if (hp > 0) {
       int hpToLose = 0;
       for (final buff in buffs) {
@@ -574,7 +576,7 @@ class BattleServantData {
         lossHp(hpToLose, lethal: false);
       }
 
-      hp = hp.clamp(1, maxHp);
+      hp = hp.clamp(1, _computedMaxHp(hasHpTypes: hasHpTypes));
     }
   }
 
@@ -637,7 +639,7 @@ class BattleServantData {
     List<int> cards = niceSvt!.cards.where((card) => cardDetails.containsKey(card)).toList();
 
     // check for changeCardBuff
-    final changeCardBuff = collectBuffsPerAction(battleBuff.validBuffs, BuffAction.changeCommandCardType).firstOrNull;
+    final changeCardBuff = battleBuff.validFor(BuffAction.changeCommandCardType).firstOrNull;
     final changeCardType = changeCardBuff?.param;
 
     // fill in for enemy units
@@ -1569,7 +1571,7 @@ class BattleServantData {
   }
 
   bool isDonotSkillSelect(int idx) {
-    for (final buff in collectBuffsPerAction(battleBuff.validBuffs, BuffAction.donotSkillSelect)) {
+    for (final buff in battleBuff.validFor(BuffAction.donotSkillSelect)) {
       if (buff.shouldActivateBuffNoProbabilityCheck(getTraits()) && buff.vals.Value == idx) {
         return true;
       }
@@ -1700,7 +1702,7 @@ class BattleServantData {
   }
 
   NiceTd? getCurrentNP() {
-    final buffs = collectBuffsPerAction(battleBuff.validBuffs, BuffAction.tdTypeChange);
+    final buffs = battleBuff.validFor(BuffAction.tdTypeChange);
     NiceTd? selected;
     for (final buff in buffs.reversed) {
       if (buff.tdTypeChange != null) {
@@ -1796,11 +1798,22 @@ class BattleServantData {
     return [...selfBuffs, ...battleData.getFieldBuffs(isPlayer)];
   }
 
+  // 原来的 getAllBuffs + collectBuffsPerAction 合并为一次扫描。场地效果仍按原规则附在最后。
+  List<BuffData> _forAction(BattleData battle, BuffAction action, {BuffsOrder? order}) {
+    if (order == BuffsOrder.addOrder) {
+      return collectBuffsPerAction(getAllBuffs(battle, buffsOrder: order), action);
+    }
+    final selected = battleBuff.validFor(action, activeFirst: order != BuffsOrder.passiveFirst);
+    if (battle.fieldBuffs.isNotEmpty) {
+      selected.addAll(collectBuffsPerAction(battle.getFieldBuffs(isPlayer), action));
+    }
+    return selected;
+  }
+
   Future<List<NiceFunction>> updateNpFunctions(BattleData battleData, NiceTd niceTd) async {
     final List<NiceFunction> updatedFunctions = niceTd.functions.toList();
 
-    final allBuffs = getAllBuffs(battleData);
-    for (final buff in collectBuffsPerAction(allBuffs, BuffAction.functionNpattack)) {
+    for (final buff in _forAction(battleData, BuffAction.functionNpattack)) {
       if (buff.param < 0 || buff.param >= updatedFunctions.length) {
         // replace index not valid for current function list
         continue;
@@ -1839,7 +1852,7 @@ class BattleServantData {
 
   // difference is this is not async
   // not checking anything for maxHpBuffs for now
-  int getMaxHpBuffValue({bool percent = false}) {
+  int getMaxHpBuffValue({bool percent = false, bool hasHpTypes = true}) {
     final List<BuffAction> buffActions = percent
         ? [BuffAction.maxhpRate, BuffAction.baseHpRate]
         : [BuffAction.maxhpValue, BuffAction.baseHpValue];
@@ -1854,7 +1867,7 @@ class BattleServantData {
       int? maxRate;
       int? minRate;
 
-      for (final buff in collectBuffsPerAction(battleBuff.validBuffs, buffAction)) {
+      for (final buff in hasHpTypes ? battleBuff.validFor(buffAction) : const <BuffData>[]) {
         if (buff.shouldActivateBuffNoProbabilityCheck(getTraits())) {
           buff.setUsed(this);
           final value = buff.getValue(this);
@@ -1919,8 +1932,7 @@ class BattleServantData {
     int? maxRate;
     int? minRate;
 
-    final allBuffs = getAllBuffs(battleData);
-    for (final buff in collectBuffsPerAction(allBuffs, buffAction)) {
+    for (final buff in _forAction(battleData, buffAction)) {
       final List<int> selfTraits = fetchSelfTraits(
         buffAction,
         buff,
@@ -1998,8 +2010,7 @@ class BattleServantData {
     int? maxRate;
     int? minRate;
 
-    final allBuffs = getAllBuffs(battleData);
-    for (final buff in collectBuffsPerAction(allBuffs, buffAction)) {
+    for (final buff in _forAction(battleData, buffAction)) {
       if (await buff.shouldActivateBuff(battleData, selfTraits, opponentTraits: opponentTraits)) {
         buff.setUsed(this, battleData);
 
@@ -2043,8 +2054,7 @@ class BattleServantData {
     int? maxRate;
     int? minRate;
 
-    final allBuffs = getAllBuffs(battleData);
-    for (final buff in collectBuffsPerAction(allBuffs, BuffAction.buffRate)) {
+    for (final buff in _forAction(battleData, BuffAction.buffRate)) {
       if (await buff.shouldActivateBuff(battleData, buffTraits)) {
         buff.setUsed(this, battleData);
 
@@ -2162,7 +2172,7 @@ class BattleServantData {
     CommandCardData? card,
     List<int>? addTraits,
   }) {
-    for (final buff in collectBuffsPerAction(battleBuff.validBuffs, buffAction)) {
+    for (final buff in battleBuff.validFor(buffAction)) {
       final List<int> selfTraits = fetchSelfTraits(buffAction, buff, this, cardData: card, addTraits: addTraits);
       final List<int>? opponentTraits = fetchOpponentTraits(
         buffAction,
@@ -2199,8 +2209,7 @@ class BattleServantData {
     List<int>? addTraits,
     bool useBuff = true,
   }) async {
-    final allBuffs = getAllBuffs(battleData);
-    for (final buff in collectBuffsPerAction(allBuffs, buffAction)) {
+    for (final buff in _forAction(battleData, buffAction)) {
       final List<int> selfTraits = fetchSelfTraits(buffAction, buff, this, cardData: card, addTraits: addTraits);
       final List<int>? opponentTraits = fetchOpponentTraits(
         buffAction,
@@ -2303,9 +2312,14 @@ class BattleServantData {
     BuffsOrder? buffsOrder,
   }) async {
     bool activated = false;
-    final allBuffs = getAllBuffs(battleData, buffsOrder: buffsOrder);
+    // 多个触发共用进入函数时的快照，不能在前一个触发后重新读。
+    final allBuffs = buffActions is List<BuffAction> && buffActions.length == 1
+        ? null : getAllBuffs(battleData, buffsOrder: buffsOrder);
     for (final buffAction in buffActions) {
-      for (final buff in collectBuffsPerAction(allBuffs, buffAction)) {
+      final effects = allBuffs == null
+          ? _forAction(battleData, buffAction, order: buffsOrder)
+          : collectBuffsPerAction(allBuffs, buffAction);
+      for (final buff in effects) {
         final List<int> selfTraits = fetchSelfTraits(buffAction, buff, this, cardData: card);
         List<int>? opponentTraits = fetchOpponentTraits(buffAction, buff, opponent, cardData: card);
 
@@ -2498,44 +2512,38 @@ class BattleServantData {
     battleBuff.commandCodeList.clear();
   }
 
+  // Kitsuna：只缓存类型表，每次仍按被动、主动、纹章顺序重新取状态。先更新特性，再更新其他效果。
   void updateActState(BattleData battleData) {
-    final Map<int, bool> curBuffActState = {};
-    final List<BuffData> indivBuffs = [];
-    final List<BuffData> otherBuffs = [];
-    final List<BuffData> changedActBuffs = [];
+    final index = BuffTypeIndex.current.state;
+    final buffs = battleBuff.getAllBuffs();
+    int flags = 0;
+    for (final buff in buffs) {
+      flags |= index[buff.buff.type.index];
+    }
+    // 失效列表只用于处理 HP。没有相关类型时仍须按表中的空集值限血。
+    final hasHp = (flags & BuffTypeIndex.health) != 0;
+    final previous = hasHp ? {
+      for (final b in buffs)
+        if ((index[b.buff.type.index] & BuffTypeIndex.trait) == 0) b.addOrder: b.checkAct(),
+    } : null;
+    if ((flags & BuffTypeIndex.trait) != 0) {
+      for (final b in buffs) {
+        if ((index[b.buff.type.index] & BuffTypeIndex.trait) != 0) b.updateActState(battleData, this);
+      }
+    }
     int rankUps = 0;
-
-    for (final buff in battleBuff.getAllBuffs()) {
-      if (ConstData.checkPlusTypes([BuffAction.individualityAdd, BuffAction.individualitySub], buff.buff.type)) {
-        indivBuffs.add(buff);
-      } else {
-        curBuffActState[buff.addOrder] = buff.checkAct();
-        otherBuffs.add(buff);
-      }
-    }
-
-    for (final buff in indivBuffs) {
+    final changed = <BuffData>[];
+    for (final buff in buffs) {
+      final kind = index[buff.buff.type.index];
+      if ((kind & BuffTypeIndex.trait) != 0) continue;
       buff.updateActState(battleData, this);
+      if (previous != null && buff.checkAct() != previous[buff.addOrder]) changed.add(buff);
+      if ((kind & BuffTypeIndex.rank) != 0 && buff.checkAct()) rankUps++;
     }
-
-    for (final buff in otherBuffs) {
-      buff.updateActState(battleData, this);
-      final newAct = buff.checkAct();
-      if (newAct != curBuffActState[buff.addOrder]) {
-        changedActBuffs.add(buff);
-      }
-
-      if (newAct && ConstData.checkPlusType(BuffAction.skillRankChange, buff.buff.type)) {
-        rankUps += 1;
-      }
-    }
-
-    updateActProcessing(changedActBuffs);
-
+    updateActProcessing(changed, hasHpTypes: hasHp);
     for (final skill in skillInfoList) {
       skill.setRankUp(rankUps);
     }
-
     refreshBattlePointMax();
   }
 

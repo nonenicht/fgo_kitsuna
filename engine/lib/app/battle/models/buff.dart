@@ -4,6 +4,7 @@ import 'package:chaldea/app/battle/functions/function_executor.dart';
 import 'package:chaldea/app/battle/models/battle.dart';
 import 'package:chaldea/app/battle/utils/buff_utils.dart';
 import 'package:chaldea/generated/l10n.dart';
+import 'package:chaldea/kitsuna/buff_index.dart';
 import 'package:chaldea/models/gamedata/individuality.dart';
 import 'package:chaldea/models/models.dart';
 import 'package:chaldea/utils/extension.dart';
@@ -34,14 +35,27 @@ class BattleBuff {
   List<BuffData> get validBuffs => _valid(_passiveList, _activeList);
   List<BuffData> get validBuffsActiveFirst => _valid(_activeList, _passiveList);
 
+  // 单个动作只收集相关类型。入列前读一次当前有效性，效果开始执行后不再改这个快照。
+  List<BuffData> validFor(BuffAction action, {bool activeFirst = false}) {
+    final row = BuffTypeIndex.current.types(action);
+    if (row == null) return <BuffData>[];
+    final first = activeFirst ? _activeList : _passiveList;
+    final second = activeFirst ? _passiveList : _activeList;
+    return [
+      for (final b in first) if (row[b.buff.type.index] != 0 && b.checkAct()) b,
+      for (final b in second) if (row[b.buff.type.index] != 0 && b.checkAct()) b,
+      for (final b in commandCodeList) if (row[b.buff.type.index] != 0 && b.checkAct()) b,
+    ];
+  }
+
   // 等价于 validBuffsActiveFirst 取最后一个有效、非零的职阶覆盖。
   int? get lastBattleClass {
-    final d = ConstData.buffActions[BuffAction.overwriteBattleclass];
+    final d = BuffTypeIndex.current.types(BuffAction.overwriteBattleclass);
     if (d == null) return null;
     int? last(List<BuffData> xs) {
       for (int i = xs.length - 1; i >= 0; --i) {
         final x = xs[i], type = x.buff.type;
-        if ((d.plusTypes.contains(type) || d.minusTypes.contains(type)) && x.checkAct() && x.param != 0) {
+        if (d[type.index] != 0 && x.checkAct() && x.param != 0) {
           return x.param;
         }
       }
@@ -635,16 +649,15 @@ class BuffData {
   }
 
   void updateActState(BattleData battleData, BattleServantData owner) {
-    bool isAct = _checkActState(battleData, owner, buff.script);
-
-    if (buff.script.INDIVIDUALITIE_MULTI_OR != null) {
-      isAct &= buff.script.INDIVIDUALITIE_MULTI_OR!.any((indivOr) => _checkActState(battleData, owner, indivOr));
-    }
-
-    if (isAct) {
-      offState(BuffState.noAct);
-    } else {
-      onState(BuffState.noAct);
+    // 空脚本没有特性、血量、位置等条件。间隔和在场状态每次仍重新读取。
+    final script = buff.script;
+    bool isAct = intervalTurn <= 0;
+    if (script.source.isNotEmpty) {
+      isAct = _checkActState(battleData, owner, script);
+      final alternatives = script.INDIVIDUALITIE_MULTI_OR;
+      if (alternatives != null) {
+        isAct &= alternatives.any((indivOr) => _checkActState(battleData, owner, indivOr));
+      }
     }
     setState(BuffState.noAct, !isAct);
 

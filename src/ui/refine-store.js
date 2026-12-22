@@ -115,6 +115,10 @@ export async function stopRefine(key) {
 // 状态按“本次计算 # 三人组 | 御主礼装”存在这里，卡片收起、榜单重画都不丢（不能放在 Plan 里，见 AGENTS.md）。
 // 不进 localJob 的队列：核验不限时，排在队列里会把后排核对、前排礼装攻击力卡住。
 const checks = new Map();
+export function recordPlacement(run,entry){
+  if(!run)return;
+  setCheck(run+'#placement-'+crypto.randomUUID(),{busy:false,result:{ok:true,entry:{...entry,manualCheck:true},score:entry.score}});
+}
 export const recheckOf = (key) => checks.get(key) ?? null;
 export const recheckRunning = () => checking != null;
 /** 正在核验的那一条：[key, 状态]（没有返回 null） */

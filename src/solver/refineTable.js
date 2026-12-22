@@ -30,7 +30,7 @@ export async function linkedTable(ctx, state, {signal, onProgress=()=>{}, exchan
       const actual=candidates[cursor++];
       const proof=await ctx.check.detail(teamOf(ctx,actual));
       if(verified(proof)){
-        const hint=hintPlanOf(proof,[0,1,2],[0,1,2]);
+        const hint=ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2]);
         const key=JSON.stringify(hint);
         if(!hintIndex.has(key)){hintIndex.set(key,hints.length);hints.push(hint);}
         rows.push({actual,atk:actual.map((x,i)=>x?sOf(model[i],x):null),hint:hintIndex.get(key)});
