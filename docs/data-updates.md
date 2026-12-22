@@ -35,4 +35,6 @@
 4. `pages.yml` 在每小时的第 13、33、53 分安排检查，保留推送和手动入口。普通检查会比较各目录的发布时间、来源、代码版本和引擎清单。无变化时跳过构建。手动选中 `check_only` 只在变化时发布，取消勾选可强制重建。
 5. 原仓库还使用 `kitsuna-data-recheck` 环境，等待规则为 50 分钟。等待任务不占 Pages 发布组，不检出代码，不持有外部凭据。等待结束只触发当前 main 版本检查。检查时若已有等待任务则不再新建。缺少等待规则而提前启动时，49 分钟保护会中止接力。仓库变量 `KITSUNA_DISABLE_RECHECK=true` 可停补检，保留定时触发。仓库副本默认不使用此环境。
 
+Atlas 总版本可能早于各张导出表更新。本轮生成时保存关卡、完整从者、基础从者、礼装和特性五份响应的实际修改时间。即使总版本未再变化，也用轻量请求逐张比较。晚到的文件仍会触发发布。上游时间倒退或无法确认时保留已发布数据，不把失败记为无变化。
+
 GitHub 可能延迟或跳过定时任务，等待任务也受平台调度影响。可在[工作流记录](https://github.com/nonenicht/fgo_kitsuna/actions/workflows/pages.yml)里查看最近一次真正执行的检查。等待中的任务不能算作已检查。参考 [GitHub 定时触发说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)和[环境等待规则](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments)。

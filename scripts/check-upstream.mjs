@@ -4,6 +4,7 @@
 // 用法：node scripts/check-upstream.mjs [网站数据地址]，结果写进 $GITHUB_OUTPUT 的 changed=true/false。
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { compareExports } from './atlas-exports.mjs';
 import { DATA_FORMAT, PUBLISHED_FORMATS, channel } from '../src/dataFormat.js';
 
 export const ATLAS_INFO = 'https://api.atlasacademy.io/info';
@@ -74,8 +75,8 @@ async function main() {
     getJson(ATLAS_INFO),
   ]);
   const upstream = decide({ ...channels, chaldea, atlas: info?.JP, format: DATA_FORMAT });
-  const r = upstream.failed || upstream.changed || !channels.changed ? upstream : channels;
-  if (r.failed) throw Error(r.reason);
+  if (upstream.failed) throw Error(upstream.reason);
+  const r = upstream.changed ? upstream : channels.changed ? channels : await compareExports(channels.pages.atlas?.files);
   console.log((r.changed ? '需要重新生成：' : '不用生成：') + r.reason);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${r.changed}\n`);
 }

@@ -13,6 +13,7 @@ import { summarizeRestrictions } from '../src/core/quest.js';
 import { DATA_FORMAT, PUBLISHED_FORMATS } from '../src/dataFormat.js';
 import { legacyView, writeData } from './data-compat.mjs';
 import { buildBondCampaigns, buildEventBondFromParts } from './event-bond.mjs';
+import { ATLAS_EXPORTS, modifiedAt, EXPORT_BASE } from './atlas-exports.mjs';
 import { buildFarming } from './planner-data.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,6 +27,8 @@ const USE_CACHE = OFFLINE || process.argv.includes('--cache');
 const ATLAS = 'https://api.atlasacademy.io';
 const CHALDEA = 'https://data.chaldea.center';
 
+const recordExports = !localRefresh && !USE_CACHE && process.argv.includes('--compat');
+const exportStamps = {};
 const warnings = [];
 const warn = (msg) => { warnings.push(msg); console.warn('⚠ ' + msg); };
 
@@ -37,6 +40,9 @@ async function fetchJson(url, cacheName, tries = 4) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(120000), headers: { 'User-Agent': 'fgo-kitsuna-data-builder' } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (recordExports && ATLAS_EXPORTS.includes(cacheName) && url === EXPORT_BASE + cacheName) {
+        exportStamps[cacheName] = modifiedAt(res.headers);
+      }
       const text = await res.text();
       if (cacheFile && !localRefresh) { fs.mkdirSync(path.dirname(cacheFile), { recursive: true }); fs.writeFileSync(cacheFile, text); }
       return JSON.parse(text);
@@ -577,6 +583,14 @@ async function main() {
 
   const charMap = await buildCharMap([...quests.map((q) => q.jp), ...Object.values(warInfo).map((w) => w.jp), ...Object.values(spots).map((x) => x.jp)]);
   const body = { servants, ces, quests, missingBondPhases, wars: warInfo, farming, eventBond, bondCampaigns, eventBondShopNames, spots, classNames, traitNames, relevantTraits: [...relevant].sort((a, b) => a - b), classBoards, mysticCodes, charMap };
+  if (recordExports && atlas) {
+    atlas.files = exportStamps;
+    for (const file of ATLAS_EXPORTS) {
+      const stamp = exportStamps[file];
+      if (!Number.isSafeInteger(stamp)) throw Error('无法确认 Atlas 导出的文件时间 ' + file);
+      if (stamp < atlas.timestamp) warn('Atlas 文件仍早于总版本，下一轮将单独补查 ' + file);
+    }
+  }
   const meta = { generatedAt: new Date().toISOString(), warnings, atlas,
     chaldea: { timestamp: ver.timestamp, minimalApp: ver.minimalApp }, build: process.env.GITHUB_SHA || undefined };
   const version = writeData(OUT_DIR, body, { ...meta, format: DATA_FORMAT });
