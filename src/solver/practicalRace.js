@@ -5,6 +5,7 @@ import {teamStream,planScript} from './questTeams.js';
 import {verified, isCandidate} from './verifiedBond.js';
 import {chargeHint} from './chargeHint.js';
 import {lockRoutes} from './lockRoutes.js';
+import {firstRelay,supportOpening} from './supportOpenings.js';
 
 // 辅助宝具能改变后续宝具时，在前一面留出一格先放变身宝具。
 // 不假定上一面一定有余量或充能；完整的动作序列仍由引擎逐面执行。
@@ -25,7 +26,8 @@ export function openingScripts(script, party) {
     }
     rows=options;
   }
-  return rows;
+  const extra = supportOpening(script,party);
+  return extra ? [...rows,extra] : rows;
 }
 
 // 队首可能仅在引擎忙碌的几个批次里领先。只记被严格超过的队首引用，不复制任务、不改变分层。
@@ -72,7 +74,7 @@ export function dispatchOrder(fresh,compare,bond,stats){
 // onProgress：每隔 progressSeconds 秒报一次进度（生成了多少组、试了多少、剪了多少、还剩多少）。
 // signal：页面上点“停止”时中止（APP 里用）
 export async function race({reading,roster,pairs,codes,rules,engines,quest,options,build,bond,seconds,signal=null,pause=null,onReady,onRoute=()=>{},onActivity=null,retryBounds=true,onBound=()=>{},stopAfter=0,onProgress=null,progressSeconds=60,warn,hooks=null}){
-  const {groups,compare,count,later,remember,more}=teamStream({reading,roster,pairs,codes,rules,viableOnly:true});
+  const {groups,compare,count,later,remember,more,assessAll}=teamStream({reading,roster,pairs,codes,rules,viableOnly:true});
   const profiles=new Map(roster.map(x=>[x.id,x])),codeBy=new Map(codes.map(x=>[x.id,x]));
   const stats={tried:0,found:0,none:0,cut:0,calls:0,runs:0,sims:0,bounded:0,capped:0,same:0,arrangements:0,quick:0,reused:0,savedSims:0,unconfirmed:0};
   // 只留得到结果要用的东西（用户 2026-12-10）：账面不通过的安排一概不留，也不为报告做统计。
@@ -119,6 +121,11 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     try{seeds=lockRoutes(reading,roster,codes,rules,{pairsTried:Object.keys(pairs??{}).length})}
     catch(err){warn?.('锁卡预估未完成，保留普通搜索。'+err.message)}
     stats.forecasts=seeds.length;
+    const relay=firstRelay(reading,roster,rules,assessAll,compare,planScript);
+    if(relay){
+      seeds.push({...relay,m:codeBy.get(relay.code)??null,score:0});
+      stats.relays=1;
+    }
     for(const j of seeds.reverse()){
       const tokens=j.x.ids;
       fresh.push({seed:j,entries:[j.x],ids:rules.owner?tokens.map(rules.owner):tokens,shape:rules.formChoice?.(tokens),

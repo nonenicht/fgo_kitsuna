@@ -3,7 +3,7 @@
 // ② 找打法时，前排固定从者格锁的礼装、前排助战格锁的礼装照填的值用，锁了“不带”就不带，其余带按攻击力挑的那张。
 import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { runPractical, ceForAtk } from '../src/solver/practicalRun.js';
+import { runPractical, ceForAtk, practicalSetup } from '../src/solver/practicalRun.js';
 import { ceAtkTable } from '../src/solver/ceFloors.js';
 import { combatForms } from '../src/solver/combatForms.js';
 
@@ -34,6 +34,23 @@ const account = { kind: 'kitsuna-account', region: 'JP', bond: {}, classBoards: 
   servants: { 605300: own(605300), 106500: own(106500), 100100: own(100100) } };
 
 describe.skipIf(!ready)('找打法时用锁定礼装', () => {
+  it('程序选人时，共同锁定的礼装直接进入试伤，部分锁定不复制给其他人', () => {
+    const ids=[605300,106500,100100];
+    const item={kind:'ownAny',ces:[9308100,null],ceStats:[{limitCount:0,lv:20},null]};
+    const equip={id:9308100,lv:20,limitBreak:false};
+    const bench=ceForAtk(data,ceAtkTable(dataDir),2000).ce;
+    const builds=(...cells)=>{
+      const s={questCandidates:{[QUEST]:{mode:'custom',ids}},cells,
+        borrowRosters:{ordinary:{base:'custom',ids:[],row:'back'}}};
+      const st=practicalSetup({data,account,s,quest:{id:QUEST,phase:1},dataDir,waves:3,bondSettings:s});
+      return ids.map(id=>st.searchBuild(id).ce);
+    };
+    expect(builds(item,item,item)).toEqual([equip,equip,equip]);
+    expect(builds(item,null,null)).toEqual([bench,bench,bench]);
+    expect(builds(item,item,{...item,ceStats:[{limitCount:0,lv:1},null]})).toEqual([bench,bench,bench]);
+    expect(builds({kind:'own',id:ids[0],ces:['auto',null]},item,item)).toEqual([bench,equip,equip]);
+    expect(builds(...ids.map(()=>({kind:'ownAny',ces:[null,null]})))).toEqual([undefined,undefined,undefined]);
+  });
   it('前排固定从者格、前排助战格锁的礼装照填的值；锁了“不带”就不带；没锁的带按攻击力挑的那张', async () => {
     const teams = new Map();
     // 假引擎：试伤一律给一面（读成单面本就停），记下每次交上来的队伍

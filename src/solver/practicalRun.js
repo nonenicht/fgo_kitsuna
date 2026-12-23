@@ -142,15 +142,24 @@ export function practicalSetup(o, tables) {
   // 编队里锁定的礼装，找打法时就用它（用户 2026-12-11：“如果锁定了就改用锁定礼装”）：
   // 前排固定从者的格子（从者编号 → 礼装）、前排的助战格（给单独编号的助战）。锁了“不带”（null）就不带。
   // 写法和实际编成复核的队伍一样（{ id, lv, limitBreak }），同一场战斗才认得出来、不用再打。
-  // “程序选人”格和没锁的照旧带按攻击力挑的那张；后排格子里的从者上不了前排，不用管。
+  // 未指定人选时，只要所有可落位的己方格都固定了同一战斗配置，就已经知道
+  // 该用哪张礼装。不能丢掉它的开局充能、活动增伤等。不可把某一格的锁扩给全队。
   const pickCe = (cell) => {
     const x = cell?.ces?.[0];
     if (x === null) return null;
     const b = Number.isInteger(x) ? lockedCeBuild(cell, 0) : null;
     return b ? { id: b.id, lv: b.lv, limitBreak: b.limitBreak } : undefined;
   };
-  const ownCe = new Map();
-  for (const c of (s.cells ?? []).slice(0, 3)) if (c?.kind === 'own' && c.id != null) { const ce = pickCe(c); if (ce !== undefined) ownCe.set(c.id, ce); }
+  const ownCe = new Map(), freeCe = [];
+  for (let i = 0; i < 3; i++) {
+    const c = s.cells?.[i];
+    if (c?.kind === 'own' && c.id != null) ownCe.set(c.id, pickCe(c));
+    else if (c?.kind !== 'support') freeCe.push(pickCe(c));
+  }
+  const firstCe = freeCe[0];
+  const sharedCe = firstCe !== undefined && freeCe.every(x =>
+    x === firstCe || (x && firstCe && x.id === firstCe.id && x.lv === firstCe.lv && x.limitBreak === firstCe.limitBreak))
+    ? firstCe : undefined;
   const supportCe = scope === 'back' ? undefined : pickCe(friend);
   const withCe = (b, ce) => (ce === undefined ? { ...b, ...(bench.ce && { ce: bench.ce }) } : ce ? { ...b, ce } : { ...b });
   // 找打法时用的从者：自己的按基准，单独编号的助战按助战练度；没锁礼装的带按攻击力挑的那张礼装
@@ -158,7 +167,7 @@ export function practicalSetup(o, tables) {
     const shape=shapes.get(token);
     if (!shape) throw Error('没有可用的战斗外观，请检查再临与灵衣设置。');
     if (!shape.mine) { const { ce, ceLv, ceMlb, ...b } = shape.friend; return withCe(b, supportCe); }
-    return withCe(crit ? critOf(shape.mine) : shape.mine, ownCe.get(shape.id));
+    return withCe(crit ? critOf(shape.mine) : shape.mine, ownCe.has(shape.id) ? ownCe.get(shape.id) : sharedCe);
   };
 
   // 参考前排可以用账号里未参加本轮试伤的从者。只为这三人另算可用形态，

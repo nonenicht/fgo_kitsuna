@@ -346,9 +346,9 @@ describe.skipIf(!ready)('recheckBackup（真实数据）', () => {
     expect(simulation.review.join(' ')).toContain('御主礼装');
     expect(simulation.win.team[1].tdLv).toBe(2);
   });
-  it('自填打法按实际编成入榜，挑卡与预算耗尽不能计为任意卡通过',async()=>{
+  it('自填打法关闭看牌选择时，挑卡与预算耗尽不能计为任意卡通过',async()=>{
     const draft={party:people.map(id=>({id,support:false})),code:0,
-      steps:people.map((_,i)=>({pattern:[0,-1-i,0],skills:[],target:0,skillTarget:0}))};
+      steps:people.map((_,i)=>({pattern:[0,-1-i,0],selectPair:false,skills:[],target:0,skillTarget:0}))};
     const requests=[];
     const ask=async req=>{requests.push(req);return {ok:true,plan:{...three,fixedWeakHand:true}}};
     const result=await manualBattle({...base,draft,ask});

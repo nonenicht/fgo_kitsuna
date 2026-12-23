@@ -1,4 +1,5 @@
 import {coverageLabel} from './hand-strategy.js';
+import {pickText} from '../solver/naturalCards.js';
 import {fieldTeam,SkillActions,CardIcon,NpIcon,SvtIcon} from './icons.jsx';
 const color={1:'蓝',2:'红',3:'绿'};
 export function RuleCards({cards,team}){
@@ -19,7 +20,8 @@ export function SimplePlan({verification:v,data,entry,preview=false}){
    const a=p[k];
    return <div>{a?.skillTarget!=null&&<p>开技能前选敌 {a.skillTarget+1} 号，出牌前按下方切换。</p>}{skills.length>0&&<div><SkillActions numbered list={skills} team={team} mc={entry.mysticCode} data={data}/></div>}
    {a?.test?<div><b>如果手中{a.test.map(t=>(t.eq?'恰有':'至少有')+t.n+' 张'+face(t)).join('且')}</b>{line(k+'y',w)}<b>否则</b>{line(k+'n',w)}</div>:
-    a?.cards?<p>选敌 {a.enemy+1} 号 · <RuleCards cards={a.choices?a.cards.map(c=>c.np!=null?c:{...c,choice:true}):a.cards} team={team}/>
+    a?.cards?<p>选敌 {a.enemy+1} 号 · <RuleCards cards={a.cards.map((c,i)=>c.np==null&&(a.choices||i===a.pickRule?.at)?{...c,choice:true}:c)} team={team}/>
+      {a.pickRule&&<span class="choices">看牌选择 · {pickText(a.pickRule,who)}</span>}
       {a.choices&&<span class="choices">普通卡按下列任一组从左到右选，宝具保持图中位置。{a.choices.map((r,j)=><span key={j}><RuleCards cards={r} team={team}/> </span>)}</span>}
       {a.swap?'（第 '+[0,1,2].filter(i=>a.swap&(1<<i)).map(i=>i+1).join('、')+' 张可互换）':''}
       {both(w+1)?' · 下一面走'+lane(a.lane):''}</p>:<p>此情况未覆盖</p>}</div>;

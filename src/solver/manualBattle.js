@@ -2,6 +2,7 @@ import {bondRace, fixedPlan, hintPlanOf, verified} from './verifiedBond.js';
 import {practicalSetup, referenceFloor} from './practicalRun.js';
 import {attackRoles} from './frontCe.js';
 import {manualScope} from './manualScope.js';
+import {selectPair,readPickRule} from './naturalCards.js';
 
 const slots=[0,1,2];
 function integer(value,lo,hi,label){
@@ -19,6 +20,7 @@ export function manualRoute(steps){
     if(new Set(np).size!==np.length)throw Error('同一面不能重复选择同一人的宝具');
     const colors=t.lockedColors, free=3-np.length;
     if(t.autoLocked!=null&&typeof t.autoLocked!=='boolean')throw Error('请核对锁卡选色方式');
+    if(t.selectPair!=null&&typeof t.selectPair!=='boolean')throw Error('请核对看牌选卡设置');
     if(t.pinLockedColors!=null&&typeof t.pinLockedColors!=='boolean')throw Error('请核对锁卡固定设置');
     if(t.autoLocked&&(!free||colors!=null)||t.pinLockedColors&&!colors)
       throw Error('第 '+(i+1)+' 面的锁卡设置与出牌不符');
@@ -38,14 +40,17 @@ export function manualRoute(steps){
 }
 const lockRequested=t=>!!(t.autoLocked||t.lockedColors?.length);
 const same=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((c,i)=>c===b[i]);
-// 自然发牌不能借用“看牌挑色”证明。指定卡色和锁卡自动选色都要求引擎确认唯一手牌。
+// 自然发牌的选牌规则要覆盖所有手牌，不能拿一次锁卡或一手有利的发牌代替。
 function cardProblem(proof,steps){
   if(proof.waves.length!==steps.length)return {failAt:0,reason:'核验返回的面数与填写的打法不符'};
   for(const [i,t] of steps.entries()){
     const w=proof.waves[i], turn=proof.turns[i], colors=turn.lockedColors;
     const fail=why=>({failAt:i,reason:'第 '+(i+1)+' 面'+why});
     if(!lockRequested(t)){
-      if(w.level==='pick')return fail('不能保证任意出卡均可清场。');
+      if(w.level==='pick' && !(selectPair(t) && !w.lockedIncome && !colors &&
+        w.pickRule?.except?.length && t.pattern[w.pickRule.at]===0 && same(w.pattern,t.pattern) &&
+        same(turn.attack?.cards?.map(c=>c.np?-1-c.svt:0),t.pattern) && turn.attack.target===t.target))
+        return fail('不能保证任意出卡均可清场。');
       continue;
     }
     if(w.level!=='pick'||w.lockedIncome!==true||!Array.isArray(colors))
@@ -107,7 +112,7 @@ export async function manualBattle(o){
   }
   async function check(req){
     const plan={...req.plan,manualDetails:true,repairMulti:false,flexTarget:false,
-      fixedTurns:req.plan.fixedTurns.map((w,i)=>({...w,anyOnly:!lockRequested(d.steps[i])}))};
+      fixedTurns:req.plan.fixedTurns.map((w,i)=>({...w,anyOnly:!lockRequested(d.steps[i])&&!selectPair(d.steps[i])}))};
     const response=await o.ask({...req,plan});
     if(!response.ok)throw Error(response.error??'引擎未返回');
     const proof=response.plan;
@@ -142,7 +147,7 @@ export async function manualBattle(o){
       incomplete ||= f.incomplete;
       continue;
     }
-    simulationTurns??=r.proof.turns;
+    simulationTurns??=r.proof.turns.map((t,i)=>({...t,...readPickRule(r.proof.waves[i])}));
     if(ref&&j.result.score<=ref.score){
       simulationReason='打法已通过，这份实际编成的排名分数未超过本轮参考打法。';
       continue;
@@ -151,7 +156,10 @@ export async function manualBattle(o){
     const fixed=fixedPlan(r.proof,slots,slots,st.opts.critAll??42);
     for(const [i,w] of fixed.fixedTurns.entries()){
       const t=d.steps[i];
-      if(!lockRequested(t))w.anyOnly=true;
+      if(!lockRequested(t)) {
+        if(selectPair(t))w.selectPair=true;
+        else w.anyOnly=true;
+      }
       else if(t.lockedColors&&t.pinLockedColors!==false)w.pinLockedColors=true;
     }
     const sorted=[...ids].sort((a,b)=>a-b);
@@ -171,7 +179,8 @@ export async function manualBattle(o){
   });
   const plan=fixedPlan(route,slots,slots,st.opts.critAll??42);
   const r=await check({mode:'planCheck',quest:o.quest,options:st.opts,team,mysticCode:mc,plan:{...plan,critFocus:st.opts.critFocus??25}});
-  return {ok:r.ok,simulation:true,...(r.ok?{reason:'打法已通过，未入榜。'+reason,simulationTurns:r.proof.turns}:failure(r.proof))};
+  return {ok:r.ok,simulation:true,...(r.ok?{reason:'打法已通过，未入榜。'+reason,
+    simulationTurns:r.proof.turns.map((t,i)=>({...t,...readPickRule(r.proof.waves[i])}))}:failure(r.proof))};
 }
 function sameCe(a,b){
   if(!a||!b)return !a&&!b;

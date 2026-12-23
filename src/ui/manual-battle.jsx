@@ -2,6 +2,7 @@ import {useState,useEffect} from 'preact/hooks';
 import {prepareCheck} from './prepare-check.js';
 import {moveEquipment,signature} from '../solver/cePlacement.js';
 import {WavePicker} from './manual-wave.jsx';
+import {pickText} from '../solver/naturalCards.js';
 import {SvtIcon} from './icons.jsx';
 import {Modal,ServantPickerModal,MysticPicker,CEChoice,CEName,questEvent} from './common.jsx';
 import {manualSkillRules} from '../solver/manualBuild.js';
@@ -64,6 +65,7 @@ export function initialDraft(source,waves){
     const colors=t.lockedColors??route?.waves?.[i]?.lockedColors;
     return {target,skillTarget:t.skillTarget??target,skills:t.skills.map(m=>({...m,...(m.svt!=null&&{svt:slot(m.svt)}),target:slot(m.target??m.svt??0)})),
       ...(colors?.length&&{lockedColors:[...colors],pinLockedColors:!!t.pinLockedColors}),
+      ...(t.anyOnly?{selectPair:false}:t.selectPair||t.pickRule||route?.waves?.[i]?.pickRule?{selectPair:true}:{}),
       pattern:(t.pattern??route?.waves?.[i]?.pattern??(t.cards??t.attack?.cards??[]).map(c=>c.np?-1-c.svt:0)).concat(0,0,0).slice(0,3).map(n=>n<0?-1-slot(-1-n):n)};
   });
   return {code:source?.mysticCode?.id??0,party,steps,...((mapped&&change||source?.manualPlacement)&&{placed:true})};
@@ -86,6 +88,7 @@ export function manualFeedback(st,place){
   if(r.ok){
     const turns=r.entry?.verification?.fixedPlan?.fixedTurns??r.simulationTurns??r.win?.fixedPlan?.fixedTurns??[];
     const picks=turns.flatMap((t,i)=>{
+      if(t.pickRule)return ['第 '+(i+1)+' 面看牌选择，'+pickText(t.pickRule)];
       if(!t.lockedColors?.length)return [];
       let k=0;
       const names=(t.cards??t.attack?.cards??[]).map(c=>
@@ -161,7 +164,7 @@ export function ManualEditor({data,p,source,runLocal,onClose,placed}){
     void startRecheck(id,(job,receive)=>runLocal({runToken:job.runToken,version:data.generatedAt,account,
       practicalRecheck:{draft,request,quest:p.quest,sourceRunToken:runToken}},job.controller.signal,receive));
   };
-  return <><Modal title="简易战斗计算器" wide onClose={onClose}><p>{p.quest.name} · 按填写顺序施技和出卡。任意卡按本轮暴击门槛和最差发牌核验。</p>
+  return <><Modal title="简易战斗计算器" wide onClose={onClose}><p>{p.quest.name} · 按填写顺序施技和出卡。暴击按本轮门槛判断。看牌选择时，每一手都必须有过关选法。</p>
     <p class="small muted">养成再临决定技能是否解锁。手填值在账号与培养上限之间时可直接入榜。超出条件时，核验通过后可选择是否入榜并参与剪枝。</p>
     {rules===null&&<p class="small warn">暂时读不到技能资料。核验时将检查解锁条件。</p>}
     <fieldset disabled={busy} class="manual-fields"><div class="manual-members">

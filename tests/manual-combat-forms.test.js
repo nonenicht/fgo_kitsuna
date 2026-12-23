@@ -229,6 +229,36 @@ it('按出牌位置编辑卡宝卡和双宝具，指定卡色不可越界或与�
 });
 
 const lockedStep={...steps[1],pattern:[0,-2,0],lockedColors:[2,1]};
+it('卡宝卡看五张再选，只接受目标和顺序相同、覆盖每一手的自然牌规则',async()=>{
+  const {lockedColors,...plain}=lockedStep;
+  const o=input();
+  o.draft.steps=[steps[0],plain,steps[2]];
+  const route={...manualRoute(o.draft.steps),proof:'cards-v2',level:'pick',ok:true};
+  const wave=route.waves[1];
+  wave.level='pick';
+  wave.pickRule={at:0,except:['0/3','0/1'],also:[['0/1','0/3']]};
+  o.ask=vi.fn(async()=>({ok:true,plan:route}));
+  const {win}=await manualBattle(o);
+  expect(o.ask.mock.calls[0][0].plan.fixedTurns.map(t=>t.anyOnly)).toEqual([true,false,true]);
+  const entry=practicalEntry({win,data,account,quest:o.quest});
+  expect(entry.verification.strategy.program['2:0'].pickRule.at).toBe(0);
+  expect(entry.verification.strategy.program['2:0'].cards[0].svt).toBeUndefined();
+  expect(initialDraft(entry,3).steps[1].selectPair).toBe(true);
+  const shown=manualFeedback({result:{ok:true,entry}}).detail;
+  expect(shown).toContain('第 2 面看牌选择');
+  expect(shown).toContain('前排 1 号的蓝卡 → 前排 1 号的绿卡');
+  o.draft.steps[1]={...plain,selectPair:false};
+  expect((await manualBattle(o)).ok).toBe(false);
+  o.draft.steps[1]=plain;
+  route.turns[1].attack.target=1;
+  expect((await manualBattle(o)).ok).toBe(false);
+  route.turns[1].attack.target=0;
+  wave.lockedIncome=true;
+  expect((await manualBattle(o)).ok).toBe(false);
+  delete wave.lockedIncome;
+  delete wave.pickRule;
+  expect((await manualBattle(o)).ok).toBe(false);
+});
 function withLock(edit,patch=(w)=>w){
   const o=input();
   o.draft={...o.draft,steps:[steps[0],edit,steps[2]]};

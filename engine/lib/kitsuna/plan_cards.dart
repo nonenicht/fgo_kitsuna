@@ -117,7 +117,8 @@ Iterable<List<int>> _patterns(List<int> np) sync* {
 // 六条边时，有三度以上的点，或有两个不相邻的二度点，删它们再逐边删一点
 // 也最多删四点。剩下五点都能各取一张。唯一例外是三角形加三条独立的边，
 // 此时六条规则全用完。每个分量各取一点，其中一种有复数实体的标记取两张。
-// 因此仅在这个条件下，一条失败即可排除本排列。锁卡、特殊牌库、详细诊断照旧。
+// 这个结论只针对逐对列举。若能用“某一格避开几张、另一格任选”概括，
+// 一条规则可代表许多对，不能用一对失败排除这种规则。
 const _pickLimit = 6;
 
 class _Outcome {
@@ -184,10 +185,13 @@ Future<_Hit> _checkCards(
     return out;
   }
   late final byLabel = labels();
-  final onlyUniversal = anyOnly || (ordinary && fixed != null &&
+  final simplePairsImpossible = ordinary && fixed != null &&
       plan['interactiveProof'] == true && _pickLimit <= 6 &&
       np.length <= 1 && ids.length == 15 && byLabel.length == 9 &&
-      byLabel.values.any((cards) => cards.length > 1));
+      byLabel.values.any((cards) => cards.length > 1);
+  final naturalPair = forced == null && !anyOnly && np.length == 1 &&
+      ids.length >= 5 && !explicit;
+  final onlyUniversal = anyOnly || (simplePairsImpossible && !naturalPair);
   String survivors() => [
     for (final e in b.nonnullEnemies)
       if (e.hp > 0) '敌 ${e.fieldIndex + 1} 号（${e.lBattleName}）剩 ${e.hp} HP',
@@ -287,6 +291,7 @@ Future<_Hit> _checkCards(
     List<List<String>>? choices,
   ]) {
     final first = results.first;
+    info.remove('failureDetail');
     return _Hit(
       level,
       [
@@ -422,6 +427,7 @@ Future<_Hit> _checkCards(
       final records = <({List<int> picks, _Outcome? hit})>[];
       // Both are scoped to this (shape, target), never transferable to another one.
       Set<int>? badCards;
+      List<Set<int>>? excluded;
       bool rejected = false;
       int? owner;
       Future<void> fill(List<int> chain, List<int> picks) async {
@@ -437,6 +443,13 @@ Future<_Hit> _checkCards(
             // 允许回收下限不同，跨面状态必须相同。
             rejected = hit == null ||
                 (ordinary && hit.state != records.first.hit?.state);
+          } else if (simplePairsImpossible && naturalPair && hit == null) {
+            // 两个位置各自已有五张不能随便配对的牌，则两个方向都不能用单格规则。
+            final blocked = excluded ??= [<int>{}, <int>{}];
+            for (int j = 0; j < 2; j++) {
+              blocked[j].addAll(byLabel[label(picks[j])]!);
+            }
+            rejected = blocked.every((cards) => cards.length >= 5);
           } else if (ordinary && np.length == 2 && picks.length == 1 &&
               hit == null && !unsafePair) {
             // One face slot. A failed mark disqualifies its whole owner/color bucket.
@@ -520,6 +533,50 @@ Future<_Hit> _checkCards(
         return pass('any', target, good.map((x) => x.hit!).toList(), shape);
       }
       if (onlyUniversal) continue;
+      // 对每个方向检查“这一格选对，另一格随意”。同人同色只要有一张实体、
+      // 一种搭配或一种可能暴击结果不合格，整个标记都不能承诺。五张手牌中
+      // 必有可选牌，当且仅当被排除的实体不足五张。沿用已有试打，不逐手重放。
+      if (naturalPair) {
+        for (final state in good.map((x) => x.hit!.state).toSet()) {
+          for (int slot = 0; slot < 2; slot++) {
+            final except = <String>{
+              for (final r in records)
+                if (r.hit?.state != state) label(r.picks[slot]),
+            };
+            if (except.expand((key) => byLabel[key]!).length >= 5) continue;
+            final accepted = <_Outcome>[
+              for (final r in records)
+                if (!except.contains(label(r.picks[slot]))) r.hit!,
+            ];
+            if (accepted.isEmpty) continue;
+            // 末面可以额外提示两张都在排除列表里、但特定顺序仍能过的搭配。
+            final also = <List<String>>[];
+            if (w + 1 == (plan['waves'] as List).length) {
+              final alternatives = <String, List<_Outcome?>>{};
+              for (final r in records) {
+                final pair = r.picks.map(label).toList();
+                if (pair.every(except.contains)) {
+                  (alternatives[pair.join(',')] ??= []).add(r.hit);
+                }
+              }
+              for (final e in alternatives.entries) {
+                if (e.value.any((h) => h?.state != state)) continue;
+                also.add(e.key.split(','));
+                accepted.addAll(e.value.cast<_Outcome>());
+                if (also.length >= 2) break;
+              }
+            }
+            final hit = pass('pick', target, accepted, shape);
+            hit.info['pickRule'] = {
+              'at': slot == 0 ? shape.indexOf(0) : shape.lastIndexOf(0),
+              'except': except.toList(),
+              if (also.isNotEmpty) 'also': also,
+            };
+            return hit;
+          }
+        }
+        if (simplePairsImpossible) continue;
+      }
       // 只接受用户能按站位和颜色识别的出法。同色不同刻印必须全部通过。
       final buckets = <String, List<int>>{};
       for (int i = 0; i < records.length; i++) {

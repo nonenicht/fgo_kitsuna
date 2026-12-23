@@ -794,7 +794,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return false;
     }
     turns.add(rec);
-    for (final k in const ['left', 'stars', 'crit', 'cardKinds', 'bestHand', 'weakest', 'pick', 'noCards', 'lockedColors', 'lockedIncome', 'choices']) row.remove(k);
+    for (final k in const ['left', 'stars', 'crit', 'cardKinds', 'bestHand', 'weakest', 'pick', 'noCards', 'lockedColors', 'lockedIncome', 'choices', 'pickRule']) row.remove(k);
     row.addAll(hit.info);
     row['cards'] = [for (final c in hit.cards) c.toJson()];
     row['level'] = hit.level;

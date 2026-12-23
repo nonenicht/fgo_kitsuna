@@ -697,7 +697,7 @@ export function teamStream({reading,roster,pairs=null,codes=[],rules={},viableOn
       }
     }
   }
-  return {groups:groups(staged?'first':null),compare,count,...(staged && {
+  return {groups:groups(staged?'first':null),compare,count,assessAll,...(staged && {
     later:groups('later'),
     remember:triple=>active.add(triple.join('/')),
     more:(triple,tier)=>assessAll(triple,{viableOnly,count,stage:'later'}).map(t=>({...t,tier})).sort(compare)

@@ -15,9 +15,9 @@ export function weakHandProgram(plan) {
     const chain = w.chain ?? w.nps.map((np) => ({ np }));
     // 暴击照核对时标出（用户 2026-12-10：打法里认定暴击，就是满足了设定的暴击门槛，本来就必然暴击）
     const crit = (c) => (c.critical ? { critical: true } : {});
-    const cards = chain.map((c) => (c.np != null ? { np: c.np, ...(c.color!=null && {color:c.color}), ...(c.td!=null && {td:c.td}) } : w.level === 'pick' && !w.choices ? { svt: c.svt, ...(c.type && { color: c.type }), ...crit(c) } : (w.critAll === false ? {} : crit(c))));
+    const cards = chain.map((c) => (c.np != null ? { np: c.np, ...(c.color!=null && {color:c.color}), ...(c.td!=null && {td:c.td}) } : w.level === 'pick' && !w.choices && !w.pickRule ? { svt: c.svt, ...(c.type && { color: c.type }), ...crit(c) } : (w.critAll === false ? {} : crit(c))));
     while (cards.length < 3) cards.push({});
-    program[k] = { cards: cards.slice(0, 3), enemy: w.enemyTarget ?? 0, ...(w.skillTarget!=null&&{skillTarget:w.skillTarget}), ...(w.choices&&{choices:w.choices}) };
+    program[k] = { cards: cards.slice(0, 3), enemy: w.enemyTarget ?? 0, ...(w.skillTarget!=null&&{skillTarget:w.skillTarget}), ...(w.choices&&{choices:w.choices}), ...(w.pickRule&&{pickRule:w.pickRule}) };
   }
   return { model: 'simple-1', program };
 }

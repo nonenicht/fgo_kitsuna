@@ -1,3 +1,4 @@
+import {readPickRule} from './naturalCards.js';
 // 避免两处对核验标准、形态和实际出牌顺序作不同解释。此模块供浏览器、桌面服务共用。
 export function isCandidate(r){
   return r?.candidate===true && r.ok===true && !r.forced && r.turns?.length>0 && r.waves?.length===r.turns.length;
@@ -21,6 +22,7 @@ export function fixedPlan(route,ids,order,critAll){
   return {critAll,waves:turns.map(t=>({np:t.attack.cards.filter(c=>c.np).map(c=>pos(c.svt))})),
     fixedTurns:turns.map((t,w)=>({...(route.anyOnly&&{anyOnly:true}),target:t.attack.target,skillTarget:t.skillTarget??t.attack.target,level:waves[w].level,
       ...(t.lockedColors?.length && {lockedColors:[...t.lockedColors]}),
+      ...readPickRule(waves[w],pos),
       pattern:waves[w].pattern?.map(i=>i<0?-1-pos(-1-i):0),
       skills:t.skills.map((m,i)=>({...skillDetails(m,t.proofSkills?.[i]),...(m.svt!=null&&{svt:pos(m.svt)}),target:pos(m.target)})),
       cards:t.attack.cards.map(c=>c.np?{svt:pos(c.svt),np:true,...npDetails(c)}:
@@ -39,6 +41,7 @@ export function hintPlanOf(route,ids,order){
       nps:t.attack.cards.filter(c=>c.np).map(c=>pos(c.svt)),
       ...(t.attack.target!=null&&{enemyTarget:t.attack.target}),
       level:route.waves?.[w]?.level??route.level,
+      ...readPickRule(route.waves?.[w],pos),
       ...(typeof route.waves?.[w]?.crit==='boolean'&&{critAll:route.waves[w].crit}),
       ...(route.waves?.[w]?.choices&&{choices:route.waves[w].choices.map(row=>row.map(x=>{const [i,c]=x.split('/');return {svt:pos(+i),color:+c}}))}),
       chain:t.attack.cards.map(c=>c.np?{np:pos(c.svt),...npDetails(c)}:{svt:pos(c.svt),card:c.card,

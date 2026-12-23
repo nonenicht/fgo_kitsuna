@@ -1,5 +1,6 @@
 import {useState} from 'preact/hooks';
 import {CARD_TYPES,NpIcon,SkillIcon,SvtIcon} from './icons.jsx';
+import {canSelectPair,selectPair} from '../solver/naturalCards.js';
 
 const slots=[0,1,2];
 const who=(sv,i)=>sv?.cn||sv?.mc||sv?.jp||(i+1)+' 号位';
@@ -97,6 +98,8 @@ export function WavePicker({w,index,team,mc,set,failure,unavailable=[]}){
       {w.lockedColors&&<label><input type="checkbox" checked={w.pinLockedColors!==false}
         onChange={e=>set({pinLockedColors:e.currentTarget.checked})}/>降配时固定本面卡色</label>}
     </div>
-    <p class="small muted">本面须有强制出卡才能指定颜色或自动选色。暴击由引擎判断。选“任意普通卡”会取消本面选色。</p>
+    {canSelectPair(w)&&<label><input type="checkbox" checked={selectPair(w)}
+      onChange={e=>set({selectPair:e.currentTarget.checked})}/>允许看五张手牌选普通卡（宝具位置不变，每手都要能过）</label>}
+    <p class="small muted">指定颜色需要强制出卡。选“任意普通卡”会取消指定颜色。{canSelectPair(w)&&'取消勾选后，任意两张、任意顺序都要能过。'}</p>
   </section>;
 }
