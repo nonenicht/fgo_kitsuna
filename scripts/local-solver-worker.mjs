@@ -6,7 +6,11 @@ import {workerCount} from '../src/solver/practicalSchedule.js';
 import {practicalControl} from './practical-control.mjs';
 import {recentProbes} from './probe-reuse.mjs';
 import {linkedBorrower} from './linked-borrow.mjs';
-let borrow = null;
+import {interactiveEngines} from './interactive-engines.mjs';
+const session=interactiveEngines(),manualCache={};
+const localEngine=workers=>({workers,exe:process.env.KITSUNA_ENGINE??'D:/dev/kitsuna-engine.exe',
+  dataDir:process.env.KITSUNA_DATA??'D:/dev/chaldea-data/dist',cacheDir:process.env.KITSUNA_CACHE??'D:/dev/engine-cache'});
+let borrow = null, ahead=null, surrendered=false;
 let lastProgress,pressureStop=false,monitor;
 function diagnostic(data){
   try{
@@ -40,15 +44,16 @@ let engine, bonds;
 // 新实战计算最近一次发出的榜单（停止后出错时照样用它发 done，不发 error，SPEC 第 10 节 2026-12-11）
 let practicalBoard = null;
 let verifiedManualBest = -Infinity;
-const controller = new AbortController();
-const { signal } = controller;
+let controller = new AbortController(),signal=controller.signal;
 function cleanup() {
+  ahead?.close();ahead=null;
   engine?.stop();
   bonds?.stop();
   engine = bonds = null;
 }
 function stop() {
   control.close();
+  session.close();
   cleanup();
   process.exit(0);
 }
@@ -58,9 +63,9 @@ let compact;
 const pack = msg => compact && msg.result && !msg.result.practical && !msg.result.practicalRecheck ? { ...msg, ...compact(msg.result) } : msg;
 const send = (msg) => { if (process.connected) process.send(pack(msg)); };
 
-const control=practicalControl({signal,send});
+let control=practicalControl({signal,send});
 
-async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume, refine, practicalRefine, practicalRecheck, traceRequest, playbookRequest, rearRequest, rearCheck, ceRequest, practical, account, settings, battleOptions: suppliedOptions, locks, minutes, unlimited = false, targetScope = 'all', targetTier = 'all', restr, version, substitutes = 0 }) {
+async function solve({ _sideAlone, localProbes,routeReview,inspectQuest,checkpointId, resume, refine, practicalRefine, practicalRecheck, traceRequest, playbookRequest, rearRequest, rearCheck, ceRequest, practical, account, settings, battleOptions: suppliedOptions, locks, minutes, unlimited = false, targetScope = 'all', targetTier = 'all', restr, version, substitutes = 0 }) {
   if(routeReview){
     const exe=process.env.KITSUNA_ENGINE??'D:/dev/kitsuna-engine.exe',dataDir=process.env.KITSUNA_DATA??'D:/dev/chaldea-data/dist';
     const store=routes(routeReview.id);
@@ -103,11 +108,24 @@ async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume
     // 精细降配（新实战计算）开始和重算时多开几个引擎同时试（用户 2026-12-10），按“给电脑留的空闲内存”，最多 4 个；只核对一套时开 1 个
     let workers=1;
     if(practicalRefine&&!['check','placement'].includes(practicalRefine.mode)){
-      const {moreEngines}=await import('../src/solver/practicalSettings.js');
-      workers=1+Math.max(0,Math.min(3,availableParallelism()-3,moreEngines({free:freemem(),bondThreads:0,keepFreeGB:practicalRefine.keepFreeGB??2})));
+      const {moreEngines,keepBytes}=await import('../src/solver/practicalSettings.js');
+      const free=freemem(),keepFreeGB=practicalRefine.keepFreeGB??2;
+      // freemem 已扣除在用的引擎，不能把它们的占用量再扣一次。
+      const retained=free>=keepBytes(keepFreeGB)?session.size:0;
+      workers=Math.max(1,Math.min(4,availableParallelism()-2,Math.max(1,retained)+
+        moreEngines({free,bondThreads:0,keepFreeGB})));
     }
-    engine=new EnginePool({exe,dataDir,cacheDir:process.env.KITSUNA_CACHE??'D:/dev/engine-cache',workers});
-    const started=await engine.start();
+    let ready;
+    if(practicalRefine){
+      const one=practicalRefine.mode==='linked'&&practicalRefine.exchangePart==='locked';
+      if(one)workers=Math.min(workers,Math.max(1,session.size));
+      const loan=session.acquire(localEngine(workers));
+      engine=loan.pool;ready=loan.first;
+    }else{
+      engine=new EnginePool({exe,dataDir,cacheDir:process.env.KITSUNA_CACHE??'D:/dev/engine-cache',workers});
+      ready=engine.start();
+    }
+    const started=await ready;
     const engineStartMs=Date.now()-engineT0;
     if(practicalRefine){
       // 新实战计算的精细降配（SPEC 第 10 节 2026-12-10）：只降 ATK 和追加技能；技能、宝具照原打法，普通卡按最弱牌规则当场判断。
@@ -175,20 +193,33 @@ async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume
       }
       if(mode==='linked'){
         const {linkedTable}=await import('../src/solver/refineTable.js');
-        const result=await linkedTable(ctx,state,{exchangeSlot:practicalRefine.exchangeSlot,signal,onProgress:(n,total)=>{stage='已检查 '+n+' / '+total+' 组三人搭配';tell();}});
         const stages=entry.activityStages;
         const stageAtk=stages&&pr.ceAtkCurves(dataDir,stages.flatMap(s=>s.verification.request.team.map(m=>m.ce?.id)));
         const offsets=stages?.map(s=>s.verification.request.team.map(m=>stageAtk[m.ce?.id]?.[(m.ce?.lv??100)-1]??0));
-        return {practicalRefine:{...result,fixedCe:offsets?.[0]??fixedCeAtk(),stageOffsets:offsets}};
+        const extras={fixedCe:offsets?.[0]??fixedCeAtk(),stageOffsets:offsets};
+        const part=practicalRefine.exchangePart??'all';
+        const live=practicalRefine.liveRows===true;
+        let prev=0,at=0;
+        const result=await linkedTable(ctx,state,{exchangeSlot:practicalRefine.exchangeSlot,exchangePart:part,prioritize:live,signal,extraTiers:practicalRefine.extraTiers,
+          onProgress:(n,total,rows,hints)=>{
+            stage='已检查 '+n+' / '+total+' 组三人搭配';
+            if(live && rows.length>prev && (!prev || Date.now()-at>=750)){
+              prev=rows.length;at=last=Date.now();
+              send({type:'progress',result:{practicalRefine:{partial:true,stage,checks,
+                preview:{...extras,rows:[...rows],hints:[...hints],checked:n}}}});
+            }else tell();
+          }});
+        return {practicalRefine:{...result,...extras}};
       }
       if(mode==='start'){
         const r=await pr.refineStart(ctx,{signal,onStage:x=>{stage=x;last=0;tell();}});
         const {verified,hintPlanOf}=await import('../src/solver/verifiedBond.js');
+        const {checkRealTiers}=await import('../src/solver/refineTable.js');
         const checkedStarts={};
         for(const [key,start] of Object.entries(r.starts)){
-          const actual=pr.discreteState(model,start);
-          const proof=await ctx.check.detail(pr.teamOf(ctx,actual));
-          checkedStarts[key]={actual,ok:verified(proof),reason:proof.reason,
+          const anchor=pr.discreteState(model,start);
+          const {actual,proof,extra}=await checkRealTiers(ctx,anchor,signal);
+          checkedStarts[key]={actual,...(extra&&{linkedSource:{anchor,extraTiers:extra}}),ok:verified(proof),reason:proof.reason,
             hint:verified(proof)?(ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2])):null};
         }
         const first=checkedStarts[practicalRefine.preference??'atkFirst'];
@@ -291,17 +322,18 @@ async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume
   if (quest.kind === 'grand' && !settings.grandSupport2) throw Error('冠位战实战计算目前只支持冠位助战');
   {
     // 编队里锁定的礼装必须填突破次数和等级（SPEC 第 10 节 2026-12-11）。页面开算前已经查过，这里再查一次，防旧页面
+    const { supportFields } = await import('../src/core/support.js');
     const { cellsCEProblems } = await import('../src/solver/ceStats.js');
     const { activeGrand } = await import('../src/core/input.js');
     const grandQuest = quest.kind === 'grand';
-    const bad = cellsCEProblems(data, settings.cells, { grandQuest, grandId: grandQuest ? activeGrand(settings, quest) : null,
+    const bad = cellsCEProblems(data, supportFields(settings), { grandQuest, grandId: grandQuest ? activeGrand(settings, quest) : null,
       supportSlots: grandQuest && settings.grandSupport2 ? 2 : 1, npcSupport: !!quest.r?.[phase]?.npcSupport });
     if (bad.length) throw Error(bad[0]);
   }
   if (practicalRecheck) {
     if (!practical || quest.kind === 'grand' || practical.waves === 1) throw Error('手动核验只用于普通多面本的新实战计算');
     if (practicalRecheck.quest?.id != null && practicalRecheck.quest.id !== quest.id) throw Error('关卡和那次计算不同，请重新计算');
-    return runPracticalRecheck({ practicalRecheck, practical, account, settings, data, quest, phase, battleOptions });
+    return runPracticalRecheck({ _sideAlone, practicalRecheck, practical, account, settings, data, quest, phase, battleOptions });
   }
   // 新实战计算（SPEC 第 10 节 2026-12-10）：普通多面本走 practicalRun.js；冠位战照旧；试伤发现是单面本时退回原来的搜索
   // 页面已经知道是单面本（practical.waves === 1，用户 2026-12-11 起数据里有面数）就直接用原来的搜索，候选页面已按单面本的默认算好
@@ -318,9 +350,10 @@ async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume
     practicalBoard = null;
     // 单面本（用户 2026-12-11）：候选从者默认三层全选。这关没设过时按单面本的默认重算候选；告诉页面记下“单面本”，页面的默认跟着换
     if (practical.waveKey) send({ type: 'questWaves', key: practical.waveKey, waves: 1 });
-    const { withQuestCandidates } = await import('../src/solver/practicalSettings.js');
+    const { withQuestCandidates,candidateBattleAccount } = await import('../src/solver/practicalSettings.js');
     const { questCategory } = await import('../src/core/input.js');
     settings = { ...settings, candidates: withQuestCandidates({ ...settings, ...practical.s }, { data, account, quest, questCategory, waves: 1 }).candidates };
+    account=candidateBattleAccount({data,account,s:{...settings,...practical.s},quest});
     send({ type: 'status', message: '这是单面本，用原来的搜索' });
   }
   control.close();
@@ -351,7 +384,7 @@ async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume
   monitor.unref();
   const source={region:'JP',version,dataVersion:data.version,engine:stamp,startedAt:new Date().toISOString(),
     rosterMode:account.rosterMode??'owned',forms:settings.forms,costLimit:settings.costLimit,
-    battleCEs:settings.battleCEs,candidates:settings.candidates,cells:settings.cells,restr};
+    battleCEs:settings.battleCEs,candidates:settings.candidates,cells:settings.cells,supportLock:settings.supportLock,restr};
   const result = await jointSearch({source,routeStore:checkpointId?()=>routes(checkpointId):null,history:checkpointId?()=>history(checkpointId,quest.id):null,onFields:(groups,mechanics)=>send({type:"fields",groups,mechanics}),
     account, settings, locks, data, questId: quest.id, phase, engine, bonds, mysticCodes,
     checkpoint:checkpointId?(questDigest,fieldDigest)=>openCheckpoint({id:checkpointId,resume,
@@ -391,7 +424,7 @@ async function solve({ localProbes,routeReview,inspectQuest,checkpointId, resume
 
 // 新实战计算：引擎个数、后台线程、停止条件都来自页面设置（practical.s）
 async function runPracticalJob({ localProbes,practical, account, settings, data, file, quest, phase, battleOptions, minutes, unlimited }) {
-  const { runPractical, startEngines } = await import('../src/solver/practicalRun.js');
+  const { runPractical, startEngines, referenceSession } = await import('../src/solver/practicalRun.js');
   const { stopAndSpeed } = await import('../src/solver/practicalSettings.js');
   const s = { ...settings, ...practical.s };
   const speed = stopAndSpeed(s);
@@ -405,8 +438,28 @@ async function runPracticalJob({ localProbes,practical, account, settings, data,
   // reference：参考打法（没验证，页面在榜上方单独一行显示，SPEC 第 10 节 2026-12-11）
   const toBoard = (report) => (practicalBoard = { quest: shown, board: report.board.map((win) => practicalEntry({ win, data, account, quest: q })),
     backup: report.backup.map(x => x.kind === 'below' ? {...backupRow(x),entry:practicalEntry({win:x,data,account,quest:q})} : backupRow(x)), boardSize: report.boardSize, ...(report.reference && { reference: referenceRow(report.reference) }) });
+  const setup={data,account,s,quest:q,restr:quest.r?.[phase]??null,dataDir,options:battleOptions,
+    bondSettings:practical.bondSettings??settings,waves:practical.waves??null};
+  let early=null;
   // 还没出榜就停了：交一个空榜（榜长和 practicalSetup 的一样算）
   toBoard({ board: [], backup: [], boardSize: Number.isSafeInteger(s.battleTopN) ? s.battleTopN : s.topN ?? 5 });
+  if(!practical.activityOnly&&(quest.r?.[phase]?.waves??practical.waves)>1){
+    const show=reference=>{
+      send({type:'progress',result:{practical:toBoard({board:[],backup:[],boardSize:early.st.boardSize,reference}),partial:true}});
+    };
+    if(s.reference?.enabled){
+      early=referenceSession(setup);
+      show(early.current);
+    }
+    control.onMultiWave();
+    control.bindReference(ref=>{
+      if(signal.aborted)throw Error('本轮计算已经停止，不能再应用参考打法。');
+      early??=referenceSession(setup);
+      const row=early.update(ref);
+      show(row);
+      return referenceRow(row);
+    });
+  }
   engine = new EnginePool({ exe: process.env.KITSUNA_ENGINE ?? 'D:/dev/kitsuna-engine.exe', dataDir,
     cacheDir: process.env.KITSUNA_CACHE ?? 'D:/dev/engine-cache', workers: 1 });
   // 点了停止（用户 2026-12-11：“可以等五秒再放弃”）：列名单立刻停；引擎手上的请求最多再等 5 秒，没做完就取消，按“没证明完”算
@@ -444,17 +497,17 @@ async function runPracticalJob({ localProbes,practical, account, settings, data,
         },save:book=>send({type:'localProbes',book})});
       }catch{return null}
     }
-    const out = await runPractical({ ...activity, openProbes, data, account, s, quest: q, restr: quest.r?.[phase] ?? null, engines, dataDir, options: battleOptions,
+    const out = await runPractical({ ...setup, ...activity, openProbes, engines,
       pause:control.pause, onMultiWave:control.onMultiWave,
       bindReference:fn=>control.bindReference(fn && (ref=>referenceRow(fn(ref)))),
       manualBest: () => verifiedManualBest,
-      seconds: unlimited ? 3600 * 24 * 30 : minutes * 60, signal, bondSettings: practical.bondSettings ?? settings, waves: practical.waves ?? null, worker: { dataUrl: file.href, account },
+      seconds: unlimited ? 3600 * 24 * 30 : minutes * 60, signal, worker: { dataUrl: file.href, account },
       memory: { free: freemem, keepFreeGB: speed.keepFreeGB, max, grow }, engineNote: count,
       log: (m) => send({ type: 'status', message: m }),
       onStage: (label, sec) => send({ type: 'status', message: label + '（' + sec.toFixed(0) + ' 秒）' }),
       onProgress: (x) => send({ type: 'progress', result: { practical: { progress: x }, partial: true } }),
       onBoard: (report) => send({ type: 'progress', result: { practical: toBoard(report), partial: true } }),
-    });
+    },early);
     if (out.singleWave) return signal.aborted ? { practical: stoppedBoard() } : out;
     const { report, slow, ...rest } = out;
     return { practical: { ...rest, ...toBoard(report) } };
@@ -466,42 +519,52 @@ function stoppedBoard() {
   return { ...(practicalBoard ?? { board: [], backup: [] }), stats: { tried: 0, found: 0, pruned: 0, stoppedBy: 'user' } };
 }
 
-// 备选榜的手动核验（SPEC 第 10 节 2026-12-11）：开一个引擎（照羁绊从高到低一份一份试，第一份通过的就是结果，多开没用）。
+// 备选榜的手动核验（SPEC 第 10 节 2026-12-11）：照搬和修补用一个引擎，进入深搜后可用空闲资源预取即将轮到的分工。
 // 进度：{ practicalRecheck: { stage（finish 照搬原打法核完 / search 重新找打法）, checks, layout, of, partial } }。
 // 通过：{ ok: true, entry（和羁绊榜一样的一条）, score（排名用的分数）}；没通过：{ ok: false, reason, tried, jobs, left, stopped }。
-async function runPracticalRecheck({ practicalRecheck, practical, account, settings, data, quest, phase, battleOptions }) {
+async function runPracticalRecheck({ _sideAlone, practicalRecheck, practical, account, settings, data, quest, phase, battleOptions }) {
   const { recheckBackup } = await import('../src/solver/practicalRun.js');
   const { practicalEntry } = await import('../src/solver/practicalEntries.js');
   const dataDir = process.env.KITSUNA_DATA ?? 'D:/dev/chaldea-data/dist';
-  engine = new EnginePool({ exe: process.env.KITSUNA_ENGINE ?? 'D:/dev/kitsuna-engine.exe', dataDir,
-    cacheDir: process.env.KITSUNA_CACHE ?? 'D:/dev/engine-cache', workers: 1 });
-  // 数据加载和实际编成准备重叠。确认引擎能力后才允许送出第一份请求。
-  const ready = engine.start().then(info=>checkEngineOptions(info,true,battleOptions));
-  ready.catch(()=>{}); // 准备阶段同步报错时也要处理启动失败
-  if(practicalRecheck.draft)await ready;
+  const loan=session.acquire(localEngine(1));engine=loan.pool;
+  // 编成和数据加载互相独立。所有入口都在首份请求前检查引擎版本。
+  const ready = loan.ready.then(info=>checkEngineOptions(info,true,battleOptions));
+  ready.catch(()=>{});
   const enemyHash = settings.enemyHash ?? null;
   const q = { id: quest.id, phase, ...(enemyHash && { enemyHash }) };
   send({ type: 'status', message: '正在准备引擎和实际编成' });
   const run=practicalRecheck.draft?(await import('../src/solver/manualBattle.js')).manualBattle:recheckBackup;
-  const r = await run({ draft:practicalRecheck.draft, data, account, s: { ...settings, ...practical.s }, quest: q, restr: quest.r?.[phase] ?? null, dataDir,
+  if(_sideAlone&&!surrendered&&!practicalRecheck.draft){
+    const {manualAhead}=await import('./manual-ahead.mjs');
+    if(!surrendered)ahead=manualAhead({options:localEngine(1),settings:{...settings,...practical.s},signal,
+      check:info=>checkEngineOptions(info,true,battleOptions)});
+  }
+  const r = await run({ draft:practicalRecheck.draft, manualCache, forecast:ahead?.offer, data, account, s: { ...settings, ...practical.s }, quest: q, restr: quest.r?.[phase] ?? null, dataDir,
     options: battleOptions, bondSettings: practical.bondSettings ?? settings, waves: practical.waves ?? null,
     entry: practicalRecheck.entry, placementChange:practicalRecheck.placementChange, codeIds:practicalRecheck.codeIds, tryBare:practicalRecheck.tryBare, ask: async(req) => {
       await ready;
       if(signal.aborted)return {ok:false,cancelled:true};
-      return engine.request(req);
+      return ahead?ahead.take(req,q=>engine.request(q)):engine.request(req);
     }, signal,
     log: (m) => send({ type: 'status', message: m }),
-    onProgress: (p) => send({ type: 'progress', result: { practicalRecheck: { ...p, checks:engine.stats.requests, partial: true } } }) });
+    onProgress: (p) => send({ type: 'progress', result: { practicalRecheck: { ...p, checks:p.checks??engine.stats.requests, partial: true } } }) });
   if(!signal.aborted)await ready;
   if(r.simulation)return {practicalRecheck:{...r,allowMainBest:false}};
-  if (r.ok) return { practicalRecheck: { ok: true, allowMainBest:r.allowMainBest, entry: practicalEntry({ win: r.win, data, account, quest: q }), score: r.win.score } };
+  if (r.ok) return { practicalRecheck: { ok: true, allowMainBest:r.allowMainBest, ...(r.review?.length&&{review:r.review}), entry: practicalEntry({ win: r.win, data, account, quest: q }), score: r.win.score } };
   const { reason, tried, jobs, left, stopped, failedWave, incomplete } = r;
   return { practicalRecheck: { ok: false, reason, tried, jobs, left, stopped, failedWave, incomplete } };
 }
 
-process.once('message', async input => {
+async function runInput(input){
   if (!process.connected) return stop();
-  process.on('message', message => {
+  if(input._prepareEngine){
+    session.acquire(localEngine(1));
+    process.once('message',runInput);
+    return;
+  }
+  const interactive=input._interactive===true && (input.practicalRefine||input.practicalRecheck);
+  const receive=message => {
+    if(message?.type==='yieldAhead'){surrendered=true;ahead?.close();return;}
     if (message?.type === 'linkedCheck' || message?.type === 'linkedCancel') {
       if (borrow) void borrow(message);
       else if (message.type === 'linkedCheck')
@@ -512,7 +575,9 @@ process.once('message', async input => {
     control.receive(message);
     if (message?.type === 'verifiedManualBest' && Number.isSafeInteger(message.score))
       verifiedManualBest = Math.max(verifiedManualBest, message.score);
-  });
+  };
+  process.on('message',receive);
+  if(interactive)signal.addEventListener('abort',()=>engine?.cancel(),{once:true});
   if (input.compactStrategies) compact = packUpdates();
   let message;
   try {
@@ -527,10 +592,24 @@ process.once('message', async input => {
       :{type:'error',message:reason,stack};
     message.stack=stack;
   } finally {
+    ahead?.close();ahead=null;
     control.close();
-    clearInterval(monitor);cleanup();
+    clearInterval(monitor);
+    process.off('message',receive);
   }
+  if(process.connected&&interactive&&message.type==='done'&&!signal.aborted&&session.release()){
+    engine=null;
+    controller=new AbortController();signal=controller.signal;control=practicalControl({signal,send});
+    compact=null;surrendered=false;
+    lastProgress=null;pressureStop=false;
+    process.once('message',runInput);
+    process.send({...message,_interactive:true},error=>{if(error)stop()});
+    return;
+  }
+  cleanup();
+  session.close();
   if (process.connected) process.send(pack(message), () => process.exit(0));
   else process.exit(0);
-});
+}
+process.once('message',runInput);
 

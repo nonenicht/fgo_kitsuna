@@ -2,6 +2,7 @@ import {ClearRoutes} from './clear-routes.jsx';
 import { useLinked } from '../planner/useLinked.js';
 import { LinkedBoard, LinkedControls, LinkedTabs } from '../planner/LinkedBoard.jsx';
 import {SearchHistory} from './search-history.jsx';
+import {useBondRanks,RankChip,RankNote} from './bond-ranks.jsx';
 import { ManualEditor } from './manual-battle.jsx';
 import { ReferenceEditor } from './reference-view.jsx';
 import { applyToSnapshot, frontOnly, sendLiveReference, setSearchPause } from './live-reference.js';
@@ -32,6 +33,7 @@ import { coverageLabel } from './hand-strategy.js';
 import { AppearanceOptions,Equipment,Trace,ScoreDetails } from './battle-details.jsx';
 import { DEFAULT_SETTINGS, svtAllowed, activeGrand } from '../core/input.js';
 import { cellsCEProblems, ceStatsOf, ceStatsText } from '../solver/ceStats.js';
+import { supportOf, supportRow, supportFields } from '../core/support.js';
 import { supportCeLocks } from '../solver/supportConfig.js';
 import { ceLabel, CEName, Face, MCName, mcName, Modal, questEvent, ServantList, svtName } from './common.jsx';
 import { fieldTeam, NpIcon, SkillActions } from './icons.jsx';
@@ -41,7 +43,7 @@ import { LOCAL_SERVICE } from '../data.js';
 import { QuestCandidates, RearRangeField, BenchExtraRows, CodesEditor, StopSpeed, PracticalResults, PracticalBackup, mergeRechecks, ReferenceLine } from './practical-options.jsx';
 import { referenceProblems } from '../solver/referenceFront.js';
 import { usesNewPractical, supportProfileFor, stopStatus, referenceBlock } from './multiwave-controls.js';
-import { stopAndSpeed, supportIds, supportRange, withQuestCandidates, withRearRange, questWaves, waveKey, questParticipants } from '../solver/practicalSettings.js';
+import { stopAndSpeed, supportIds, supportRange, withQuestCandidates, withRearRange, questWaves, waveKey, questParticipants, candidateBattleAccount } from '../solver/practicalSettings.js';
 import { questCategory } from '../core/input.js';
 import { TIER_NAMES as LAYER_NAMES, tierLists, normalizeRules } from '../solver/servantTiers.js';
 
@@ -63,7 +65,7 @@ const scopeNames = grand => ({
   supportBack: grand ? '己方冠位首发 · 助战后排' : '助战后排',
 });
 // “目标榜单”能选的榜。助战首发、助战后排不再单独作为目标（用户 2026-12-09）：
-// 和“助战位置”选前排或后排、或在编队里锁定助战格是一回事。两个分类榜照样显示结果。
+// 限定前后排或固定某一格都由“助战位置”决定。两个分类榜照样显示结果。
 const targetChoices = grand => {
   const { supportFront, supportBack, ...rest } = scopeNames(grand);
   return rest;
@@ -122,6 +124,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   const [picker, setPicker] = useState(false), [pickerLayer, setPickerLayer] = useState(-1);
   const [bonusPicker, setBonusPicker] = useState(false);
   const [manual,setManual]=useState(null);
+  const ranks=useBondRanks();
   const [boardView,setBoardView]=useState('battle');
   const [run, setRun] = useState(null), [practicalRun, setPracticalRun] = useState(null);
   const [status, setStatus] = useState('');
@@ -160,8 +163,9 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   const saveRoster = patch => update({ borrowRosters: { ...s.borrowRosters, [rosterKey]: { ...roster, ...patch } } });
   const ownedSvt = id => !!account?.servants?.[id];
   const legal = data.servants.filter(x => !quest || svtAllowed(quest, x, restr));
-  const restricted = range.base !== 'all' || range.add.length > 0 || range.remove.length > 0;
-  const allowed = new Set(supportIds({ ...roster, base: range.base }, legal, ownedSvt));
+  const friend = supportOf(s);
+  const restricted = friend?.id != null || range.base !== 'all' || range.add.length > 0 || range.remove.length > 0;
+  const allowed = new Set(friend?.id != null ? [friend.id] : supportIds({ ...roster, base: range.base }, legal, ownedSvt));
   const eligible = restricted ? legal.filter(x => allowed.has(x.id)) : legal;
   // 分层（账号里有的按规则，加上手动放进来的）：选助战名单时可以按层看、整层加入
   const layers = tierLists({ servants: legal, owned: ownedSvt, tdLvOf: id => account?.servants?.[id]?.tdLv, rules: normalizeRules(s.tierRules), manual: s.tierManual });
@@ -204,7 +208,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   // 替代助战只给旧搜索用；普通多面本上不显示，也不传
   const substitutes = s.checkSupports && !practicalQuest ? +(s.supportChecks ?? 5) : 0;
   const fixedSlot = s.cells.findIndex(c => c?.kind === 'support');
-  const row = fixedSlot >= 0 ? (fixedSlot < 3 ? 'front' : 'back') : (roster.row ?? '');
+  const row = supportRow(s, roster.row);
   const busy = start != null;
   // 备选榜的手动核验状态在 refine-store.js；变了要重画羁绊榜
   useRechecks();
@@ -218,7 +222,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
 
   let options, battleOptions, optionError;
   try {
-    if (ids.some(id => !legal.some(x => x.id === id))) throw Error('可借名单含当前关卡不能编入的角色，请移除后重试');
+    if (friend?.id != null && !eligible.length) throw Error('指定助战不能编入这个关卡，请重新选择');
+    if (friend?.id == null && ids.some(id => !legal.some(x => x.id === id))) throw Error('可借名单含当前关卡不能编入的角色，请移除后重试');
     battleOptions = normalizeBattleOptions({
       fieldReleases:choices,pointBuffs:s.questPointBuffs?.[quest?.id],
       eventBondChoices:eventChoicesFor(data,quest,s),
@@ -228,7 +233,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       critAll:params.critAll==='' ? NaN : +params.critAll,critFocus:params.critFocus==='' ? NaN : +params.critFocus,
     },quest?.id);
     // 多面本上助战礼装名单不显示，也不用（multiwave-controls.js 的 supportProfileFor）
-    options = supportOptions(supportProfileFor(profile, practicalQuest), grand, eligible, s.cells[fixedSlot]?.ces);
+    options = supportOptions(supportProfileFor(profile, practicalQuest), grand, eligible, friend?.ces);
   } catch (e) {
     optionError = e.message;
   }
@@ -304,7 +309,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
 
   function battleContext(){
       // 助战格锁定的礼装按格子里填的突破和等级（SPEC 第 10 节 2026-12-11）；回放、换后排时据此重建助战配置
-      const locks = { ...options, ...(restricted && { supportIds: [...allowed] }), ...(row && { supportRow: row }), ...supportCeLocks(s.cells, grand && s.grandSupport2 ? 2 : 1) };
+      const locks = { ...options, ...(restricted && { supportIds: [...allowed] }), ...(row && { supportRow: row }), ...supportCeLocks(supportFields(s), grand && s.grandSupport2 ? 2 : 1) };
       // 求解只用本次生效的设置。其他职阶和未启用的草稿不传给后台线程。
       // 候选从者按“这个关卡”的设置（SPEC 第 10 节 2026-12-10）；没设过时按面数定默认（2026-12-11）
       const sq = withQuestCandidates(s, { data, account, quest, questCategory, waves });
@@ -315,7 +320,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       
       const reference=s.referenceByQuest?.[fieldKey];
       if(reference?.enabled)settings.reference=reference;
-      const snapshot=battleAccount(account);
+      const src=battleAccount(account);
+      const snapshot=grand||waves===1?candidateBattleAccount({data,account:src,s,quest}):src;
       // 新实战计算（普通多面本）要的设置：候选从者、分层、培养 / 计算基准、可借助战、御主礼装、打法方案、停止条件和速度
       // 羁绊计算（后排和礼装）用的设置：候选只放“后排（只拿羁绊）”的范围，前排参与作战的三人由组队决定（用户 2026-12-11）。
       // 开算时算一次，交给本机服务，也留给结果区的“后排可换成”“前排礼装攻击力”，保证都按同一个范围算
@@ -336,7 +342,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     }
     if(busy)return;
     const {locks,settings,snapshot,bondSettings,practical}=battleContext();
-    const p={board:[],backup:[],boardSize:settings.topN,quest:{id:quest.id,name:quest.cn||quest.jp,
+    const p={standalone:true,board:[],backup:[],boardSize:settings.topN,quest:{id:quest.id,name:quest.cn||quest.jp,
       phase:phaseOf(quest,s.questPhase)[0],enemyHash,battleOptions,activeGrandIds:[]},
       ctx:{account:snapshot,profileName:account.profileName,settings:s,searchSettings:bondSettings,restr,locks,
         runToken:crypto.randomUUID(),request:{settings,practical,battleOptions,restr}}};
@@ -346,6 +352,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     const c = new AbortController();
     const job = { connection: c, runToken: crypto.randomUUID(), ready: false, requested: false, sent: false };
     controller.current = job;
+    ranks.stop();
     setStopping(false);
     let received = false;
     setRun(null);
@@ -365,7 +372,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       const priority=practicalQuest&&linked.priority;
       setBoardView(priority?'linked':'battle');
       // 上一次新实战计算的结果换掉时，它的手动核验一起作废：还在做的断开
-      if (practical) { clearRechecks(); setPracticalRun(null); }
+      clearRechecks(); setPracticalRun(null);
       if(priority){
         if(linked.unavailable)throw Error(linked.unavailable);
         job.preparing=true;
@@ -386,6 +393,11 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
         if(!plan.ordinary){
           practical.activityOnly=true;
           practical.activityCells=plan.cells;
+          if (plan.supportLock) for (const cfg of [settings,bondSettings]) {
+            const at = cfg.cells.findIndex(c => c?.kind === 'support');
+            if (at < 0) cfg.supportLock = plan.supportLock;
+            else cfg.cells = cfg.cells.map((c,i) => i === at ? plan.supportLock : c);
+          }
           job.activity=session;
           job.activityStop=stopAndSpeed(s).stopAfter;
         }
@@ -393,6 +405,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       if(practicalQuest)job.live={fieldKey,account:snapshot,legal,eligible,quest,restr,row,s,waves,priority};
       const input = { checkpointId,resume,compactStrategies:true, battleOptions, practical, runToken: job.runToken, account:snapshot, settings, locks, minutes: unlimited ? null : +minutes, unlimited, targetScope, targetTier, substitutes, restr, version: data.generatedAt };
       consumeAll?.();
+      // 不等对照榜算完。活动优先只排活动累计羁绊，不与单局羁绊混排。
+      if (!priority) ranks.start(job.runToken,{data,s,settings,quest,restr,account});
       await runLocal(input, c.signal, msg => {
         if (controller.current !== job || c.signal.aborted) return;
         if(msg.type==="fields")setFields(old=>({...old,[fieldKey]:{...old[fieldKey],groups:msg.groups,mechanics:msg.mechanics}}));
@@ -408,6 +422,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
           }
           update(o => ({ questWaves: { ...o.questWaves, [msg.key]: msg.waves } }));
           if (!s.questCandidates?.[quest.id]) settings.candidates = withQuestCandidates(s, { data, account, quest, questCategory, waves: msg.waves }).candidates;
+          if(msg.waves===1 && waves!==1)Object.assign(snapshot,candidateBattleAccount({data,account:battleAccount(account),s,quest}));
           return;
         }
         job.ready = true;
@@ -429,7 +444,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
         if (msg.result) {
           if(!received&&!resume)update({checkpointId,checkpointHistory:[...new Set([checkpointId,s.checkpointId,...(s.checkpointHistory??[])].filter(Boolean))]});
           received = true;
-          setRun({ profileName:account.profileName,account:snapshot,result: msg.result, settings: { ...s, bondAsOf:settings.bondAsOf, bondVersion:settings.bondVersion }, locks, imported: account.importedAt, targetTier, unlimited, minutes: +minutes,
+          setRun({ runToken:job.runToken,profileName:account.profileName,account:snapshot,result: msg.result, settings: { ...s, bondAsOf:settings.bondAsOf, bondVersion:settings.bondVersion }, locks, imported: account.importedAt, targetTier, unlimited, minutes: +minutes,
             searchSettings: settings, restr });
         }
         if (msg.type === 'done') setStatus(msg.result.substitutesCancelled ? '已停止替代助战复核，保留搜索结果' :
@@ -449,18 +464,18 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   }
 
   // 编队里锁定的礼装要填好突破和等级才能开算（SPEC 第 10 节 2026-12-11）
-  const ceProblem = cellsCEProblems(data, s.cells, { grandQuest: grand, grandId: grand ? activeGrand(s, quest) : null,
+  const ceProblem = cellsCEProblems(data, supportFields(s), { grandQuest: grand, grandId: grand ? activeGrand(s, quest) : null,
     supportSlots: grand && s.grandSupport2 ? 2 : 1, npcSupport: !!restr?.npcSupport })[0] ?? '';
   // 参考打法（普通多面本只填前排三人和礼装，用户 2026-12-11）：启用了、又有问题（例如人没填齐、礼装没填突破和等级）时不能开算。
   // 冠位战和单面本照旧用原来的编辑器，不在这里查
-  // 查的范围和开算时一样：助战位置（编队锁的助战格优先）、可借助战、这关参与的从者（账号里没有、填了配置的也算）
+  // 查的范围和开算时一样：助战位置（只有明确固定才锁格）、可借助战、这关参与的从者（账号里没有、填了配置的也算）
   const reference = s.referenceByQuest?.[fieldKey];
   const current=controller.current;
   const canPause=busy&&!!current?.live;
   const editing=canPause&&current.live.fieldKey===fieldKey&&practicalQuest;
   const cfg=editing?current.live:{account,quest,restr,s,row,waves,eligible,legal};
   const referenceProblem = referenceBlock({ multiWave: practicalQuest, reference,
-    check: r => referenceProblems(data, r, { account:cfg.account, quest:cfg.quest, restr:cfg.restr, cells:cfg.s.cells, supports:cfg.eligible,
+    check: r => referenceProblems(data, r, { account:cfg.account, quest:cfg.quest, restr:cfg.restr, cells:cfg.s.cells, supportLock:cfg.s.supportLock, supports:cfg.eligible,
       scope: cfg.row === 'front' ? 'front' : cfg.row === 'back' ? 'back' : 'global',
       participants: questParticipants({ data, account:cfg.account, s:cfg.s, quest:cfg.quest, waves:cfg.waves }) }) });
   const baseDisabled = (reading?'正在读取场地条件':'') || (!account?'请先在账号页选择日服资料或明确启用全图鉴':'') || optionError || (!quest ? '请先选择关卡' : ceProblem ? ceProblem :
@@ -478,6 +493,14 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
   const passed = recheckRun ? rechecksOf(recheckRun).filter(([, st]) => st.result?.ok && st.result.entry)
     .map(([key, st]) => ({ key, entry: st.result.entry, score: st.result.score ?? null })) : [];
   const shown = practicalRun?.board ? mergeRechecks(practicalRun, passed) : null;
+  const standaloneReady=!!(practicalRun?.standalone&&shown?.board.length);
+  useEffect(()=>{
+    if (!standaloneReady) return;
+    const {ctx}=practicalRun, settings=ctx.request.settings;
+    if (settings.bondVersion!==data.generatedAt) return;
+    const q=data.quests.find(q=>q.id===settings.questId);
+    if (q) ranks.start(recheckRun,{data,s:ctx.settings,settings,quest:q,restr:ctx.restr,account:ctx.account});
+  },[standaloneReady,recheckRun]);
   const linked = useLinked({ board: shown?.board, practicalRun, busy, paused, account, quest, s, data, update, settings:s,
     restr, runToken: recheckRun });
   const showLink = practicalQuest && (linked.available || ['90+', '90++'].includes(quest?.lv));
@@ -516,7 +539,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     <p class="small">{priority?'按完成活动目标所需的最少局数，优先提高全队累计羁绊。':s.mode === 'target' ? '优先提高' + (s.targetId ? name(data, s.targetId) : '指定己方从者') + '的羁绊，同分时比全队总和。' : '优先提高全队羁绊总和。'}</p>
 
     <div class="grp"><p class="grp-title">算什么</p>
-      {!practicalQuest && <Field label="目标榜单" help="按哪个榜判断什么时候算完。其他榜照样显示。“全部允许编队”包含所有站位。只想算助战在前排或后排，用下面的“助战位置”，或在编队里锁定助战格。">
+      {!practicalQuest && <Field label="目标榜单" help="按哪个榜判断什么时候算完。其他榜照样显示。“全部允许编队”包含所有站位。只想算助战在前排或后排，用“助战位置”选择。六格中的助战只有选了固定格才会锁位。">
         <select value={targetScope} onChange={e => update({ battleTargets: { ...s.battleTargets, [scope]: e.currentTarget.value } })}>
           {Object.entries(targets).map(([value, label]) => <option value={value}>{label}</option>)}
         </select></Field>}
@@ -533,11 +556,12 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
 
     <div class="grp"><p class="grp-title">参与的从者</p>
       <QuestCandidates data={data} s={s} update={update} quest={quest} account={account} waves={waves} />
+      {!practicalQuest&&<div class="small muted">单独配置和未持有从者按试算值出击，其他从者沿用原培养规则。试算不会修改账号。</div>}
       <RearRangeField data={data} s={s} update={update} quest={quest} restr={restr} account={account} />
     </div>
 
     <div class="grp"><p class="grp-title">助战</p>
-      <Field label="可借助战" help="从“账号已有角色”或“全角色”开始，可以再加、再去掉；也可以“只用我选的”（选一骑就固定借这骑）。名单里的每一骑不一定都能替换上场。冠位战按职阶分别保存。">
+      {friend?.id != null ? <p>已指定助战从者 · {name(data,friend.id)}。取消指定后恢复可借名单。</p> : <Field label="可借助战" help="从“账号已有角色”或“全角色”开始，可以再加、再去掉；也可以“只用我选的”（选一骑就固定借这骑）。名单里的每一骑不一定都能替换上场。冠位战按职阶分别保存。">
         <label><input type="radio" checked={range.base === 'own'} onChange={() => saveRoster({ base: 'own' })} /> 账号已有角色</label>{' '}
         <label><input type="radio" checked={range.base === 'all'} onChange={() => saveRoster({ base: 'all' })} /> 全角色</label>{' '}
         <label><input type="radio" checked={range.base === 'custom'} onChange={() => saveRoster({ base: 'custom' })} /> 只用我选的</label>{' '}
@@ -548,15 +572,15 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
               {range.remove.map(id => <button class="borrow" title="取消去掉" onClick={() => saveRoster({ remove: range.remove.filter(x => x !== id) })}>− {name(data, id)} ×</button>)}</>}
           <button onClick={() => setPicker(true)}>{range.base === 'custom' ? '选择可借名单' : '加入或去掉…'}</button>
           {(range.add.length > 0 || range.remove.length > 0 || ids.length > 0) && <button class="ghost" onClick={() => saveRoster(range.base === 'custom' ? { ids: [] } : { add: [], remove: [] })}>清空调整</button>}
-        </div></Field>
-      <Field label="助战位置" help="“前后排都算”：两种站位一起比，取羁绊高的。单面本还会分别证明助战在前排、在后排的榜。选前排或后排，就只算那一种站位。">
-        {fixedSlot >= 0 ? <span>已在编队锁定{slot(fixedSlot)}</span> : <select value={row} onChange={e => saveRoster({ row: e.currentTarget.value })}>
-          <option value="">前后排都算</option><option value="front">前排</option><option value="back">后排</option>
+        </div></Field>}
+      <Field label="助战位置" help="与编队上方的助战位置同步。选择两排时，程序比较合法的前排和后排。">
+        {fixedSlot >= 0 ? <span>已固定在{slot(fixedSlot)}，可在编队上方解除</span> : <select value={row} onChange={e => update({ supportPosition: e.currentTarget.value })}>
+          <option value="">前后排都算</option><option value="front">只在前排</option><option value="back">只在后排</option>
         </select>}</Field>
       {!practicalQuest && <Field label="替代助战" help="搜索后，用原队伍和原打法另试几骑助战，看换成谁也能过。只复核“无需培养”的榜首。额外耗时不算在时间上限里。">
         <label><input type="checkbox" checked={!!s.checkSupports} onChange={e => update({ checkSupports: e.currentTarget.checked })} /> 搜索后复核</label>
         {s.checkSupports && <label>每套最多另试 <input type="number" min="1" value={s.supportChecks ?? 5} onInput={e => update({ supportChecks: e.currentTarget.value })} /> 骑</label>}</Field>}
-      <BorrowSettings key={rosterKey} data={data} eligible={eligible} grand={grand} fixedCEs={s.cells[fixedSlot]?.ces} fixedStats={s.cells[fixedSlot]?.ceStats} eventId={questEvent(data, quest)}
+      <BorrowSettings key={rosterKey} data={data} eligible={eligible} grand={grand} fixedCEs={friend?.ces} fixedStats={friend?.ceStats} eventId={questEvent(data, quest)}
         multiWave={practicalQuest} profile={profile} save={v => update({ borrowProfiles: { ...s.borrowProfiles, [scope]: v } })} />
     </div>
 
@@ -634,13 +658,13 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     <Equipment data={data} account={account} s={s} update={update} disabled={busy} eventId={questEvent(data, quest)}/>
 
     {/* simple：普通多面本只填前排三人和礼装，新算法当作已知解、按它定羁绊下限（用户 2026-12-11）；冠位战和单面本照旧能填技能和出卡 */}
-    {priority?<p class="small muted">活动优先按全程累计羁绊排名，保留普通参考打法设置，本轮不使用它剪枝。</p>:<ReferenceEditor key={fieldKey} supports={cfg.eligible} data={{...data,servants:cfg.legal}} account={cfg.account} grand={quest?.kind==='grand'} original={cfg.s.cells}
+    {priority?<p class="small muted">活动优先按全程累计羁绊排名，保留普通参考打法设置，本轮不使用它剪枝。</p>:<ReferenceEditor key={fieldKey} eventId={questEvent(data,quest)} supports={cfg.eligible} data={{...data,servants:cfg.legal}} account={cfg.account} grand={quest?.kind==='grand'} original={cfg.s.cells}
       simple={practicalQuest} value={reference} disabled={busy&&(!editing||stopping||!current?.ready)}
       problem={practicalQuest?referenceProblem:undefined}
       live={editing?{...refState,apply:applyReference,reference:practicalRun?.ctx?.runToken===current.runToken?practicalRun.reference:null}:null}
       onChange={value=>{setRefState({});update(old=>({referenceByQuest:{...old.referenceByQuest,[fieldKey]:value}}));}}/>}
     {practicalQuest&&<button type="button" disabled={!quest||!account||(busy&&!practicalRun)} onClick={()=>openManual()}>简易战斗计算器</button>}
-    {manual&&<ManualEditor data={data} p={manual.p} source={manual.source} runLocal={runLocal} onClose={()=>setManual(null)}/>}
+    {manual&&<ManualEditor data={data} placed={manual.p.ctx.runToken===recheckRun?shown?.placed:null} p={manual.p} source={manual.source} runLocal={runLocal} onClose={()=>setManual(null)}/>}
     {showLink && <LinkedControls linked={linked} busy={busy} count={shown?.board.length ?? 0}
       edit={editActivity} show={()=>setBoardView('linked')}/>}
     <div class="run-row">
@@ -693,7 +717,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     <div hidden={panel !== 'battle'}>
     {/* 参考打法（未验证）单独一行放在榜上方；榜上只列比它高、验证过的结果（用户 2026-12-11） */}
     {practicalRun?.reference && <ReferenceLine data={data} reference={practicalRun.reference} />}
-    {shown && <PracticalBoard onManual={e=>openManual(e,practicalRun)} liveCodes={s.practicalCodes??{mode:"auto"}} updateCodes={practicalCodes=>update({practicalCodes})} data={data} p={{ ...practicalRun, board: shown.board }} busy={busy} onFavorite={onFavorite} />}
+    {shown && <PracticalBoard ranks={ranks.forRun(recheckRun)} onManual={e=>openManual(e,practicalRun)} liveCodes={s.practicalCodes??{mode:"auto"}} updateCodes={practicalCodes=>update({practicalCodes})} data={data} p={{ ...practicalRun, board: shown.board }} busy={busy} onFavorite={onFavorite} />}
     </div>
     <div hidden={combined && panel !== 'backup'}>
     {shown && practicalRun.backup && <PracticalBackup onManual={e=>openManual(e,practicalRun)} data={data} p={practicalRun} rows={shown.backup} extra={shown.extra} placed={shown.placed}
@@ -702,7 +726,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
     </div>
     {run && <>
       <p class="muted small">下面的结果用的是开始计算时的设置。改了条件请重新计算。</p>
-      <Boards onFavorite={onFavorite} data={data} run={run} busy={busy} stopping={stopping} stop={() => requestStop(controller.current)} />
+      <Boards ranks={ranks.forRun(run.runToken)} onFavorite={onFavorite} data={data} run={run} busy={busy} stopping={stopping} stop={() => requestStop(controller.current)} />
     </>}
     {bonusPicker && <Modal title="选择需要额外加成的从者" wide onClose={()=>setBonusPicker(false)}>
       <ServantList servants={legal} isSelected={id=>Object.hasOwn(bonusDraft,id)}
@@ -766,7 +790,7 @@ function MilestoneNotice({ result, busy, stopping, stop }) {
   </aside>, document.body);
 }
 
-export function Boards({ onFavorite,data, run, busy, stopping, stop }) {
+export function Boards({ ranks,onFavorite,data, run, busy, stopping, stop }) {
   const { result, locks, imported } = run;
   const p = result.preferred ?? {};
   const boards = [
@@ -936,6 +960,9 @@ export function Boards({ onFavorite,data, run, busy, stopping, stop }) {
         {imported && ' · 账号导入时间 ' + new Date(imported).toLocaleString('zh-CN')}</div>
       <div>可借助战 {locks.supportIds?.map(id => name(data, id)).join('、') ?? '全部合法助战'}{locks.supportRow && ' · 助战固定' + (locks.supportRow === 'front' ? '前排' : '后排')}</div>
       {locks.supportCEs?.map((ids, i) => ids && <div>助战{i ? '报酬位' : '普通位'}候选 {ids.map(id => ceLabel(data, id)).join('、')}</div>)}
+      {run.settings.supportLock?.ces?.slice(0,run.settings.grandSupport2 && result.quest.kind==='grand' ? 2 : 1).map((id,k) =>
+        id !== 'auto' && id !== undefined && <div>指定助战{k ? '报酬位' : '礼装'} · {ceLabel(data, id)}
+          {Number.isInteger(id) && ceStatsOf(run.settings.supportLock, k) ? ' · ' + ceStatsText(ceStatsOf(run.settings.supportLock, k)) : ''}</div>)}
       {run.settings.cells.some(Boolean) && <div>本次锁定 {run.settings.cells.map((c, i) => {
         if (!c) return null;
         // 锁定的礼装带上填的突破和等级，例如“黑杯 · 满破 · Lv.100”
@@ -1020,8 +1047,9 @@ export function Boards({ onFavorite,data, run, busy, stopping, stop }) {
       {attached.map((e,i)=><Plan {...extraProps} key={'side'+i} e={e} index={i} archived attached/>)}
     </details>}
     {placed.above.length > 0 && <ExtraPlans key={chosen[0] + tier + 'above'} title="比第 1 名羁绊还高、但没占名次的" list={placed.above} {...extraProps} />}
+    <RankNote ranks={ranks}/>
     {current.results.map((e, i) => <Fragment key={chosen[0] + tier + e.key}>
-      <Plan run={run} busy={busy} onFavorite={onFavorite} key={chosen[0] + tier + e.key} data={data} e={e} index={i} params={params}
+      <Plan ranks={ranks} run={run} busy={busy} onFavorite={onFavorite} key={chosen[0] + tier + e.key} data={data} e={e} index={i} params={params}
         bound={current.rankBounds[i]} autoBusy={autoBusy} queued={autoBusy && auto.list.indexOf(e) > auto.at} />
       {placed.between[i].length > 0 && <ExtraPlans key={chosen[0] + tier + 'gap' + i}
         title={i + 1 < current.results.length ? '第 ' + (i + 1) + ' 名和第 ' + (i + 2) + ' 名之间' : '第 ' + (i + 1) + ' 名之后（羁绊不低于第 ' + (i + 1) + ' 名）'}
@@ -1075,12 +1103,13 @@ const practicalPlanRun = (p) => ({ ...p.ctx, result: { quest: p.quest, rearCatal
 
 // 新实战计算的羁绊榜（SPEC 第 10 节 2026-12-10）：每一条用原来的结果区（Plan）显示，队伍、打法、培养、羁绊明细都和原来一样。
 // 手动核验通过、羁绊够高的已经并进 p.board（practical-options.jsx 的 mergeRechecks）。
-function PracticalBoard({ onManual,data, p, busy, onFavorite, liveCodes, updateCodes }) {
+function PracticalBoard({ ranks,onManual,data, p, busy, onFavorite, liveCodes, updateCodes }) {
   const run = practicalPlanRun(p);
   return <div class="battle-output">
     <h3>羁绊榜（前 {p.boardSize} 名）{busy ? ' · 计算中，名次会更新' : ''}</h3>
     <p class="muted small">下面的结果用的是开始计算时的设置。改了条件请重新计算。</p>
-    {p.board.length ? p.board.map((e, i) => <Plan onManual={onManual} liveCodes={liveCodes} updateCodes={updateCodes} key={e.key} run={run} busy={busy} onFavorite={onFavorite} data={data} e={e} index={i}
+    <RankNote ranks={ranks}/>
+    {p.board.length ? p.board.map((e, i) => <Plan ranks={ranks} onManual={onManual} liveCodes={liveCodes} updateCodes={updateCodes} key={e.key} run={run} busy={busy} onFavorite={onFavorite} data={data} e={e} index={i}
       params={p.quest?.battleOptions} />) : <p class="muted">还没有通过发牌核对的编成</p>}
   </div>;
 }
@@ -1088,7 +1117,7 @@ function PracticalBoard({ onManual,data, p, busy, onFavorite, liveCodes, updateC
 // 一条实战结果（SPEC 第 10 节 2026-12-07 的改版）：头部一行看名次、羁绊和状态；
 // 下面依次是队伍、打法、培养；羁绊明细、助战配置和战斗记录收在最后。
 // label、open：备选榜里手动核验通过的结果卡用，换掉头部的名次写法、默认展开
-function Plan({onManual,liveCodes,updateCodes,data,e:best,index,params,run,busy,onFavorite,archived=false,bound,queued=false,autoBusy=false,attached=false,label=null,open=null}){
+function Plan({ranks,onManual,liveCodes,updateCodes,data,e:best,index,params,run,busy,onFavorite,archived=false,bound,queued=false,autoBusy=false,attached=false,label=null,open=null}){
   const [pick,setPick]=useState(0);
   const choices=[best,...(best.alternatives??[])];
   const e=choices[pick]??best;
@@ -1110,7 +1139,9 @@ function Plan({onManual,liveCodes,updateCodes,data,e:best,index,params,run,busy,
       <span class="plan-rank">{label ?? (attached ? '任务 '+(index+1) : archived ? '其他方案 '+(index+1) : '第 '+(index+1)+' 名')}</span>
       <span class="plan-bond">{number(best.bond)}</span>
       <span class="small muted">羁绊{best.totalBond != null && ' · 全队 ' + number(best.totalBond)}</span>
-      {best.manualCheck && <span class="chip ok">手动核验通过</span>}
+      <RankChip ranks={ranks} entry={best}/>
+      {e.manualCheck && <span class="chip ok">手动核验通过</span>}
+      {e.manualExceptions?.length>0&&<span class="chip warn-chip">本条按手填配置</span>}
       {e.fromReference && <span class="chip info">我的参考打法</span>}
       {proven && <span class="chip ok">{proven}</span>}
       {e.lowestTier==='current' ? <span class="chip ok">无需培养</span> : codesOnly ? <span class="chip ok">无需培养，只需调整纹章</span> : <span class="chip warn-chip">需要培养</span>}
@@ -1120,6 +1151,8 @@ function Plan({onManual,liveCodes,updateCodes,data,e:best,index,params,run,busy,
       {e.verification.playbook&&<span class="chip info">已有审核结果</span>}
       {chip && <span class={'chip '+chip.cls}>{chip.text}</span>}
     </summary>
+    {e.manualExceptions?.length>0&&<details class="fold"><summary>已确认的手动调整（仅本条）</summary>
+      <ul>{e.manualExceptions.map(text=><li key={text}>{text}</li>)}</ul></details>}
     {choices.length>1&&<Field label="已验证配置" help="同一套队伍还有别的魔术礼装或配置也验证通过，可以切换查看。">
       <select value={pick} onChange={x=>{setPick(+x.currentTarget.value)}}>
         {choices.map((v,j)=><option value={j}>{j?'替代 '+j:'组内最佳'} · {v.bond} · {mcName(data,v.mysticCode)||'无礼装'}</option>)}

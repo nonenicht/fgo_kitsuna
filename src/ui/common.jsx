@@ -160,7 +160,7 @@ function Chips({ options, value, onChange }) {
 //   isSelected(id) / onToggle(id)   多选
 //   onPick(id)                      单选（点击即选）
 //   extra(sv)                       每行右侧附加控件
-export function ServantList({ servants, isSelected, onToggle, onPick, extra, initialSort = 'no', focusSearch = false, selectedForms, freeSupport = false }) {
+export function ServantList({ servants, isSelected, isDisabled, onToggle, onPick, extra, initialSort = 'no', focusSearch = false, selectedForms, freeSupport = false }) {
   const search = useRef(null);
   const composing = useRef(false);
   useEffect(() => { if (focusSearch) search.current?.focus(); }, [focusSearch]);
@@ -215,7 +215,7 @@ export function ServantList({ servants, isSelected, onToggle, onPick, extra, ini
         {list.map((s) => (
           <div class={'svt-row' + (isSelected?.(s.id) ? ' sel' : '') + (onPick ? ' clickable' : '')} key={s.id}
             onClick={onPick ? () => onPick(s.id) : undefined}>
-            {onToggle && <input type="checkbox" checked={isSelected(s.id)} onClick={(e) => e.stopPropagation()} onChange={() => onToggle(s.id)} aria-label="选择" />}
+            {onToggle && <input type="checkbox" disabled={isDisabled?.(s.id)} checked={isSelected(s.id)} onClick={(e) => e.stopPropagation()} onChange={() => onToggle(s.id)} aria-label="选择" />}
             <Face sv={s} size={36} />
             <span class="no">No.{s.no}</span>
             <span class="name"><b>{svtName(s)}</b><small>{s.jp}</small></span>
@@ -249,7 +249,7 @@ const CE_PAGE = 100;
 const CE_FILTERS = [['all', '全部'], ['bond', '羁绊礼装'], ['r5', '★5'], ['r4', '★4'], ['r3', '★3 及以下']];
 const isExpCard = (c) => /EXP(カード|卡)/.test(c.jp ?? '') || /EXP(カード|卡)/.test(c.cn ?? '');
 function ceMatch(c, words) {
-  const names = [c.cn, c.jp, String(c.no)].filter(Boolean).map((x) => x.toLowerCase());
+  const names = [c.cn, c.jp, String(c.no), String(c.id)].filter(Boolean).map((x) => x.toLowerCase());
   let score = 2;
   for (const w of words) {
     if (names.some((x) => x.includes(w))) continue;
@@ -262,7 +262,19 @@ function ceMatch(c, words) {
 /** 这个关卡所属活动的编号（没有就是 null） */
 export const questEvent = (data, quest) => (quest ? data.wars?.[quest.w]?.ev ?? null : null);
 export const eventBonus = (c, eventId) => eventId != null && !!c.ev?.includes(eventId);
-export function CEPickerModal({ data, title, allowAuto = true, allowNone = true, owned = null, eventId = null, onPick, onClose }) {
+// 两处手填入口共用图鉴。候选和已选礼装使用相同的悬停卡面。
+export function CEChoice({data,id,owned,eventId,title,auto='自动选礼装',onPick}){
+  const [open,setOpen]=useState(false);
+  const ce=Number.isInteger(id)&&data.ces.find(c=>c.id===id);
+  return <>
+    <button type="button" aria-label={title} onClick={()=>setOpen(true)}>
+      {ce?<CEName ce={ce}/>:id===null?'不带礼装':Number.isInteger(id)?'#'+id:auto} ▾
+    </button>
+    {open&&<CEPickerModal data={data} title={title} autoLabel={auto} owned={owned} eventId={eventId}
+      onPick={onPick} onClose={()=>setOpen(false)}/>}
+  </>;
+}
+export function CEPickerModal({ data, title, allowAuto = true, allowNone = true, autoLabel='交给程序选', owned = null, eventId = null, onPick, onClose }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all');
   const bonusCount = useMemo(() => (eventId == null ? 0 : data.ces.filter((c) => eventBonus(c, eventId)).length), [data, eventId]);
@@ -280,7 +292,7 @@ export function CEPickerModal({ data, title, allowAuto = true, allowNone = true,
   return (
     <Modal title={title} onClose={onClose} wide>
       <div class="row gap wrap">
-        {allowAuto && <button onClick={() => pick('auto')}>交给程序选</button>}
+        {allowAuto && <button type="button" onClick={() => pick('auto')}>{autoLabel}</button>}
         {allowNone && <button onClick={() => pick(null)}>不带礼装</button>}
         <input type="search" placeholder="礼装名（中文或日文）或图鉴号，空格分开多个词" value={q} style={{ flex: 1, minWidth: '240px' }}
           onInput={(e) => { setQ(e.currentTarget.value); setPages(1); }} />

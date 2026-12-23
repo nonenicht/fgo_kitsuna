@@ -48,12 +48,13 @@ class GameDataLoader {
   GameData loadFromDir(String dir) {
     String path(String name) => '$dir${Platform.pathSeparator}$name';
     final versionJson = jsonDecode(File(path('version.json')).readAsStringSync()) as Map<String, dynamic>;
+    final decoder = utf8.decoder.fuse(json.decoder);
     final files = (versionJson['files'] as Map).values.cast<Map>();
     final Map<String, dynamic> gameJson = {};
     for (final fv in files) {
       final String key0 = fv['key'];
       final String filename = fv['filename'];
-      dynamic fileJson = jsonDecode(File(path(filename)).readAsStringSync());
+      dynamic fileJson = decoder.convert(File(path(filename)).readAsBytesSync());
       dynamic Function(dynamic)? l2mFn;
       if (key0 == 'questPhases') {
         l2mFn = (e) => (e['id'] * 100 + e['phase']).toString();

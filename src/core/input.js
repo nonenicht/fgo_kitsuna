@@ -1,4 +1,5 @@
 // 把界面上的设置 + 数据组装成优化器的输入（见 optimizer.js 顶部说明）。
+import { isSupport, supportOf } from './support.js';
 import { ceEffect, formCost } from './bond.js';
 import { restrAllows, phaseOf } from './quest.js';
 import { resolveEventBond } from './campaign-bond.js';
@@ -38,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   grands2: {},           // EX Ⅰ / EX Ⅱ 的第二骑冠位从者（和第一骑不同职阶）：{ 冠位职阶键: 从者 id }
   grandUse: {},          // EX 有两骑时，这次用哪骑（有报酬提升位的那骑）：{ 冠位职阶键: 从者 id }
   supportMode: 'all',    // 'all' 选项 A：所有羁绊礼装 | 'list' 选项 B：只用勾选的
+  supportLock: null,      // 只锁助战身份、礼装或前后排时不占某一格。指定格子时沿用 cells
   friendCEs: [],         // 选项 B 的礼装 id
   grandSupport2: true,   // 冠位战里助战是冠位从者（两张礼装）
   cells: [null, null, null, null, null, null],
@@ -102,9 +104,16 @@ export function buildInput(data, s, restr = null) {
   const cellsIn = (s.cells ?? []).slice(0, 6);
   while (cellsIn.length < 6) cellsIn.push(null);
   const errors = [];
+  const friend = supportOf(s);
+  const pin = s.supportLock;
+  const wantRow = pin?.row;
+  if (wantRow && !['front','back'].includes(wantRow)) return { error: '请重新选择助战位置' };
+  if (friend?.id != null && (!svById.has(friend.id) || !svtAllowed(q, svById.get(friend.id), restr)))
+    return { error: '指定的助战从者不能编入这个关卡，请重新选择' };
+  const friendCell = c => ({ kind: 'support', ...(c.id != null && { id: c.id }), ces: [norm(c.ces?.[0]), norm(c.ces?.[1])] });
   const cells = cellsIn.map((c, i) => {
     if (!c) return null;
-    if (c.kind === 'support') return { kind: 'support', ces: [norm(c.ces?.[0]), norm(c.ces?.[1])] };
+    if (isSupport(c)) return friendCell(c);
     // 己方从者由程序选、礼装指定（SPEC 第 10 节 2026-12-07）。礼装交给程序选时就和留空一样
     if (c.kind === 'ownAny') {
       const ce = norm(c.ces?.[0]);
@@ -122,6 +131,8 @@ export function buildInput(data, s, restr = null) {
 
   // 关卡编成限制（白纸化地球、冠位战以外的关卡）：先满足这些规矩，再在剩下的空间里算羁绊
   const R = q.kind ? null : restr;
+  // 助战身份已确定时，禁重复关卡的己方池、必选和锁格统一排除该身份。
+  const reserved = R?.uniqueSvtOnly ? friend?.id : null;
   const notes = []; // 程序按规矩替用户做的安排，显示在结果上方
   const nameOf = (sv) => sv.mc ?? sv.cn ?? sv.jp;
   if (R?.supportOnly) return { error: '这个关卡只能由助战出击，己方从者不能编入，没有可以配队的地方' };
@@ -132,7 +143,7 @@ export function buildInput(data, s, restr = null) {
     const at = cells.findIndex((c) => c?.kind === 'own' && match(svById.get(c.id)));
     if (at >= 3) return { error: `这个关卡要求 ${label} 首发（前排），请把它放到前排` };
     if (at >= 0) continue;
-    const mine = data.servants.find((sv) => match(sv) && isOwnedSvt(s, sv.id) && svtAllowed(q, sv, restr));
+    const mine = data.servants.find((sv) => match(sv) && sv.id !== reserved && isOwnedSvt(s, sv.id) && svtAllowed(q, sv, restr));
     const slot = [0, 1, 2].find((i) => !cells[i]);
     if (slot == null) return { error: `这个关卡要求 ${label} 首发，但前排没有空位` };
     if (mine) {
@@ -146,6 +157,8 @@ export function buildInput(data, s, restr = null) {
       return { error: `这个关卡要求 ${label} 首发，但你没有持有这骑从者` };
     }
   }
+  if (wantRow && R?.supportRow && wantRow !== R.supportRow)
+    return { error: '这个关卡要求助战在' + (R.supportRow === 'front' ? '前' : '后') + '排，与助战位置设置冲突' };
   if (R?.supportRow === 'front' && cells.some((c, i) => c?.kind === 'support' && i >= 3)) return { error: '这个关卡要求助战在前排，请把助战位移到前排' };
   if (R?.supportRow === 'back' && cells.some((c, i) => c?.kind === 'support' && i < 3)) return { error: '这个关卡要求助战在后排，请把助战位移到后排' };
   if (R?.npcSupport) {
@@ -206,7 +219,10 @@ export function buildInput(data, s, restr = null) {
       ...(eventSelf && {eventSelf}), ...(rate?.party && {eventParty: rate.party}),
       formIdxMap: fi != null && sv.forms[fi] ? [fi] : sv.forms.map((_, i) => i) };
   };
+  if (reserved != null && (lockedIds.has(reserved) || forced.includes(reserved)))
+    return { error: '关卡不允许己方和助战重复编入同一位从者' };
   for (const sv of data.servants) {
+    if (sv.id === reserved) continue;
     const isFixed = lockedIds.has(sv.id) || forced.includes(sv.id);
     if (isFixed) { addSvt(sv); continue; }
     if (!isOwnedSvt(s, sv.id)) continue;
@@ -240,7 +256,18 @@ export function buildInput(data, s, restr = null) {
     if (!withCE(c)) continue;
     for (const x of c.ces) if (x != null && x !== 'auto' && !(x in ceCost)) { ceCost[x] = ceById.get(x)?.cost ?? 0; ceEff[x] = null; }
   }
-  const supCell = cells.find((c) => c?.kind === 'support');
+  const supportSlots = grandQuest && s.grandSupport2 ? 2 : 1;
+  const supportPick = pin && !cells.some(isSupport) && !R?.npcSupport ? friendCell(pin) : null;
+  const supCell = cells.find(isSupport) ?? supportPick;
+  const supPinnedEffects = {};
+  for (let k = 0; k < supportSlots; k++) {
+    const id = supCell?.ces[k];
+    if (id == null || id === 'auto') continue;
+    const ce = ceById.get(id);
+    if (!ce) return { error: '指定的助战礼装已不在数据中，请重新选择' };
+    // 同名礼装在另一个冠位格仍能满破，不能改整张效果表。
+    if (friend?.ceStats?.[k]?.limitCount < 4) supPinnedEffects[k] = ceEffect(ce, false, true);
+  }
   const supIds = s.supportMode === 'list' ? s.friendCEs : data.ces.filter((c) => c.bond).map((c) => c.id);
   const supAuto = [];
   for (const id of new Set([...supIds, ...(supCell?.ces ?? []).filter((x) => x != null && x !== 'auto')])) {
@@ -254,9 +281,10 @@ export function buildInput(data, s, restr = null) {
     base: bond, grandQuest, grandId, costLimit: s.costLimit,
     mode: s.mode, targetId: s.mode === 'target' ? s.targetId : null, topN: s.topN,
     servants, ceCost, ceEff, supEff, cells,
-    supportSlots: grandQuest && s.grandSupport2 ? 2 : 1,
+    supportSlots, ...(supportPick && { supportPick }),
+    ...(Object.keys(supPinnedEffects).length && {supPinnedEffects}),
     ownAuto, supAuto, pool, forced,
-    maxOwn: R?.maxOwn, supportRow: R?.supportRow,
+    maxOwn: R?.maxOwn, supportRow: R?.supportRow || wantRow || undefined,
   };
   return { inp, quest: q, bond, phase, notes };
 }

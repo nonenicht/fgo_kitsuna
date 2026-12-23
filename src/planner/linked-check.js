@@ -1,6 +1,7 @@
 // 活动联动只复用本轮、本条战斗记录的证书。队员、敌方版本、形态、技能和阈值都随这一条冻结。
 import {assertOrder,moveEquipment,signature,identityOrder} from '../solver/cePlacement.js';
 import {attackRoles,attackWeight,bestFrontOrder} from '../solver/frontCe.js';
+import { linkedLocks } from './linked-locks.js';
 import { ceLevelCap } from '../solver/ceStats.js';
 import { verified, fixedPlan, hintPlanOf, isCandidate } from '../solver/proofPlan.js';
 import { changedNpPlans } from '../solver/npChanges.js';
@@ -28,11 +29,14 @@ export function linkedWin(e,q){
 export function permutations(ctx,o,catalog,team=[],roles=null,verifiedFronts=null){
   const cells=o.layout.cells;
   if(cells.length!==6)throw Error('活动编成不是六格');
+  ctx=linkedLocks(ctx,cells);
   const ce=cells.map((c,i)=>{
     const id=c?.ces?.[0];
     if(!id)return null;
     const b=c.ceBuilds?.[0]??{};
-    const lock=ctx.cells?.[i],stat=ctx.fixedStats?ctx.fixedStats[i]:lock?.ces?.[0]===id?lock.ceStats?.[0]:null;
+    const lock=ctx.cells?.[i]??(c.kind==='support'?ctx.settings?.supportLock:null);
+    const stat=c.kind==='support'&&ctx.supportStats?ctx.supportStats:
+      ctx.fixedStats?ctx.fixedStats[i]:lock?.ces?.[0]===id?lock.ceStats?.[0]:null;
     const original=team[i]?.ce?.id===id?team[i].ce:null;
     const limitBreak=b.limitBreak??(b.limitCount==null?original?.limitBreak??true:b.limitCount>=4);
     const cap=ceLevelCap(ctx.data,id,stat?.limitCount??b.limitCount??(limitBreak?4:0));
@@ -84,6 +88,7 @@ export function permutations(ctx,o,catalog,team=[],roles=null,verifiedFronts=nul
 }
 function reordered(o,v,cert,ctx){
   const orig=o.layout.cells;
+  ctx=linkedLocks(ctx,orig);
   const cells=orig.map((c,i)=>{
     if(!c)return c;
     const src=orig[v.order[i]],eq=v.ce[i];

@@ -2,6 +2,7 @@
 // 请求排队，谁空闲谁算。一个引擎实测占 270–310 MB 内存（SPEC 第 10 节 2026-12-09），K 默认 2。
 import { workerClock } from './requestTiming.js';
 import { spawn } from 'node:child_process';
+import { setPriority, constants as osConstants } from 'node:os';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -24,6 +25,9 @@ export class EnginePool {
     for (let k = 0; k < count; k++) {
       // prefix：放在 --serve 前面的参数（测试用 node 跑假引擎时给脚本路径）
       const proc = spawn(this.o.exe, [...(this.o.prefix ?? []), '--serve', this.o.dataDir, this.o.cacheDir], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      if(this.o.background&&proc.pid){
+        try{setPriority(proc.pid,osConstants.priority.PRIORITY_BELOW_NORMAL)}catch{} // 不支持时仍照原队列计算
+      }
       const w = { proc, ready:false, busy: null, pending: new Map() };
       const lines = createInterface({ input: proc.stdout });
       let resolveReady;
@@ -140,11 +144,13 @@ export class EnginePool {
    * 等它手上这个请求做完再关。要关的不再接新请求，它退出也不算引擎出错。至少留 1 个。
    * 返回它真正退出时兑现的 Promise（true）；只剩 1 个时不关，返回 false。
    */
-  retire() {
+  retire({newest=false}={}) {
     const live = this.workers.filter((w) => !w.retiring);
     if (live.length <= 1) return Promise.resolve(false);
+    if(newest)live.reverse();
     const w = live.find((x) => !x.busy) ?? live.at(-1);
     w.retiring = true;
+    if(newest&&!w.ready)w.endReady?.(Object.assign(new Error('已释放待机引擎'),{cancelled:true}));
     const gone = new Promise((resolve) => w.proc.once('exit', () => resolve(true)));
     if (!w.busy) this.#close(w);
     return gone;

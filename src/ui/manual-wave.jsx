@@ -2,7 +2,7 @@ import {useState} from 'preact/hooks';
 import {CARD_TYPES,NpIcon,SkillIcon,SvtIcon} from './icons.jsx';
 
 const slots=[0,1,2];
-const who=(sv,i)=>sv?.cn||sv?.jp||(i+1)+' 号位';
+const who=(sv,i)=>sv?.cn||sv?.mc||sv?.jp||(i+1)+' 号位';
 function Enemy({label,value,set}){
   return <label>{label} <select value={value} onChange={e=>set(+e.currentTarget.value)}>
     {[0,1,2,3,4,5].map(i=><option key={i} value={i}>敌 {i+1}</option>)}</select></label>;
@@ -31,7 +31,7 @@ export function pickManualCard(w,slot,value){
     pinLockedColors:specified&&(value>0||w.pinLockedColors!==false),
     autoLocked:!!(plain.length&&value<0&&w.autoLocked)};
 }
-export function WavePicker({w,index,team,mc,set,failure}){
+export function WavePicker({w,index,team,mc,set,failure,unavailable=[]}){
   const [slot,setSlot]=useState(0);
   const outfits=mc?.skills;
   const skillNo=(i,j)=>i===3?outfits?.[j]:team[i]?.si?.[j];
@@ -47,9 +47,9 @@ export function WavePicker({w,index,team,mc,set,failure}){
     <h4>点技能，按顺序施放</h4>
     <div class="manual-palette">{[0,1,2,3].map(i=><div key={i} class="manual-kit">
       <div class="manual-owner">{i===3?<span class="mc-tag">御主</span>:<SvtIcon sv={team[i]} size={32}/>}<strong>{ownerName(i)}</strong></div>
-      <div class="row gap">{slots.map(j=><button type="button" key={j} disabled={i===3?!mc:!team[i]} aria-label={ownerName(i)+' 技能 '+(j+1)}
-        title={ownerName(i)+' 技能 '+(j+1)} onClick={()=>add(i,j)}>
-        <SkillIcon no={skillNo(i,j)} label={'技能 '+(j+1)} size={30}/><small>{j+1}</small>
+      <div class="row gap">{slots.map(j=><button type="button" key={j} disabled={i===3?!mc:!team[i]||!!unavailable[i]?.[j]} aria-label={ownerName(i)+' 技能 '+(j+1)}
+        title={unavailable[i]?.[j]||ownerName(i)+' 技能 '+(j+1)} onClick={()=>add(i,j)}>
+        <SkillIcon no={skillNo(i,j)} label={'技能 '+(j+1)} size={30}/><small>{j+1}{unavailable[i]?.[j]?' 未解锁':''}</small>
       </button>)}</div>
     </div>)}</div>
     <ol class="manual-sequence">{w.skills.map((a,j)=>{
@@ -63,7 +63,7 @@ export function WavePicker({w,index,team,mc,set,failure}){
       return <li key={j}><div class="row gap wrap"><span class="manual-owner">
         {i!==3?<SvtIcon sv={team[i]} size={26}/>:<span class="mc-tag">御主</span>}
         <SkillIcon no={skillNo(i,k)} label={ownerName(i)+' 技能 '+(k+1)} size={26}/>
-        {ownerName(i)} · {k+1} 技能</span><span>目标</span>
+        {ownerName(i)} · {k+1} 技能</span>{unavailable[i]?.[k]&&<span class="warn">{unavailable[i][k]}</span>}<span>目标</span>
         {slots.map(t=><button type="button" key={t} disabled={!team[t]} aria-pressed={a.target===t}
           aria-label={'第 '+(j+1)+' 步目标 '+who(team[t],t)} title={who(team[t],t)}
           onClick={()=>set({skills:w.skills.map((m,n)=>n===j?{...m,target:t}:m)})}>

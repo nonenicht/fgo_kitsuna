@@ -1,7 +1,8 @@
 // 新实战计算（普通多面本）的设置：参与的从者、己方计算基准、助战范围、御主礼装、停止条件和速度（SPEC 第 10 节 2026-12-10）。
 // 只是读写设置和换算，页面和本机计算服务共用。
 import { participants, normalizeRules, normalizeConfig } from './servantTiers.js';
-import { isOwnedSvt, svtAllowed } from '../core/input.js';
+import { isOwnedSvt, svtAllowed, eventChoicesFor } from '../core/input.js';
+import { resolveEventBond } from '../core/campaign-bond.js';
 
 /** 开算时发现的面数记在 s.questWaves 里的键：关卡/阶段/敌方版本（和计算页的 fieldKey 一样） */
 export const waveKey = (questId, phase, enemyHash) => `${questId}/${phase}/${enemyHash || 'default'}`;
@@ -32,17 +33,39 @@ export function defaultCandidates(quest, waves = null) {
 export function questCandidates(s, quest, waves = null) {
   const saved = s.questCandidates?.[quest?.id];
   if (saved?.mode === 'custom' && Array.isArray(saved.ids)) return { mode: 'custom', ids: [...new Set(saved.ids)] };
-  if (saved?.mode === 'tiers' && Array.isArray(saved.tiers)) return { mode: 'tiers', tiers: [0, 1, 2].map((i) => !!saved.tiers[i]) };
+  if (saved?.mode === 'tiers' && Array.isArray(saved.tiers)) return { mode: 'tiers', tiers: [0, 1, 2].map((i) => !!saved.tiers[i]),
+    ...(saved.event && { event:true, eventExclude:Array.isArray(saved.eventExclude) ? saved.eventExclude : [] }) };
   return { mode: 'tiers', tiers: defaultCandidates(quest, waves).tiers };
+}
+
+// 与羁绊结算共用活动、同期加成、商店解锁和再临条件。只加伤害的从者不在这里。
+export function bonusCandidates(data, quest, s) {
+  if (!quest) return [];
+  const {rates} = resolveEventBond(data, quest, s);
+  if (!rates) return [];
+  const shop = new Set(eventChoicesFor(data,quest,s)[data.wars?.[quest.w]?.ev]);
+  return data.servants.filter(sv => {
+    const r = rates[sv.id];
+    if (!r) return false;
+    if (r.party > 0 || (!r.limits && r.self > 0) || (r.shop > 0 && shop.has(sv.id))) return true;
+    const parts = r.limits ? [r] : r.additional ?? [];
+    const fixed = s.cells?.find(c => c?.kind === 'own' && c.id === sv.id)?.form ?? s.forms?.[sv.id];
+    const look = s.battleForms?.['o'+sv.id];
+    return parts.some(p=>p.self>0 && (look == null || p.limits?.includes(look)) &&
+      (fixed==null || sv.forms?.[fixed]?.appearances?.some(a=>p.limits?.includes(a.lc))));
+  }).map(sv => sv.id);
 }
 
 /** 参与计算的从者 id（含账号里没有、手动加的） */
 export function questParticipants({ data, account, s, quest, waves = null }) {
   const c = questCandidates(s, quest, waves);
-  return participants({
+  const ids = participants({
     servants: data.servants, owned: (id) => !!account?.servants?.[id], tdLvOf: (id) => account?.servants?.[id]?.tdLv,
     rules: s.tierRules, manual: s.tierManual, use: c.tiers, candidates: c.mode === 'custom' ? c.ids : null,
   });
+  if (!c.event) return ids;
+  const omit = new Set(c.eventExclude);
+  return [...new Set([...ids, ...bonusCandidates(data,quest,s).filter(id=>!omit.has(id))])];
 }
 
 // 己方计算基准 = 培养面板（用户 2026-12-10 同意合并）：勾上的项按上限算，账号更高就用账号的，不降级；不勾就按账号。
@@ -61,18 +84,59 @@ function limitsOf(s) {
 }
 const hi = (limit, have) => (limit == null ? have : Number.isFinite(have) ? Math.max(limit, have) : limit);
 
+// 单面本和冠位战使用本轮独立的从者配置，只调整明确加入的未持有者及用户逐人指定的配置。
+// 保留实际账号和助战，锁住逐人填写的项目，防止统一培养再次覆盖。
+export function candidateBattleAccount({data,account,s,quest}) {
+  const people=questParticipants({data,account,s,quest,waves:1});
+  const ids=new Set(people.filter(id=>!account.servants?.[id]||s.benchOverrides?.[id]));
+  if(!ids.size)return account;
+  const servants={...account.servants}, locks={...account.training?.locks}, simulated=[];
+  for(const sv of data.servants){
+    const id=sv.id;
+    if(!ids.has(id))continue;
+    const have=account.servants[id];
+    const b=benchBuild({s,sv,id,have,isGrand:account.grands?.some(g=>g.svtId===id)});
+    servants[id]={svtId:id,hpFou:0,commandCodes:Array(5).fill(null),...have,...b};
+    locks[id]=[...new Set([...(locks[id]??[]),'lv','atkFou','skillLvs','appendLvs','cardStrengthens'])];
+    simulated.push(id);
+  }
+  return {...account,servants,training:{...account.training,locks},simulated};
+}
+
+// 游戏数据的自然等级优先。老数据包没有该字段，按原有星级表兼容。
+export const naturalLevels = Object.freeze([65,60,65,70,80,90]);
+export function naturalLevel(sv) {
+  return +sv?.lvMax > 0 ? Math.min(120,Math.round(sv.lvMax)) : naturalLevels[sv?.r] ?? 90;
+}
+const capped = (v, max, d) => v != null && v!=='' && Number.isFinite(+v) ? Math.min(max, Math.max(1, Math.round(+v))) : d;
+export function benchTargets(s, sv, limits=limitsOf(s)) {
+  const t = s.training ?? {}, r = sv?.r;
+  const lv = t.levelMode==='natural' ? naturalLevel(sv) : t.levelMode==='rarity'
+    ? capped(t.levelByRarity?.[r],120,naturalLevel(sv)) : limits.lv;
+  const tdLv = t.npMode==='rarity' ? capped(t.npByRarity?.[r],5,5) : benchExtra(s).tdLv;
+  return {lv,tdLv};
+}
+// 未持有从者没有账号下限。没勾选的项目使用这里的显示值，确认为“跟随”时不落死数值。
+export function candidateDefault(s,sv) {
+  const l=limitsOf(s), {lv,tdLv}=benchTargets(s,sv,l);
+  return normalizeConfig({lv:lv??naturalLevel(sv),tdLv:tdLv??5,limitCount:4,
+    skillLvs:Array.from({length:3},(_,i)=>l.skillLvs?.[i]??10),
+    appendLvs:Array.from({length:5},(_,i)=>l.appendLvs?.[i]??0),
+    atkFou:l.atkFou??1000,cardStrengthens:[l.cardStrengthens??0]});
+}
+
 /**
  * 一位己方从者计算用的练度（引擎的从者格式）。have：账号里的现有值；isGrand：账号里是不是冠位从者。
  * 账号里没有的（have 为 null）用 configs 里的配置。
  */
-export function benchBuild({ s, id, have, isGrand = false }) {
+export function benchBuild({ s, id, sv, have, isGrand = false }) {
   const over = s.benchOverrides?.[id];
-  if (!have) return normalizeConfig({ ...s.tierConfigs?.[id], ...over });
-  const L = limitsOf(s), X = benchExtra(s);
+  if (!have) return normalizeConfig({ ...candidateDefault(s,sv), ...s.tierConfigs?.[id], ...over });
+  const L = limitsOf(s), X = benchTargets(s,sv,L);
   const slots = (key, n) => Array.from({ length: n }, (_, i) => hi(L[key]?.[i] ?? null, have[key]?.[i]));
   const out = {
     ...have,
-    lv: hi(L.lv, have.lv), tdLv: hi(X.tdLv, have.tdLv), skillLvs: slots('skillLvs', 3), appendLvs: slots('appendLvs', 5),
+    lv: hi(X.lv, have.lv), tdLv: hi(X.tdLv, have.tdLv), skillLvs: slots('skillLvs', 3), appendLvs: slots('appendLvs', 5),
     // ATK 芙芙最低按 1000 算（用户 2026-12-10：“ATK 芙芙最低是一千，和……技能最低是十一样”）；
     // HP 芙芙不影响结果（每面一回合打完，敌人不出手），不培养，按账号现有（用户 2026-12-10）
     atkFou: Math.max(1000, hi(L.atkFou, have.atkFou) ?? 0), hpFou: have.hpFou,
@@ -197,6 +261,6 @@ export { normalizeRules };
 export function withQuestCandidates(s, { data, account, quest, questCategory, waves = null }) {
   if (!quest) return { ...s, candidates: {} };
   const c = questCandidates(s, quest, waves);
-  if (c.mode === 'tiers' && c.tiers.every(Boolean)) return { ...s, candidates: {} };
+  if (c.mode === 'tiers' && !c.event && c.tiers.every(Boolean)) return { ...s, candidates: {} };
   return { ...s, candidates: { [questCategory(quest)]: questParticipants({ data, account, s, quest, waves }) } };
 }

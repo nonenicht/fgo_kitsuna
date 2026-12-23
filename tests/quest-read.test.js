@@ -183,8 +183,10 @@ it('辅助表：每个人能给队友什么、自己能打哪几面都记；出�
   const attack = r.waves[2].options[0].needs.roles[0];
   expect(attack.all).toContain(650);
   expect(attack.all.length).toBe(attack.count);
-  // 普通光炮只能清小怪群那一面
-  expect(row(100).npWaves).toEqual([1, 2]);
+  // 中性光炮单人 10 万，叠队友两项增伤后达到 30 万，第一面也应列为候选。
+  const neutral=r.waves[0].attackers.find(x=>x.id===100);
+  expect(neutral).toMatchObject({cls:5,full:1,clear:[false,false,true,false]});
+  expect(row(100).npWaves).toEqual([0, 1, 2]);
   expect(row(100).fills[1]).toEqual(['clear']);
 });
 

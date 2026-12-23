@@ -1,5 +1,6 @@
 import loadHighs from 'highs';
 import wasm from 'highs/runtime?url';
+import {supportSettings} from '../core/support.js';
 import {buildOptions} from './bond.js';
 import {bondWindow} from '../core/campaign-bond.js';
 import {preparePlan,solvePlan} from './plan.js';
@@ -8,7 +9,8 @@ import {arrangePlan} from './schedule.js';
 let solver, cached;
 // 计算进程只接收在本机配队所需的资料，不读取存档，也不发起战斗。
 self.onmessage=async({data:args})=>{
-  const {data,event,settings,account,p,quests,restrictions,deep}=args;
+  const {data,event,settings,account,quests,restrictions,deep}=args;
+  const p=supportSettings(args.p);
   const send=(label,result,progress)=>self.postMessage({label,result,progress});
   try {
     const plan=preparePlan(event,p);
@@ -20,7 +22,7 @@ self.onmessage=async({data:args})=>{
     const config={...settings,questId:null,questPhase:null,mode:'team',targetId:null,teapot:false,
       rearRange:p.rearRange??settings.rearRange,
       plannerOwnCEs:p.plannerOwnCEs,plannerSupportCEs:p.plannerSupportCEs,
-      cells:p.cells||Array(6).fill(null),costLimit:p.costLimit??settings.costLimit,topN:1,bondAsOf:Date.now()/1000};
+      supportLock:p.supportLock, cells:p.cells||Array(6).fill(null),costLimit:p.costLimit??settings.costLimit,topN:1,bondAsOf:Date.now()/1000};
     delete config.planner;
     const key=JSON.stringify([event.id,data.version,{...config,bondAsOf:undefined},account?.profileId,account?.ces,account?.servants,
       plan.maxInventory,plan.actions.map(a=>a.id),p.supports,p.allowBondSupport,

@@ -1,5 +1,6 @@
 // 周回的外层搜索只关心掉落、库存占用、羁绊。活动礼装的副本不按同名合并给一个人。
 import { buildInput, DEFAULT_SETTINGS, questCategory, svtAllowed } from '../core/input.js';
+import { supportOf, supportFields } from '../core/support.js';
 import { phaseOf } from '../core/quest.js';
 import { evaluateLayout, ceEffect } from '../core/bond.js';
 import { inventory as expandCopies } from '../solver/inventory.js';
@@ -100,7 +101,7 @@ function prepare(data, event, quest, settings, account, inventory, restr) {
   }
   const ces = {};
   const locks = {};
-  for (const c of cells) {
+  for (const c of supportFields(settings)) {
     if (c?.kind === 'support' || c?.kind === 'own') {
       if (c.id && !svt.has(c.id)) throw Error('锁定的从者已不在数据中，请重新选择。');
       if (c.id && !svtAllowed(quest, svt.get(c.id), restr)) throw Error('锁定的从者不符合关卡限制。');
@@ -147,7 +148,7 @@ function prepare(data, event, quest, settings, account, inventory, restr) {
 
 function friendChoices(ctx, event, settings, supports, allowBondSupport, restr) {
   const { inp, eventCEs, ce, svt } = ctx;
-  const s = settings.cells?.find(c => c?.kind === 'support');
+  const s = supportOf(settings);
   const id = ceOf(s);
   const fixed = (id, mlb) => ({ id, mlb, eff: ceEffect(ce.get(id), mlb, true), drops: eventCEs.get(id)?.[tier(mlb)] });
   let list = [];
@@ -188,7 +189,7 @@ function dropVectors(ctx,event,settings,restr){
   for(const c of fixed)base=product(base,variants(ctx.svt.get(c.id),c.form));
   const friends=new Map(),dp=Array.from({length:free+1},()=>new Map());
   put(dp[0],plus());put(friends,plus());
-  const borrow=!restr?.npcSupport&&!cells.some(c=>c?.kind==='support'&&c.id);
+  const borrow=!restr?.npcSupport&&!supportOf(settings)?.id;
   // 每个己方编号至多选一种形态。锁前排和其他明确锁定在实际配队时再次核对。
   for(const id of new Set(event.servantEffects.map(x=>x.id))){
     const s=ctx.svt.get(id);if(!s)continue;
@@ -286,7 +287,7 @@ function priceOptions({ inp: base, inv, event, sets, friends, changing, onProgre
       }
       for (const row of cache.get(cost)) {
         const layout = { cells: row.cells.map((c,i) => {
-          if (c?.kind === 'support') return { ...c, ces: [friend.id === 'auto' ? c.ces[0] : friend.id] };
+          if (c?.kind === 'support') return { ...c, ...friend.svt, ces: [friend.id === 'auto' ? c.ces[0] : friend.id] };
           if (c?.kind !== 'own') return c;
           const j = row.free.indexOf(i), fixed = set.pinned.find(p => p.i === i);
           return { ...c, ces: [fixed?.id ?? (j < 0 ? ceOf(c) : set.free[j]), null] };

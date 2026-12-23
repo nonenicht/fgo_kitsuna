@@ -1,3 +1,4 @@
+import { supportOf } from '../core/support.js';
 import { lockedCeBuild } from './ceStats.js';
 
 // 助战身份只在相同的礼装突破条件下共用羁绊上界，战斗仍使用实际身份。
@@ -6,7 +7,7 @@ export function supportLayouts(config, supports, s, baseInp, locks) {
   const count = baseInp.supportSlots ?? 1;
   const options = config.ceOptions ?? [];
   if (!Array.isArray(options) || options.slice(count).some(x => x != null)) throw Error('助战礼装候选超过可用槽位');
-  const fixed = [s.cells, locks?.requested?.cells].map(cells => cells?.find(c => c?.kind === 'support'));
+  const fixed = [supportOf(s), supportOf(locks?.requested)];
   const choices = Array.from({ length: count }, (_, k) => {
     const list = options[k];
     if (list != null && (!Array.isArray(list) || !list.length || list.some(id => !Number.isInteger(id) || id <= 0))) {

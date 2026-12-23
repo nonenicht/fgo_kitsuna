@@ -136,7 +136,8 @@ export function trainingChanges(base,team,opts={}){
     const changes=[];
     for(const path of paths){
       const [k,i]=path.split('.'), a=val(s,k,i), b=val(team[p],k,i);
-      if(a===b) continue;
+      // 手动试打可以填低于账号的练度，降级不列为培养。纹章依旧只看更换。
+      if(a===b || (opts.onlyUp && k!=='commandCodes' && b<a)) continue;
       if(k==='ce' && opts.ceName){
         changes.push('礼装 '+opts.ceName(team[p]?.ce?.id??s.ce?.id)+' Lv'+a+'→'+b);
         continue;

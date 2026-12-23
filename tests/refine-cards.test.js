@@ -88,6 +88,33 @@ describe('精细降配的锁卡选色与实算结果',()=>{
     const table=await linkedTable({...ctx,hintOf:r=>[r.turns[1].lockedColors,r.turns[2].lockedColors]},actual);
     expect(table.hints[0]).toEqual(better.slice(1));
   });
+  it('多件御主礼装的深算保留每件的可行配置，重排、超出试算和单件报错都不影响其他礼装',async()=>{
+    async function test(width){
+      const ctx=fixture(),codes=[1,2,3,4].map(id=>({...ctx.codes[0],id,name:'礼装'+id}));
+      const seen=new Set();
+      const ask=async ({mode,team,mysticCode,plan})=>{
+        const {id}=mysticCode;
+        // 让第一件礼装比并列的第四件返回得慢。第一件的原打法不能因此丢掉。
+        if(id===1)await Promise.resolve().then(()=>Promise.resolve());
+        if(id===3)throw Error('单件异常');
+        if(mode==='planSearch'){
+          seen.add(id);
+          return {ok:true,scanComplete:plan.scanUntilProof?false:undefined,plan:{...miss,budget:true}};
+        }
+        const pass=id!==2 && team[0].lv===120 && team[0].atkFou===2000 &&
+          plan.waves.every(t=>t.np.length===1&&t.np[0]===0);
+        return {ok:true,plan:pass?proof():miss};
+      };
+      const result=await compareCodes({...ctx,codes,ask,width});
+      expect(result.done).toBe(4);
+      expect(seen.has(2)).toBe(true);
+      expect(new Set(result.errors.map(x=>x.id))).toEqual(new Set([3]));
+      expect(new Set(result.rows.map(x=>x.mysticCode.id))).toEqual(new Set([1,4]));
+      return {outfits:result.outfits,rows:result.rows.map(r=>[r.mysticCode.id,r.plan,r.actual,r.cost,r.hint])};
+    }
+    const base=await test(1);
+    expect(await test(4)).toEqual(base);
+  });
   it.each([['短试',shortCompare],['深算',compareCodes]])('%s返回降配实际卡色和对应重放记录',async(_,compare)=>{
     const ctx=fixture();
     const ask=async ({team,plan})=>({ok:true,plan:team[0].lv===120?proof(colors):

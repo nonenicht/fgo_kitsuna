@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { orderQuests } from './quest-order.js';
 import { Modal } from './common.jsx';
 import { makeNormalizer, matchAll } from '../core/search.js';
 
@@ -39,10 +40,12 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
   const now = Date.now() / 1000;
   const norm = useMemo(() => makeNormalizer(data.charMap), [data]);
   // 每个关卡一份归一化过的搜索文本：关卡名（日/中）、章节名、地点名、编号
-  const index = useMemo(() => data.quests.map((q) => {
+  const minute = Math.floor(now / 60);
+  const order = useMemo(() => orderQuests(data, Math.floor(now)), [data, minute]);
+  const index = useMemo(() => order.quests.map((q) => {
     const w = data.wars[q.w] ?? {}, sp = data.spots[q.s] ?? {};
-    return { q, cat: questCat(q, data), text: norm([q.jp, q.cn, w.jp, w.cn, sp.jp, sp.cn, q.lv, q.id, ...(q.searchAlso??[])].filter(Boolean).join('|')) };
-  }), [data, norm]);
+    return { q, cat: questCat(q, data), text: norm([q.jp, q.cn, w.jp, w.cn, w.ev, sp.jp, sp.cn, q.lv, q.id, ...(q.searchAlso??[])].filter(Boolean).join('|')) };
+  }), [data, norm, order]);
 
   const words = text.trim().split(/\s+/).map(norm).filter(Boolean);
   const list = index.filter((x) => (cat === 'all' || x.cat === cat || (cat==='event' && data.wars[x.q.w]?.cat==='event'))
@@ -58,12 +61,7 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
       if (!m.has(x.q.w)) m.set(x.q.w, []);
       m.get(x.q.w).push(x.q);
     }
-    return [...m.entries()].sort(([a], [b]) => {
-      const ca = data.wars[a]?.cat, cb = data.wars[b]?.cat;
-      const ord = { main: 0, other: 1, event: 2 };
-      if (ca !== cb) return (ord[ca] ?? 3) - (ord[cb] ?? 3);
-      return ca === 'event' ? b - a : a - b;
-    });
+    return [...m.entries()];
   }, [list, words.length]);
 
   const LIMIT = 200;
@@ -84,9 +82,9 @@ export function QuestBrowser({ data, initialQuery = '', onPick, onClose }) {
         </div>
         <div class="quest-list">
           {groups ? groups.map(([w, qs]) => (
-            <div class="war-group">
+            <div class="war-group" key={w}>
               <button class="war-head" onClick={() => setExpanded((o) => ({ ...o, [w]: !o[w] }))}>
-                <span>{expanded[w] ? '▾' : '▸'} {warName(data, w) || `章节 ${w}`}{warJp(data, w) && <small class="war-jp">{warJp(data, w)}</small>}</span>
+                <span>{expanded[w] ? '▾' : '▸'} {order.featured.has(w) && <small class="war-latest">最新活动</small>}{warName(data, w) || `章节 ${w}`}{warJp(data, w) && <small class="war-jp">{warJp(data, w)}</small>}</span>
                 <span class="muted small">{qs.length}</span>
               </button>
               {expanded[w] && qs.map((q) => <QuestRow data={data} q={q} now={now} onPick={onPick} showWar={false} />)}

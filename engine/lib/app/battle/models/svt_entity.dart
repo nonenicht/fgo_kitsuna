@@ -847,7 +847,20 @@ class BattleServantData {
     return 0;
   }
 
+  // 只复用图鉴的静态部分。形态、敌方血条、活动或助战身份变化时重建。
+  Servant? _baseSvt;
+  QuestEnemy? _baseEnemy;
+  int? _baseLimit, _baseEvent;
+  bool? _baseSupport;
+  List<int>? _baseTraits;
+
   List<int> getBasicSvtTraits() {
+    final limit = niceSvt == null ? null : limitCount;
+    final support = playerSvtData?.supportType.isSupport == true;
+    if (_baseTraits != null && identical(niceSvt, _baseSvt) && identical(niceEnemy, _baseEnemy) &&
+        limit == _baseLimit && eventId == _baseEvent && support == _baseSupport) {
+      return _baseTraits!.toList();
+    }
     Set<int> traits = {};
 
     if (niceEnemy != null) {
@@ -889,7 +902,13 @@ class BattleServantData {
     if (isPlayer && isGrandSvt) {
       traits.addAll(db.gameData.grandGraphDetails[originalClassId]?.adjustIndividuality ?? []);
     }
-    return traits.toList();
+    _baseSvt = niceSvt;
+    _baseEnemy = niceEnemy;
+    _baseEvent = eventId;
+    _baseSupport = support;
+    _baseLimit = limit;
+    _baseTraits = traits.toList();
+    return _baseTraits!.toList();
   }
 
   static List<int> fetchSelfTraits(
@@ -1167,15 +1186,14 @@ class BattleServantData {
   }
 
   List<int> getTraits({List<int>? addTraits, bool isIncludeNpEffectIndiv = true}) {
-    final List<int> allTraits = [];
-    allTraits.addAll(getBasicSvtTraits());
+    final allTraits = getBasicSvtTraits();
 
     if (addTraits != null) {
       allTraits.addAll(addTraits);
     }
 
     final List<int> removeTraitIds = [];
-    for (final buff in battleBuff.validBuffs) {
+    for (final buff in battleBuff.validOfEither(BuffType.addIndividuality, BuffType.subIndividuality)) {
       // indiv buffs do not require checks
       if (buff.buff.type == BuffType.addIndividuality) {
         allTraits.add(buff.param);
@@ -1212,7 +1230,7 @@ class BattleServantData {
       }
     }
 
-    allTraits.removeWhere((trait) => removeTraitIds.contains(trait));
+    if (removeTraitIds.isNotEmpty) allTraits.removeWhere((trait) => removeTraitIds.contains(trait));
 
     return allTraits;
   }
@@ -1226,13 +1244,22 @@ class BattleServantData {
     bool ignoreIndivUnreleaseable = false,
     bool includeIgnoreIndiv = false,
   }) {
-    final List<BuffData> buffs = getBuffsWithTraits(
-      [], // get all
-      activeOnly: activeOnly,
-      ignoreIndivUnreleaseable: ignoreIndivUnreleaseable,
-      includeIgnoreIndiv: includeIgnoreIndiv,
-    );
-    return [for (final buff in buffs) ...buff.getTraits()];
+    // 空查询必匹配。展开 getTraits 和 getAddIndividuality，保留特性顺序和重复数。
+    final all = <int>[];
+    void append(List<BuffData> list) {
+      for (final b in list) {
+        if (!b.checkAct() || (!includeIgnoreIndiv && b.vals.IgnoreIndividuality == 1) ||
+            (ignoreIndivUnreleaseable && b.irremovable)) continue;
+        all.addAll(b.buff.vals);
+        final base = b.vals.AddIndividualtyList, extra = b.vals.AddIndividualityEx;
+        if (base != null) all.addAll(base);
+        if (extra != null) all.addAll(extra);
+      }
+    }
+    if (!activeOnly) append(battleBuff.originalPassiveList);
+    append(battleBuff.originalActiveList);
+    if (!activeOnly) append(battleBuff.commandCodeList);
+    return all;
   }
 
   int countBuffWithTrait(
@@ -2531,14 +2558,21 @@ class BattleServantData {
         if ((index[b.buff.type.index] & BuffTypeIndex.trait) != 0) b.updateActState(battleData, this);
       }
     }
+    // 只在本次同步更新中共享只读特性。一旦状态生效或失效，下一项按新状态重算。
+    List<int>? currentTraits;
+    List<int> readTraits() => currentTraits ??= (getTraits(addTraits: getBuffTraits())
+      ..addAll(battleData.getQuestIndividuality()));
     int rankUps = 0;
     final changed = <BuffData>[];
     for (final buff in buffs) {
       final kind = index[buff.buff.type.index];
       if ((kind & BuffTypeIndex.trait) != 0) continue;
-      buff.updateActState(battleData, this);
-      if (previous != null && buff.checkAct() != previous[buff.addOrder]) changed.add(buff);
-      if ((kind & BuffTypeIndex.rank) != 0 && buff.checkAct()) rankUps++;
+      final wasActive = buff.checkAct();
+      buff.updateActState(battleData, this, readTraits);
+      final active = buff.checkAct();
+      if (active != wasActive) currentTraits = null;
+      if (previous != null && active != previous[buff.addOrder]) changed.add(buff);
+      if ((kind & BuffTypeIndex.rank) != 0 && active) rankUps++;
     }
     updateActProcessing(changed, hasHpTypes: hasHp);
     for (final skill in skillInfoList) {

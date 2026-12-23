@@ -110,7 +110,7 @@ export function linkedSession({worker,input,send,post=transport,token=crypto.ran
     if(m.ready){
       floor=m.floor;
       ordinary=!!m.plain;
-      ready({floor,ordinary,cells:m.cells});
+      ready({floor,ordinary,cells:m.cells,...(m.supportLock&&{supportLock:m.supportLock})});
       if(floor===0)rows.clear();
       else for(const [key,x] of rows){
         rows.set(key,{...x,runs:floor});

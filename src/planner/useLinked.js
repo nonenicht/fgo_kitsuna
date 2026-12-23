@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { supportSettings } from '../core/support.js';
 import { phaseOf } from '../core/quest.js';
 import { emptyLinked, linkedSession } from './linked-session.js';
 
@@ -26,7 +27,7 @@ export function useLinked({data,quest,account,s,update,practicalRun,board,restr,
   // 战斗中的连续进度通知大多没有新队。未启用时连榜单指纹都不用计算。
   const observe=enabled||!!live.current;
   const getVersion=()=>JSON.stringify([q?.id,phase,account?.profileId,account?.importedAt,data.generatedAt,source,
-    s.eventBondChoices,s.forms,s.rearRange,s.allowB15,s.costLimit,s.cells,s.friendCEs,s.ownedCE,s.ownedSvt,s.bond15,s.ceMlb]);
+    s.eventBondChoices,s.forms,s.rearRange,s.allowB15,s.costLimit,s.cells,s.supportLock,s.friendCEs,s.ownedCE,s.ownedSvt,s.bond15,s.ceMlb]);
   const version=observe?getVersion():'';
   const signature=enabled&&(!priority||state.ordinary)?JSON.stringify(board?.map(e=>[e.key,e.bond,e.score,e.verification?.request,e.verification?.fixedPlan])):'';
   function clear(){
@@ -41,7 +42,7 @@ export function useLinked({data,quest,account,s,update,practicalRun,board,restr,
     const settings={...root,...(start?.settings??ctx?.request?.settings)};
     const saved=start?.account??ctx?.account??account;
     selected.current=contextKey;
-    const input={data,event,q,p:source??{},settings,restr:start?restr:ctx?.restr??restr,deep,priority:!!start,
+    const input={data,event,q,p:supportSettings(source??{}),settings,restr:start?restr:ctx?.restr??restr,deep,priority:!!start,
       account:saved&&{profileId:saved.profileId,ces:saved.ces,servants:saved.servants,rosterMode:saved.rosterMode,
         ...(start&&{classBoards:saved.classBoards??{},grands:saved.grands??[]})}};
     const keep=Number(s.keepFreeGB);

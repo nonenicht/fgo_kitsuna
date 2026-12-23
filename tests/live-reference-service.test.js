@@ -7,10 +7,10 @@ import {practicalControl} from '../scripts/practical-control.mjs';
 const cells=[1,2,3].map(id=>({kind:'own',id,ces:['auto',null]}));
 const reference={enabled:true,cells};
 const row={bond:15001,score:15001,layout:[],ids:[1,2,3]};
-function harness(){
+function harness(solverDataKey){
   const children=[];
   let handle;
-  localSolver({spawnWorker(){
+  localSolver({solverDataKey,spawnWorker(){
     const c=Object.assign(new EventEmitter(),{
       inbox:[],connected:true,
       send(msg,cb){this.inbox.push(structuredClone(msg));cb?.();},
@@ -42,6 +42,70 @@ function harness(){
   const apply=(ref=reference,runToken='main')=>request({runToken,applyReference:ref});
   return {children,request,start,apply};
 }
+
+describe('手填例外只能按本机核验过的本条编成确认',()=>{
+  async function pending(h,extra={}) {
+    const {result}=await h.request({runToken:'candidate',practicalRecheck:{sourceRunToken:'main',draft:{}}});
+    h.children.at(-1).emitMessage({type:'done',result:{practicalRecheck:{ok:true,allowMainBest:false,
+      entry:row,score:row.score,review:['第 2 格礼装变化'],...extra}}});
+    const text=(await result).text.trim().split('\n').at(-1);
+    return JSON.parse(text).result.practicalRecheck;
+  }
+  const answer=async(h,ticket,accept,extra={})=>(await h.request({ticket,runToken:'main',accept,...extra},'/manual-choice')).result;
+  it('等待确认时不发榜、不剪枝。确认使用核过的分数，拒绝串轮、重放和改分',async()=>{
+    const h=harness(),m=await h.start();
+    const r=await pending(h);
+    expect(r).toMatchObject({ticket:expect.any(String),bond:15001,allowMainBest:false});
+    expect(r.entry).toBeUndefined();
+    expect(m.child.inbox).toHaveLength(1);
+    expect((await answer(h,r.ticket,true,{runToken:'another'})).status).toBe(409);
+    expect((await answer(h,r.ticket,'yes')).status).toBe(409);
+    expect(m.child.inbox).toHaveLength(1);
+    const yes=await answer(h,r.ticket,true,{score:777777,entry:{bond:999}});
+    expect(JSON.parse(yes.text)).toMatchObject({entry:row,allowMainBest:true,synced:true,score:15001});
+    expect(m.child.inbox.at(-1)).toEqual({type:'verifiedManualBest',score:15001});
+    expect((await answer(h,r.ticket,true)).status).toBe(409);
+    expect(h.children).toHaveLength(2);
+    const again=await pending(h);
+    expect(again.ticket).not.toBe(r.ticket);
+    expect(again.entry).toBeUndefined();
+    expect(JSON.parse((await answer(h,again.ticket,false)).text)).toEqual({declined:true});
+    expect((await answer(h,again.ticket,true)).status).toBe(409);
+    expect(m.child.inbox).toHaveLength(2);
+    m.child.finish();await m.result;
+  });
+  it('本轮范围内直接按已验证分数同步，手填例外不影响其他核验',async()=>{
+    const h=harness(),m=await h.start();
+    const r=await pending(h,{review:undefined,allowMainBest:true});
+    expect(r).toMatchObject({entry:row,synced:true});
+    expect(r.ticket).toBeUndefined();
+    expect(m.child.inbox.at(-1)).toEqual({type:'verifiedManualBest',score:row.score});
+    m.child.finish();await m.result;
+  });
+  it('等待期间若参考线升高，旧结果不得写回主搜索',async()=>{
+    const h=harness(),m=await h.start();
+    const r=await pending(h);
+    const f=await h.apply();
+    m.child.emitMessage({type:'referenceApplied',id:m.child.inbox.at(-1).id,reference:{...row,score:17000}});
+    await f.result;
+    expect(JSON.parse((await answer(h,r.ticket,true)).text).synced).toBe(false);
+    expect(m.child.inbox.some(x=>x.type==='verifiedManualBest')).toBe(false);
+    m.child.finish();await m.result;
+  });
+  it('同名旧轮的确认不影响新开搜索，数据变化后要求重验',async()=>{
+    let stamp=1;
+    const h=harness(()=>[stamp]),m=await h.start();
+    const r=await pending(h);
+    m.child.finish();await m.result;
+    const next=await h.start();
+    expect(JSON.parse((await answer(h,r.ticket,true)).text).synced).toBe(false);
+    const pending2=await pending(h);
+    stamp++;
+    expect((await answer(h,pending2.ticket,true)).status).toBe(409);
+    expect(next.child.inbox).toHaveLength(1);
+    next.child.finish();await next.result;
+  });
+});
 
 describe('运行中提交参考打法的本机接口',()=>{
   it('不另起引擎。只信任原求解进程的分数，成功后同步本轮的手动核验设置',async()=>{

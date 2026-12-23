@@ -1,3 +1,5 @@
+import { supportOf, oldSupportRow, setDraftCell, supportDraftPosition } from '../core/support.js';
+import { SupportControls } from '../ui/team.jsx';
 import { useState } from 'preact/hooks';
 import { isOwnedSvt, svtAllowed } from '../core/input.js';
 import { Face, svtName, ceLabel, CEName, ServantPickerModal, CEPickerModal, formCostText, formOption } from '../ui/common.jsx';
@@ -57,7 +59,7 @@ function Bonus({ effect, items }) {
 
 function Inventory({ event, data, p, patch, items }) {
   const merge = p.merge !== false, supports = p.supports ?? [];
-  const support = p.cells?.find(c => c?.kind === 'support');
+  const support = supportOf(p);
   const locked = support && support.ces?.[0] !== undefined && support.ces[0] !== 'auto';
   const canBuy = event.shop.some(x => x.ceId && isPointCE(event, x.ceId));
   const write = (id, entry) => patch({ inventory: { ...p.inventory, [id]: entry } });
@@ -98,7 +100,7 @@ function Inventory({ event, data, p, patch, items }) {
     <div class="row gap wrap fp-policy">
       <label><input type="checkbox" disabled={locked} checked={p.allowBondSupport !== false}
         onChange={e => patch({ allowBondSupport: e.currentTarget.checked })} />可借羁绊礼装</label>
-      <span class="small muted">{locked ? '已在编队中锁定助战礼装，以该格设置为准。' :
+      <span class="small muted">{locked ? '已指定助战礼装，按助战设置计算。' :
         '助战位可留空。活动礼装与可借的羁绊礼装一起参与比较，每次只借一张。'}</span>
     </div>
     {event.ces.some(ce => isPointCE(event, ce.id)) && <div class="row gap wrap">
@@ -199,13 +201,15 @@ function Team({ event, data, settings, p, patch, quest, restr, account }) {
   const [picker, show] = useState(null);
   const cells = Array.from({ length: 6 }, (_, i) => p.cells?.[i] ?? null);
   const hasSupport = cells.some(c => c?.kind === 'support');
-  const setCell = (i, c) => patch({ cells: cells.map((v, j) => i === j ? c : v) });
+  const setCell = (i, c) => patch(setDraftCell(p, i, c));
   // 冠位战的第二张报酬礼装不能占用普通活动的库存。
-  const copy = () => patch({ cells: settings.cells.map(c => !c ? null : {
+  const copyCell = c => !c ? null : {
     ...c, ces: [c.ces?.[0] === undefined ? 'auto' : c.ces[0], null],
     ceStats: c.ceStats?.[0]?.limitCount != null ? [{ limitCount: c.ceStats[0].limitCount, lv: 1 }, null] : null,
     copyIndex: null,
-  }) });
+  };
+  const copy = () => patch({ cells: settings.cells.map(copyCell), supportLock: copyCell(settings.supportLock),
+    supportPosition: supportDraftPosition(settings, oldSupportRow(settings, data.quests?.find(q => q.id === settings.questId))) });
   const slotName = i => (i < 3 ? '前排 ' : '后排 ') + (1 + i % 3);
   const pickMode = (i, kind) => {
     if (kind === 'empty') setCell(i, null);
@@ -278,14 +282,15 @@ function Team({ event, data, settings, p, patch, quest, restr, account }) {
     return counts;
   };
   return <details class="card fp-team">
-    <summary>队伍与羁绊 <span class="muted small">{cells.some(Boolean) ? '已指定 ' + cells.filter(Boolean).length + ' 格' : '自动选人和礼装'} · Cost 上限 {p.costLimit ?? settings.costLimit}</span></summary>
+    <summary>队伍与羁绊 <span class="muted small">{cells.some(Boolean) ? '已编辑 ' + cells.filter(Boolean).length + ' 格' : p.supportLock || p.supportPosition ? '已设置助战' : '自动选人和礼装'} · Cost 上限 {p.costLimit ?? settings.costLimit}</span></summary>
     <div class="row gap wrap">
       <label>Cost 上限 <Count label="周回 Cost 上限" value={p.costLimit ?? settings.costLimit}
         change={costLimit => patch({ costLimit })} /></label>
       <button type="button" onClick={copy}>复制「配队计算」的六格</button>
-      <button type="button" class="ghost" onClick={() => patch({ cells: Array(6).fill(null) })}>清空编队</button>
+      <button type="button" class="ghost" onClick={() => patch({ cells: Array(6).fill(null), supportPosition:'', supportLock:null })}>清空编队</button>
     </div>
     <div class="small muted">只计算掉落和羁绊，不检验战斗。请锁定通关必需的从者和礼装。{!hasSupport && '助战从空位中自动安排，可借范围见「候选礼装」。'}</div>
+    <SupportControls planner data={data} s={p} update={patch} quest={quest} restr={restr} eventId={event.id} />
     <div class="grid6">
       <div class="row-label">前排</div>{cells.slice(0, 3).map(makeCell)}
       <div class="row-label">后排</div>{cells.slice(3).map((c, i) => makeCell(c, i + 3))}

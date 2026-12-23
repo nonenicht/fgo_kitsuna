@@ -21,12 +21,12 @@
 - `lib/app/battle/functions/function_executor.dart`：
   - 随机重发（cardReset）在手牌模型里忽略，手牌不变；技能其他效果照算。只剩一位从者的卡能选（“固定一人五张”）时照常重发（SPEC 第 10 节 2026-12-08）。
   - Laplace 不支持的战斗函数记进 `unsupportedBattleFunction`；场地效果的历史解锁条件按用户选择（`fieldReleases`）；无界面时遇到需要玩家选择的地方记 `unobservedDecision`。
-- `lib/app/battle/models/battle.dart`：Kitsuna 用的状态字段（`deckRevision`、`restrictedDeck`、`clearedBeforeEnemyTurn`、`reachedNormalCard`、`allyDeparted`、`buttonSource`、`fieldDigest`、`applyingFieldAi`、`unsupportedBattleFunction`、`unobservedDecision`、`ignoreHandLock`）和它们的复制；普通锁卡（固定当前手牌）在手牌模型里忽略（SPEC 第 386 行）；场地脚本不跟着“敌方简单行动”开关走。
+- `lib/app/battle/models/battle.dart`：Kitsuna 用的状态字段（`deckRevision`、`restrictedDeck`、`clearedBeforeEnemyTurn`、`reachedNormalCard`、`allyDeparted`、`buttonSource`、`fieldDigest`、`applyingFieldAi`、`unsupportedBattleFunction`、`unobservedDecision`、`ignoreHandLock`）和它们的复制；普通锁卡（固定当前手牌）在手牌模型里忽略（SPEC 第 386 行）；场地脚本不跟着“敌方简单行动”开关走。活动状态检验一轮内只重用同一对象未变化的特性，一旦有效状态改变就重新取值。
 - `lib/app/battle/models/ai.dart`：场地 AI 读取和核对（按 Atlas 一起给的 relatedAis 检查后续脚本，未知跳转不当作结束）。
 - `lib/app/battle/functions/damage.dart`：手动活动特攻和额外常驻加成（`kitsunaEventPower`、`kitsunaBuffs`）进对应乘区，按变色后的卡算。
 - `lib/app/battle/models/skill.dart`：手动活动加成时跳过从者活动被动里的直接威力加成（`skipEventPower`）；记录技能来源（`buttonSource`）；无界面选择记 `unobservedDecision`。
-- `lib/app/battle/models/svt_entity.dart`：给活动额外被动和本次选中的赠礼技能传 `skipEventPower`。我方开场时记录实际活动编号，使限灵基的活动追加特性能在被动激活前生效。读取战斗职阶时，使用 `lastBattleClass`，无覆盖时回到原职阶。单项动作按类型顺序筛选，只有存在 HP 上限效果时才记录失血量。特性与技能等级仍按原顺序刷新。
-- `lib/app/battle/models/buff.dart`：无界面移植。每次按原顺序生成有效增益快照，按指令纹章、被动、主动的逆序查找最后一个有效非零职阶覆盖。技能和出牌可能改变状态，不跨调用保存结果。跳过无条件脚本的标记扫描，仍判断间隔和是否在场。
+- `lib/app/battle/models/svt_entity.dart`：给活动额外被动和本次选中的赠礼技能传 `skipEventPower`。我方开场时记录实际活动编号，使限灵基的活动追加特性能在被动激活前生效。读取战斗职阶时，使用 `lastBattleClass`，无覆盖时回到原职阶。单项动作按类型顺序筛选，只有存在 HP 上限效果时才记录失血量。特性与技能等级仍按原顺序刷新。基础特性按数据对象、形态、活动和身份缓存并返回副本。增益追加的特性仍按当下的顺序读取。
+- `lib/app/battle/models/buff.dart`：无界面移植。每次按原顺序生成有效增益快照，按指令纹章、被动、主动的逆序查找最后一个有效非零职阶覆盖。技能和出牌可能改变状态，不跨调用保存结果。跳过无条件脚本的标记扫描，仍判断间隔和是否在场。仅复用同一脚本的静态判断条件，命中情况仍每次计算。多种效果合并遍历时保持顺序。
 - `lib/app/battle/utils/buff_utils.dart`：单项查询直接按当次动作的正负增益类型筛选，减少临时集合分配。保留增益的先后顺序。共用 `lib/kitsuna/buff_index.dart` 按本次加载的常量表建立的类型索引，换表即重建。
 - `lib/app/battle/models/user.dart`：出击实例上的 `kitsunaBuffs`、`kitsunaManualEvent`、`kitsunaEventPower`、`fieldReleases` 字段和复制。
 - `lib/app/battle/functions/add_state.dart`：宝具变色没有选择回调时记 `unobservedDecision`。
@@ -49,7 +49,7 @@
 - `lib/app/battle/interactions/tailored_execution_confirm.dart`
 - `lib/app/battle/interactions/td_type_change_selector.dart`
 - `lib/app/battle/utils/battle_logger.dart`
-- `lib/app/tools/gamedata_loader.dart`
+- `lib/app/tools/gamedata_loader.dart`：本地文件的 UTF-8 和 JSON 连续解码，仍按版本清单依次合并全部字段。
 - `lib/models/db.dart`
 - `lib/models/gamedata/buff.dart`
 - `lib/models/gamedata/class_board.dart`

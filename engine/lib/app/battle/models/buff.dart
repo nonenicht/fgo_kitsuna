@@ -35,6 +35,13 @@ class BattleBuff {
   List<BuffData> get validBuffs => _valid(_passiveList, _activeList);
   List<BuffData> get validBuffsActiveFirst => _valid(_activeList, _passiveList);
 
+  // 只读特性时按相同顺序扫描，先查类型，不为每次查询复制全部的有效状态。
+  List<BuffData> validOfEither(BuffType a, BuffType b) => [
+    for (final x in _passiveList) if ((x.buff.type == a || x.buff.type == b) && x.checkAct()) x,
+    for (final x in _activeList) if ((x.buff.type == a || x.buff.type == b) && x.checkAct()) x,
+    for (final x in commandCodeList) if ((x.buff.type == a || x.buff.type == b) && x.checkAct()) x,
+  ];
+
   // 单个动作只收集相关类型。入列前读一次当前有效性，效果开始执行后不再改这个快照。
   List<BuffData> validFor(BuffAction action, {bool activeFirst = false}) {
     final row = BuffTypeIndex.current.types(action);
@@ -157,7 +164,32 @@ class BattleBuff {
   }
 }
 
+// 条件的原始定义由数据包提供，整场不变。只解析脚本字段，绝不记录条件的真假。
+// 变换效果后以新的脚本对象重新取定义。MULTI_OR 的 AND 项仍按上游读取主脚本。
+class _ActRule {
+  _ActRule(this.script);
+  final BuffScript script;
+  late final individualityCondTargetType = script.individualityCondTargetType;
+  late final IncludeIgnoreIndividuality = script.IncludeIgnoreIndividuality;
+  late final ExcludeUnSubStateIndiv = script.ExcludeUnSubStateIndiv;
+  late final INDIVIDUALITIE_OR = script.INDIVIDUALITIE_OR;
+  late final INDIVIDUALITIE_AND = script.INDIVIDUALITIE_AND;
+  late final INDIVIDUALITIE = script.INDIVIDUALITIE;
+  late final INDIVIDUALITIE_COUNT_ABOVE = script.INDIVIDUALITIE_COUNT_ABOVE;
+  late final INDIVIDUALITIE_COUNT_BELOW = script.INDIVIDUALITIE_COUNT_BELOW;
+  late final TargetIndiv = script.TargetIndiv;
+  late final HP_HIGHER = script.HP_HIGHER;
+  late final HP_LOWER = script.HP_LOWER;
+  late final condBuffValue = script.condBuffValue;
+  late final condGrantorRelativePosition = script.condGrantorRelativePosition;
+  late final alternatives = script.INDIVIDUALITIE_MULTI_OR?.map(_ActRule.new).toList();
+  late final unconditional = INDIVIDUALITIE_OR == null && INDIVIDUALITIE_AND == null &&
+      INDIVIDUALITIE == null && !script.source.containsKey('TargetIndiv') && HP_HIGHER == null &&
+      HP_LOWER == null && condBuffValue == null && condGrantorRelativePosition == null && alternatives == null;
+}
+
 class BuffData {
+  _ActRule? _activeRule;
   Buff buff;
   DataVals vals;
   int addOrder;
@@ -648,15 +680,19 @@ class BuffData {
     }
   }
 
-  void updateActState(BattleData battleData, BattleServantData owner) {
+  void updateActState(BattleData battleData, BattleServantData owner, [List<int> Function()? readTraits]) {
     // 空脚本没有特性、血量、位置等条件。间隔和在场状态每次仍重新读取。
     final script = buff.script;
     bool isAct = intervalTurn <= 0;
     if (script.source.isNotEmpty) {
-      isAct = _checkActState(battleData, owner, script);
-      final alternatives = script.INDIVIDUALITIE_MULTI_OR;
-      if (alternatives != null) {
-        isAct &= alternatives.any((indivOr) => _checkActState(battleData, owner, indivOr));
+      var rule = _activeRule;
+      if (rule == null || !identical(rule.script, script)) _activeRule = rule = _ActRule(script);
+      if (!rule.unconditional) {
+        isAct = _checkActState(battleData, owner, rule, readTraits);
+        final alternatives = rule.alternatives;
+        if (alternatives != null) {
+          isAct &= alternatives.any((indivOr) => _checkActState(battleData, owner, indivOr, readTraits));
+        }
       }
     }
     setState(BuffState.noAct, !isAct);
@@ -668,10 +704,12 @@ class BuffData {
     setState(BuffState.noField, !isField);
   }
 
-  bool _checkActState(BattleData battleData, BattleServantData owner, BuffScript buffScript) {
+  bool _checkActState(
+    BattleData battleData, BattleServantData owner, _ActRule buffScript, List<int> Function()? readTraits,
+  ) {
     bool isAct = true;
 
-    List<int> selfTraits() => [
+    List<int> selfTraits() => readTraits?.call() ?? [
       ...owner.getTraits(addTraits: owner.getBuffTraits()),
       ...battleData.getQuestIndividuality(),
     ];
@@ -728,7 +766,7 @@ class BuffData {
           );
           anyMatch |= Individuality.checkSignedIndividualities2(
             self: traits,
-            signedTarget: buff.script.INDIVIDUALITIE_AND,
+            signedTarget: _activeRule!.INDIVIDUALITIE_AND,
             matchedFunc: Individuality.isMatchArray,
             mismatchFunc: Individuality.isMatchArray,
           );
@@ -738,7 +776,7 @@ class BuffData {
       } else {
         isAct &= Individuality.checkSignedIndividualities2(
           self: selfTraits(),
-          signedTarget: buff.script.INDIVIDUALITIE_AND,
+          signedTarget: _activeRule!.INDIVIDUALITIE_AND,
           matchedFunc: Individuality.isMatchArray,
           mismatchFunc: Individuality.isMatchArray,
         );
@@ -949,6 +987,7 @@ class BuffData {
           ..shortenMaxCountEachSkill = shortenMaxCountEachSkill?.toList()
           ..intervalTurn = intervalTurn
           ..isUsed = isUsed
+          .._activeRule = _activeRule
           .._state = _state;
     return copy;
   }

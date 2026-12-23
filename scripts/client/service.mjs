@@ -33,7 +33,7 @@ const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  *   capture     账号抓取（scripts/client/capture.mjs 的 captureRunner），没有就不提供
  *   home        数据目录接口（scripts/client/home.mjs 的 homeApi），没有就不提供
  */
-export function createService({ webRoot, siteData, clientInfo, spawnWorker, update, onAlive, onActive, linked, capture, home, log = () => {} }) {
+export function createService({ webRoot, siteData, clientInfo, spawnWorker, solverDataKey, update, onAlive, onActive, linked, capture, home, log = () => {} }) {
   const routes = [];
   const server = http.createServer(handle);
   let port = 0;
@@ -43,7 +43,7 @@ export function createService({ webRoot, siteData, clientInfo, spawnWorker, upda
     middlewares: { use(prefix, fn) { routes.push({ prefix, fn }); } },
   };
   localProfiles().configureServer(adapter);
-  localSolver({ spawnWorker, onActive, onMain: linked?.main }).configureServer(adapter);
+  localSolver({ spawnWorker, solverDataKey, onActive, onMain: linked?.main }).configureServer(adapter);
   routes.push({ prefix: '/__client', fn: clientApi });
 
   // 只认 127.0.0.1 / localhost 加本服务端口的 Host，挡住借别的域名指过来的请求（DNS 重绑定）。

@@ -1,3 +1,4 @@
+import { lockedFront, benchSlot, matchesFixedTrio } from './lockedFront.js';
 import { formRoster } from './formRoster.js';
 import {codeLevels} from './refineSelection.js';
 // 新实战计算（普通多面本）的一次运行：试伤 → 实测 → 读本 → 组队算账 → 引擎找打法 → 换实际礼装照搬 → 羁绊榜。
@@ -16,6 +17,7 @@ import { readTeamEffects } from './manualTables.js';
 import { supportServant } from './tiers.js';
 import { parseBuild } from '../ui/support-options.js';
 import { svtAllowed, activeGrand } from '../core/input.js';
+import { supportOf, supportFields, supportRow } from '../core/support.js';
 import { cellsCEProblems, lockedCeBuild } from './ceStats.js';
 import { tierLists, normalizeRules, normalizeConfig } from './servantTiers.js';
 import { benchBuild, benchExtra, codeChoice, questCandidates, questParticipants, supportIds as supportIdsOf, supportRange, stopAndSpeed, memoryShort, memoryRoomy, engineLimits, moreEngines, KEEP_FREE_GB } from './practicalSettings.js';
@@ -59,7 +61,7 @@ export function practicalSetup(o, tables) {
   const q = data.quests.find((x) => x.id === quest.id) ?? { id: quest.id };
   // 编队里锁定的礼装要填好突破次数和等级才能开始（用户 2026-12-11）。页面开算前也查，这里防旧页面
   const grandQuest = q.kind === 'grand';
-  const ceProblems = cellsCEProblems(data, s.cells ?? [], { grandQuest, grandId: grandQuest ? activeGrand(s, q) : null,
+  const ceProblems = cellsCEProblems(data, supportFields(s), { grandQuest, grandId: grandQuest ? activeGrand(s, q) : null,
     supportSlots: grandQuest && s.grandSupport2 ? 2 : 1, npcSupport: !q.kind && !!restr?.npcSupport });
   if (ceProblems.length) throw Error(ceProblems[0]);
   const legal = (id) => svtAllowed(q, svt.get(id), restr);
@@ -70,7 +72,10 @@ export function practicalSetup(o, tables) {
 
   // 参与的从者（这个关卡的候选从者）和先后（分层）
   // o.waves：页面开算前知道的面数（questWaves），定候选从者的默认用
-  const ids = questParticipants({ data, account, s, quest: q, waves: o.waves ?? null }).filter((id) => svt.has(id) && legal(id));
+  const pins = !grandQuest && (o.waves ?? restr?.waves) !== 1 ? lockedFront(s.cells) : null;
+  if (pins && (new Set(pins).size !== 3 || pins.some(id=>!svt.has(id)||!legal(id))))
+    throw Error('锁定的三名己方前排有重复或不能参加这个关卡，请检查编队。');
+  const ids = (pins ?? questParticipants({ data, account, s, quest: q, waves: o.waves ?? null })).filter((id) => svt.has(id) && legal(id));
   const tooFew = () => Error('参与的从者不到 3 位，请在“参与的从者 · 候选从者”里多选几位');
   // 不知道几面、这关又没设过：默认的第一层人不够时先读面数，发现是单面本就退回原来的搜索（单面本默认三层全选）
   const unsure = o.waves == null && !s.questCandidates?.[q.id];
@@ -79,7 +84,7 @@ export function practicalSetup(o, tables) {
   const layer = new Map(lists.flatMap((l, i) => l.map((x) => [x.id, i])));
   // 自己指定名单时按名单，不再按层分先后；按层时按层
   const custom = questCandidates(s, q, o.waves ?? null).mode === 'custom';
-  const tierOf = (id) => (id >= SUPPORT_BASE ? 0 : custom ? 0 : layer.get(id) ?? 2);
+  const tierOf = (id) => (pins || id >= SUPPORT_BASE ? 0 : custom ? 0 : layer.get(id) ?? 2);
 
   // 己方练度：培养 / 计算基准（取高的）、逐人调整、账号里没有的用配置；找打法时礼装按设的攻击力
   const atk = ceAtkTable(dataDir);
@@ -88,9 +93,9 @@ export function practicalSetup(o, tables) {
   function ownBuild(id) {
     if (owned(id)) {
       const have = engineServant(account, id, data, { activeGrandIds: [] });
-      return benchBuild({ s, id, have, isGrand: grands.has(id) });
+      return benchBuild({ s, id, sv: svt.get(id), have, isGrand: grands.has(id) });
     }
-    const c = benchBuild({ s, id, have: null });
+    const c = benchBuild({ s, id, sv: svt.get(id), have: null });
     const fake = { ...account, servants: { ...account.servants, [id]: { ...c, hpFou: 0, commandCodes: [null, null, null, null, null] } } };
     return { ...engineServant(fake, id, data, { activeGrandIds: [] }), grand: !!c.grand };
   }
@@ -98,14 +103,16 @@ export function practicalSetup(o, tables) {
 
   // 可借助战：范围、位置、练度（页面上“助战”那一组）
   const roster = s.borrowRosters?.ordinary ?? (s.borrowRosters ? {} : { ids: s.battleSupports, row: s.battleRow });
-  // 编队里锁了助战格时，助战位置以锁的格子为准（和页面 joint.jsx 一样；“可借助战”里存的位置可能是旧值，2026-12-11 修）
-  const fixedAt = (s.cells ?? []).findIndex((c) => c?.kind === 'support');
-  const row = fixedAt >= 0 ? (fixedAt < 3 ? 'front' : 'back') : roster.row ?? '';
+  const friend = supportOf(s);
+  const selectedRow = supportRow(s, roster.row);
+  if (selectedRow && restr?.supportRow && selectedRow !== restr.supportRow) throw Error('所选助战位置与关卡限制冲突。');
+  if (friend?.id != null && (!svt.has(friend.id) || !legal(friend.id))) throw Error('指定的助战从者不能编入这个关卡。');
+  const row = selectedRow || restr?.supportRow;
   const scope = row === 'front' ? 'front' : row === 'back' ? 'back' : 'global';
   const profile = s.borrowProfiles?.ordinary ?? {};
   const range = supportRange(roster);
   const restricted = range.base !== 'all' || range.add.length > 0 || range.remove.length > 0;
-  const borrowable = restricted ? supportIdsOf(roster, data.servants.filter((x) => legal(x.id)), owned) : data.servants.filter((x) => legal(x.id)).map((x) => x.id);
+  const borrowable = friend?.id != null ? [friend.id] : restricted ? supportIdsOf(roster, data.servants.filter((x) => legal(x.id)), owned) : data.servants.filter((x) => legal(x.id)).map((x) => x.id);
   function supportBuild(id) {
     const d = parseBuild(profile.defaults ?? {}, false), v = parseBuild(profile.overrides?.[id] ?? {}, false);
     const b = { ...supportServant(svt.get(id)), ...d, ...v };
@@ -115,11 +122,14 @@ export function practicalSetup(o, tables) {
   }
   const inPool = new Set(ids);
   const supports = {};
-  if (scope !== 'back') for (const id of borrowable) {
-    if (!svt.has(id)) continue;
-    supports[inPool.has(id) ? id : SUPPORT_BASE + id] = supportBuild(id);
+  const unique = restr?.uniqueSvtOnly || q.r?.[quest.phase]?.uniqueSvtOnly;
+  const noRepeat = unique ? new Set((s.cells??[]).filter(c=>c?.kind==='own').map(c=>c.id)) : null;
+  if (friend?.id!=null && noRepeat?.has(friend.id)) throw Error('关卡不允许己方和助战重复编入同一位从者。');
+  if (scope !== 'back' && (!pins || benchSlot(s.cells)>=0)) for (const id of borrowable) {
+    if (!svt.has(id) || noRepeat?.has(id)) continue;
+    supports[!pins && inPool.has(id) ? id : SUPPORT_BASE + id] = supportBuild(id);
   }
-  const shapes = formRoster({dataDir,data,s,ids,own,supports});
+  const shapes = formRoster({dataDir,data,s,ids,own,supports,splitGuests:!!pins});
   const entities = Object.keys(supports).map(Number).filter((k) => k >= SUPPORT_BASE);
   // 能不能组成一队（和下面 allowTrio 的规则一致）：己方 3 位，或己方 2 位加 1 位单独编号的助战（每组最多一位助战）；
   // 助战限前排时，三人里要有能借的（单独编号的，或本身在候选里、也能借的）。
@@ -128,7 +138,7 @@ export function practicalSetup(o, tables) {
   const enough = scope === 'front' ? pairWithSupport || (ids.length >= 3 && ids.some((id) => supports[id])) : ids.length >= 3 || pairWithSupport;
   const lacking = () => (scope === 'front' && !Object.keys(supports).length
     ? Error('助战位置是“前排”，但没有能借的助战，请在“助战 · 可借助战”里选几位') : tooFew());
-  if (!enough && !unsure) throw lacking();
+  if (!enough && !unsure && !o.draft) throw lacking();
   // 编队里锁定的礼装，找打法时就用它（用户 2026-12-11：“如果锁定了就改用锁定礼装”）：
   // 前排固定从者的格子（从者编号 → 礼装）、前排的助战格（给单独编号的助战）。锁了“不带”（null）就不带。
   // 写法和实际编成复核的队伍一样（{ id, lv, limitBreak }），同一场战斗才认得出来、不用再打。
@@ -141,7 +151,7 @@ export function practicalSetup(o, tables) {
   };
   const ownCe = new Map();
   for (const c of (s.cells ?? []).slice(0, 3)) if (c?.kind === 'own' && c.id != null) { const ce = pickCe(c); if (ce !== undefined) ownCe.set(c.id, ce); }
-  const supportCe = fixedAt >= 0 && fixedAt < 3 ? pickCe(s.cells[fixedAt]) : undefined;
+  const supportCe = scope === 'back' ? undefined : pickCe(friend);
   const withCe = (b, ce) => (ce === undefined ? { ...b, ...(bench.ce && { ce: bench.ce }) } : ce ? { ...b, ce } : { ...b });
   // 找打法时用的从者：自己的按基准，单独编号的助战按助战练度；没锁礼装的带按攻击力挑的那张礼装
   const searchBuild = (token, crit = false) => {
@@ -151,7 +161,18 @@ export function practicalSetup(o, tables) {
     return withCe(crit ? critOf(shape.mine) : shape.mine, ownCe.get(shape.id));
   };
 
-  // 御主礼装：默认七件或自选名单，统一按 10 级参加搜索和后续比较
+  // 参考前排可以用账号里未参加本轮试伤的从者。只为这三人另算可用形态，
+  // 不扩充主搜索名单，也不让 formRoster 改动主搜索的助战配置。
+  function referenceRoster(frontIds, borrow) {
+    const mine = frontIds.filter(id => id !== borrow);
+    if (mine.every(id => own.has(id))) return null;
+    const builds = new Map(mine.map(id => [id, own.get(id) ?? ownBuild(id)]));
+    const guests = borrow == null ? {} : { [borrow]: supportBuild(realOf(borrow)) };
+    const forms = formRoster({ dataDir, data, s, ids: mine, own: builds, supports: guests });
+    return { shapes: forms, supports: guests, searchBuild: id => forms.get(id)?.mine };
+  }
+
+  // 御主礼装按默认或自选名单，统一按 10 级参加搜索和后续比较。
   const choice = codeChoice(s);
   const wanted=codeLevels(data.mysticCodes,choice);
   // 保持编队输入校验在读取游戏数据之前。预案复用御主礼装这次读取的技能表。
@@ -159,8 +180,11 @@ export function practicalSetup(o, tables) {
   const costOfSkill=id=>tables.BS.get(id)?.script?.NP_HIGHER?.at(-1)??0;
   const codes=mysticCodeOptions(dataDir,wanted,tables).all;
   const refineCodes=codes.map(({id,level})=>({id,level}));
-  return { svt, q, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
-    searchBuild, codes, refineCodes, shapes, costOfSkill };
+  // 试算从者只参与明确指定的前排。不能把未持有者加入后排自动补位的池子。
+  const simulatedFront=ids.filter(id=>!owned(id));
+  const bondSettings=simulatedFront.length?{...o.bondSettings,simulatedFront}:o.bondSettings;
+  return { svt, q, pins, bondSettings, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
+    searchBuild, referenceRoster, ownBuild, supportBuild, borrowable, codes, refineCodes, shapes, costOfSkill };
 }
 
 /**
@@ -177,37 +201,54 @@ export function referenceFloor(o, st) {
   if (!ref?.enabled) return null;
   // 编队锁定以羁绊计算用的设置为准（和 bondRace 一样）
   const cells = o.bondSettings?.cells ?? [];
-  const problem = referenceProblems(data, ref, { quest: st.q, restr, account, cells, scope: st.scope,
+  const supportLock = o.bondSettings?.supportLock ?? s.supportLock;
+  const problem = referenceProblems(data, ref, { quest: st.q, restr, account, cells, supportLock, scope: st.scope,
     supports: Object.keys(st.supports).map((k) => realOf(+k)), participants: st.ids });
   if (problem) throw Error(problem);
   // 三人在组队里的编号：助战在参与的从者里就用原编号，否则单独编号（和组队一样）
   const front = referenceFront(ref), inPool = new Set(st.ids);
-  const ids = front.map((m) => (m.kind === 'support' && !inPool.has(m.id) ? SUPPORT_BASE + m.id : m.id));
+  const ids = front.map((m) => (m.kind === 'support' && (st.pins || !inPool.has(m.id)) ? SUPPORT_BASE + m.id : m.id));
   const at = front.findIndex((m) => m.kind === 'support');
   const borrow = at >= 0 ? ids[at] : null;
-  const { variants } = referenceCells(ref, cells);
-  const best = referenceBond({ data, account, quest: o.quest, settings: o.bondSettings, scope: st.scope, supports: st.supports, variants, ids, borrow, build: st.searchBuild,
-    formChoices: st.shapes?.combinations(ids,front).map(tokens=>st.shapes.choice(tokens)) });
+  const { variants } = referenceCells(ref, cells, undefined, supportLock);
+  const roster = st.referenceRoster?.(ids, borrow) ?? st;
+  const best = referenceBond({ data, account, quest: o.quest, settings: st.bondSettings ?? o.bondSettings, scope: st.scope, supports: roster.supports, variants, ids, borrow, build: roster.searchBuild,
+    formChoices: roster.shapes?.combinations(ids,front).map(tokens=>roster.shapes.choice(tokens)) });
   if (!best) throw Error('参考打法：这三人在前排时凑不出合法的编成，请看 cost 上限、关卡编成限制和编队里的锁定');
   return { ids, borrow, score: best.score, bond: best.bond, layout: best.layout, support: best.support,
     note: '没有验证打法；后排和没选的礼装由羁绊计算挑。榜上只列羁绊比它高、验证过的结果' };
 }
 
+// 参考下限不需要试伤。已确定是普通多面本时，在引擎启动期间也能接收三人。
+// 只在本轮工作进程内传递，不能从请求传入已算好的分数或编成。
+export function referenceSession(o) {
+  const st=practicalSetup(o);
+  let current=typeof o.onActivity==='function'?null:referenceFloor(o,st);
+  return {st,get current(){return current;},update(ref){
+    const next=referenceFloor({...o,s:{...o.s,reference:ref}},st);
+    if(!next||!Number.isSafeInteger(next.score))throw Error('请先启用并填好参考打法。');
+    if(current&&next.score<current.score)throw Error('本轮已有更高的参考打法。要降低参考下限，请重新计算。');
+    current=next;
+    return current;
+  }};
+}
+
 /** 跑一次。返回 { report, stats, plans, timing }。engines：[{ ask(req) }]，几个就同时用几个 */
-export async function runPractical(o) {
+export async function runPractical(o, prepared=null) {
   const { data, account, s, quest, engines, signal = null, worker = {}, log = () => {}, onProgress = () => {}, onWin = () => {}, onRoute = () => {}, onStage = () => {} } = o;
   const { pause = null } = o;
   const paused = () => pause?.paused && !signal?.aborted;
   // 暂停可能早于引擎就绪。使用同一时钟的差值，避免把启动前的暂停再扣一次。
   const now = () => performance.now() - (pause?.elapsedMs() ?? 0);
   const t0 = now(), elapsed = () => (now() - t0) / 1000;
-  const st = practicalSetup(o);
-  const { svt, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
+  const refs = prepared ?? referenceSession(o);
+  const { st } = refs;
+  const { svt, pins, bondSettings, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
     searchBuild, codes, refineCodes, shapes } = st;
   // 参考打法的羁绊（不用引擎）。填得不对在试伤之前就报错
   // 活动以全程累计羁绊为目标，单局参考值、普通榜首和手动入榜成绩均不能用作下限。
   const activityOnly = typeof o.onActivity === 'function';
-  let reference = activityOnly ? null : referenceFloor(o, st);
+  let reference = activityOnly ? null : refs.current;
   if (reference) log(`参考打法：前排就是这三人时羁绊最高 ${reference.bond}，只找比它高的`);
   const stamps = [];
   const mark = (label) => { stamps.push([label, elapsed()]); onStage(label, elapsed()); };
@@ -247,9 +288,7 @@ export async function runPractical(o) {
   let live=true,activeBond=null;
   function applyReference(ref){
     if(!live||stopped())throw Error('本轮计算已经停止，不能再应用参考打法。');
-    const next=referenceFloor({...o,s:{...s,reference:ref}},st);
-    if(!next||!Number.isSafeInteger(next.score))throw Error('请先启用并填好参考打法。');
-    if(reference&&next.score<reference.score)throw Error('本轮已有更高的参考打法。要降低参考下限，请重新计算。');
+    const next=refs.update(ref);
     activeBond?.raiseFloor(next.score);
     reference=next;
     if(activeBond)hooks.referenceUpdated?.();
@@ -316,23 +355,29 @@ export async function runPractical(o) {
   const rarity = (id) => svt.get(shapes.identity(id))?.r ?? 5;
   const rosterP = Object.entries(probes).map(([id, x]) => {
     const p=settleBranches(x.profile);
-    return {...p,id:+id,person:shapes.identity(+id),rarity:rarity(+id),tdLv:searchBuild(+id).tdLv??5,
+    return {...p,id:+id,person:pins?shapes.owner(+id):shapes.identity(+id),rarity:rarity(+id),tdLv:searchBuild(+id).tdLv??5,
       ...(p.npForms?.length && {npForms:p.npForms.map(v=>settleBranches(v))})};
   });
-  const first = readQuest({ waves, roster: rosterP });
+  const readRules = { fixedFront: !!pins, staged: !pins && rosterP.length>12 };
+  const first = readQuest({ waves, roster: rosterP, rules:readRules });
   const distinct=(rows,n)=>{
     const seen=new Set(), out=[];
     for(const r of rows){
-      const person=shapes.identity(r.id);
+      const person=pins?shapes.owner(r.id):shapes.identity(r.id);
       if(!seen.has(person)){seen.add(person);out.push(r.id);}
       if(out.length===n)break;
     }
     return out;
   };
-  const attackers = [...new Set(first.key.flatMap((w) => distinct(first.waves[w].attackers.filter((a) => a.cls < 5),8)))];
+  const attackers = [...new Set(first.key.flatMap((w) => {
+    const all = first.waves[w].attackers;
+    return distinct(pins ? all : all.filter(a=>a.cls<5).concat(all.filter(a=>a.cls>=5&&a.clear[0])),8);
+  }))];
   const helpScore = (x) => Math.max(...first.key.map((w) => x.buff[w].all));
   const helpers = distinct(first.sheet.slice().sort((a, b) => helpScore(b) - helpScore(a)),24);
-  const pairList = attackers.flatMap((a) => helpers.filter((h) => shapes.identity(h)!==shapes.identity(a)).map((h) => [a, h]));
+  const person=pins?shapes.owner:shapes.identity;
+  const pairList = attackers.flatMap((a) => helpers.filter((h) => person(h)!==person(a) &&
+    !(pins && isSupportEntity(person(a)) && isSupportEntity(person(h)))).map((h) => [a, h]));
   const pairs = {};
   await each(pairList, async (e, [a, h]) => {
     const r = await askProbe(e,{ mode: 'probePair', npOnly: true, quest, team: [searchBuild(a), searchBuild(h)], mysticCode: null, options: opts });
@@ -343,7 +388,7 @@ export async function runPractical(o) {
   mark(`实测 ${pairList.length} 对`+(reused?'（单人和搭档共复用 '+reused+' 次试伤）':''));
 
   // ③ 读本，打法方案（用户勾掉的不试）
-  const reading = readQuest({ waves, roster: rosterP, pairs });
+  const reading = readQuest({ waves, roster: rosterP, pairs, rules:readRules });
   const off = new Set(s.practicalPlansOff?.[quest.id] ?? []);
   const plans = reading.plans.map((p) => ({ key: planKey(p), label: planLabel(p), on: !off.has(planKey(p)) }));
   mark(`读本 ${plans.length} 套方案`);
@@ -355,13 +400,14 @@ export async function runPractical(o) {
   }));
   while (paused()) await pause.wait();
   if (stopped()) return stopResult(plans);
-  const pool = activityOnly ? { n:0, count:()=>0, close(){} } : bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: o.bondSettings, scope, supports, frontForms }, log, pause, signal });
+  const pool = activityOnly ? { n:0, count:()=>0, close(){} } : bondPool({ n: speed.bondThreads, worker: { ...worker, quest, settings: bondSettings, scope, supports, frontForms }, log, pause, signal });
   try {
     let backupsDirty=false, sentBackup=false;
-    const settings = activityOnly && o.activityCells ? {...o.bondSettings,cells:o.activityCells} : o.bondSettings;
+    const settings = activityOnly && o.activityCells ? {...bondSettings,cells:o.activityCells} : bondSettings;
     const required=activityOnly?settings.cells?.slice(0,3).map(c=>c?.id).filter(Boolean):null;
     // 只有用户锁死的前排身份可以在生成前过滤。助战单独编号时仍按真实从者匹配。
-    const allowTrio=required?.length ?
+    const allowTrio=pins ? t=>matchesFixedTrio(t.map(shapes.owner),pins)&&shapes.allowed(t,scope) :
+      required?.length ?
       t=>required.every(id=>t.some(token=>shapes.identity(token)===id))&&shapes.allowed(t,scope) :
       t=>shapes.allowed(t,scope);
     const bond = bondRace({ data, account, quest, options: opts, settings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,
@@ -380,7 +426,7 @@ export async function runPractical(o) {
     const out = await race({ reading, roster: rosterP, pairs, codes, rules: {
       tierOf: token=>tierOf(shapes.owner(token)), maxTier: Infinity, planAllowed: (i) => plans[i]?.on !== false,
       // 外观可参与读本，但同一人不能同时占两个位置。送到羁绊计算前还原原始编号和身份。
-      owner:shapes.owner, formChoice:shapes.choice,
+      pins, scope, owner:shapes.owner, formChoice:shapes.choice,
       costOfSkill:st.costOfSkill,
       allowTrio,
     }, engines, quest, options: opts, build: (id) => searchBuild(id), bond, warn: log, signal, pause,
@@ -429,7 +475,7 @@ export async function recheckBackup(o) {
   const askNow = stop ? (req) => Promise.race([ask(req), stop.then(() => ({ ok: false, error: '已停止' }))]) : ask;
   // 那次计算有参考打法时，下限照样用：只核对、只收比它高的（和那次计算的实际编成一样多）
   const reference = referenceFloor(o, st);
-  const bond = bondRace({ data, account, quest, options: st.opts, settings: o.bondSettings, scope: st.scope, boardSize: st.boardSize,
+  const bond = bondRace({ data, account, quest, options: st.opts, settings: st.bondSettings, scope: st.scope, boardSize: st.boardSize,
     supports: st.supports, refineCodes:selected, codeProfiles:codes, build: (id) => st.searchBuild(id), atk: st.atk, floor: reference?.score ?? null,
     warn: (msg) => { if (!signal?.aborted) log(msg); } });
   // 找打法时的队伍（和 race 一样按三人的顺序），实际编成只换礼装
@@ -437,7 +483,7 @@ export async function recheckBackup(o) {
   const formChoice=st.shapes.choice(tokens);
   const baseline = tokens.map(token=>st.searchBuild(token));
   const result=await bond.recheck(ids, route, mc, askNow, () => signal?.aborted === true, baseline,
-    { formChoice, placementChange:o.placementChange, done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, alternatives:selected, includeOriginal, onProgress,
+    { formChoice, forecast:o.forecast, placementChange:o.placementChange, done: Array.isArray(entry.done) ? entry.done : [], position:entry.position??null, varyNp:true, alternatives:selected, includeOriginal, onProgress,
       teamEffects:team=>readTeamEffects(o.dataDir, tables, team) });
   if(result.ok)result.allowMainBest=!result.win.mysticCode || st.codes.some(c=>c.id===result.win.mysticCode.id);
   return result;

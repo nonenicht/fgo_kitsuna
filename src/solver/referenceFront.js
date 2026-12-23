@@ -6,6 +6,7 @@
 // 旧的存档照样能读。网页和本机服务共用，不依赖 Node。
 import { svtAllowed } from '../core/input.js';
 import { ceStatsError, isCE } from './ceStats.js';
+import { lockedFront, locksForParty } from './lockedFront.js';
 
 const normCe = (x) => (x === undefined || x === 'auto' ? 'auto' : x === null ? null : isCE(x) ? x : 'auto');
 
@@ -32,15 +33,17 @@ const free = (c) => !c || (c.kind === 'ownAny' && normCe(c.ces?.[0]) === 'auto')
  * 返回 { variants（几种六格，前排三格都填好；羁绊不同的才各留一份）, problem（对不上时的说明） }。
  * nameOf(id)：报错时的从者名字。
  */
-export function referenceCells(reference, teCells = [], nameOf = (id) => '#' + id) {
+export function referenceCells(reference, teCells = [], nameOf = (id) => '#' + id, supportLock = null) {
   const front = referenceFront(reference);
-  const te = Array.from({ length: 6 }, (_, i) => teCells?.[i] ?? null);
+  const te = locksForParty(Array.from({ length: 6 }, (_, i) => teCells?.[i] ?? null),front,supportLock);
   const fail = (problem) => ({ variants: [], problem });
   const sup = front.findIndex((m) => m.kind === 'support');
   const teSup = te.findIndex((c) => c?.kind === 'support');
+  if (sup >= 0 && supportLock?.id != null && front[sup].id !== supportLock.id)
+    return fail('参考打法的助战与指定的助战从者不符');
   for (let i = 3; i < 6; i++) {
     const c = te[i];
-    if (c?.kind === 'own' && front.some((m) => m.id === c.id)) return fail(`参考打法：编队${at(i)} 锁定了 ${nameOf(c.id)}，参考打法又把他放在前排`);
+    if (c?.kind === 'own' && front.some((m) => m.kind==='own' && m.id === c.id)) return fail(`参考打法：编队${at(i)} 锁定了 ${nameOf(c.id)}，参考打法又把他放在前排`);
   }
   if (teSup >= 3 && sup >= 0) return fail(`参考打法：编队里助战锁在${at(teSup)}，前排里不能有助战`);
   for (let i = 0; i < 3; i++) {
@@ -58,6 +61,7 @@ export function referenceCells(reference, teCells = [], nameOf = (id) => '#' + i
   let clash = null;
   // 参考里的一位 m 放进编队第 i 格（锁定 c）。放不进返回 null
   function merge(m, c, i) {
+    if (free(c) && m.kind === 'support' && supportLock) c = supportLock;
     if (!free(c)) {
       if (c.kind === 'own' && (m.kind !== 'own' || m.id !== c.id)) return null;
       if (c.kind === 'ownAny' && m.kind !== 'own') return null;
@@ -114,7 +118,9 @@ export function referenceProblems(data, reference, ctx = {}) {
   const n = front.filter((m) => m.id != null).length;
   if (n < 3) return `参考打法：前排三位都要选（现在选了 ${n} 位）`;
   for (const [i, m] of front.entries()) if (!svt.has(m.id)) return `参考打法：前排 ${i + 1} 找不到这位从者（#${m.id}）`;
-  if (new Set(front.map((m) => m.id)).size < 3) return '参考打法：同一位从者不能选两次';
+  const pins=lockedFront(cells);
+  if(restr?.uniqueSvtOnly && front.some(m=>m.kind==='support'&&cells?.some(c=>c?.kind==='own'&&c.id===m.id)))return '参考打法：这个关卡不能重复编入同一位从者';
+  if (new Set(front.map((m) => pins&&!restr?.uniqueSvtOnly?m.kind+'/'+m.id:m.id)).size < 3) return '参考打法：同一位从者不能选两次';
   const sups = front.filter((m) => m.kind === 'support');
   if (sups.length > 1) return '参考打法：前排最多一位助战';
   const mine = owned ?? ((id) => !!account?.servants?.[id]);
@@ -138,7 +144,7 @@ export function referenceProblems(data, reference, ctx = {}) {
     if (why) return `参考打法：前排 ${i + 1} 的礼装 ${ce.cn || ce.jp}：${why}`;
   }
   if (cells) {
-    const r = referenceCells(reference, cells, nameOf);
+    const r = referenceCells(reference, cells, nameOf, ctx.supportLock);
     if (r.problem) return r.problem;
   }
   return null;

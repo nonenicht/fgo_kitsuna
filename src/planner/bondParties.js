@@ -19,7 +19,7 @@ function positions(inp, free, friend) {
   for (const pos of spots) {
     if (pos >= 0 && inp.supportRow && inp.supportRow !== (pos < 3 ? 'front' : 'back')) continue;
     const cells = inp.cells.slice();
-    if (pos >= 0) cells[pos] = { kind: 'support', ces: [friend.id, null] };
+    if (pos >= 0) cells[pos] = { kind: 'support', ...friend.svt, ces: [friend.id, null] };
     const order = open.filter(i=>i!==pos);
     const n = free.length;
     const limit = Math.min(n, fixed.length);

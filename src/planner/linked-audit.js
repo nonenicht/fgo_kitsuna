@@ -1,5 +1,7 @@
 // 逐段复算联动排程。求解器只提供建议值，锁格、库存、提前兑换和收支均重新核对。
 // 战斗是否通过由外层按实际前排逐一核验，此处不下战斗结论。
+import {linkedLocks} from './linked-locks.js';
+import {supportRow} from '../core/support.js';
 import {available,gainFor} from './plan.js';
 import {plus,dropsFor} from './bond.js';
 
@@ -11,9 +13,19 @@ const check=(value,message)=>{if(!value)throw Error('联动排程复算失败，
 function verifyLayout(ctx,o){
   const cells=o.layout?.cells,event=ctx.e,builds=[],used={};
   check(cells?.length===6&&cells.filter(c=>c?.kind==='support').length===1,'助战数量不符');
+  ctx=linkedLocks(ctx,cells);
   for(const [i,c] of cells.entries()){
-    const lock=ctx.cells[i],id=c?.ces?.[0]??null,build=c?.ceBuilds?.[0];
+    const lock=ctx.cells[i]??(c?.kind==='support'?ctx.settings?.supportLock:null),id=c?.ces?.[0]??null,build=c?.ceBuilds?.[0];
     const support=c?.kind==='support';
+    if(support){
+      const row=supportRow(ctx.settings)||ctx.restr?.supportRow;
+      check(!row||(i<3)===(row==='front'),'助战位置与锁定冲突');
+      if(ctx.supportStats)check(build?.lv===ctx.supportStats.lv&&build?.limitCount===ctx.supportStats.limitCount,'助战礼装练度与锁定冲突');
+    }
+    if(!support&&ctx.fixedStats?.[i]){
+      const st=ctx.fixedStats[i];
+      check(build?.lv===st.lv&&build?.limitCount===st.limitCount,'己方礼装练度与锁定冲突');
+    }
     if(c?.id&&event.servantEffects?.length&&!(support&&ctx.restr?.npcSupport)){
       const f=ctx.servants.get(c.id)?.forms?.[c.form??0];
       builds.push(dropsFor(event,c.id,f,support));

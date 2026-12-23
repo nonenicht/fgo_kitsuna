@@ -1,6 +1,6 @@
 // 队伍内仍使用原来的从者编号。临时编号只存在于试伤、读本和分工排序中，绝不交给战斗或羁绊引擎。
 import { combatForms } from './combatForms.js';
-import { realOf, isSupportEntity } from './verifiedBond.js';
+import { realOf, isSupportEntity } from './lockedFront.js';
 
 function dressed(b, look) {
   if (!b || look == null) return null;
@@ -9,7 +9,7 @@ function dressed(b, look) {
 const equal = (a,b) => a?.own === b?.own && a?.support === b?.support;
 export const shapeKey = choices => choices?.map(c => (c.own ?? '-')+':'+(c.support ?? '-')).join(',') ?? '';
 
-export function formRoster({dataDir,data,s,ids,own,supports}) {
+export function formRoster({dataDir,data,s,ids,own,supports,splitGuests=false}) {
   const options = combatForms(dataDir,data);
   // supports 会被填入自动选择的代表外观。手动选另一合法外观时需要查填入前的上限与锁定。
   const originalSupport = {...supports};
@@ -67,7 +67,7 @@ export function formRoster({dataDir,data,s,ids,own,supports}) {
     const forced=people.filter(p=>!p.mine);
     if(forced.length>1 || (forced.length && scope==='back'))return false;
     if(scope==='front'&&!people.some(p=>p.friend))return false;
-    return new Set(people.map(p=>realOf(p.id))).size===tokens.length;
+    return new Set(people.map(p=>splitGuests?p.id:realOf(p.id))).size===tokens.length;
   }
   // 旧备选兼容默认外观；带外观的记录必须逐人匹配本轮允许的分支。
   function restore(group,choices) {

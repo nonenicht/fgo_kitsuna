@@ -4,6 +4,34 @@ import { it, expect } from 'vitest';
 import { readQuest } from '../src/solver/questRead.js';
 import { teamAssessor, pickTeams, describeTeam, planScript, teamStream } from '../src/solver/questTeams.js';
 
+// 两个批次的并集必须等于一次性生成。每种分工保留自己的宝具、御主礼装和技能分配。
+it('分批生成不会丢失估算增伤、补刀或同一三人的其他安排',()=>{
+  const people=[
+    svt(1,{aoe:true,dmg:80000,self:110}),svt(2,{aoe:true,dmg:128000,adv:true,self:120}),
+    svt(3,{aoe:true,dmg:83000,self:120,effects:[buff('upAtk',600,3)]}),
+    svt(4,{dmg:100000,self:100}),svt(5,{dmg:135000,self:120,adv:true}),
+    svt(6,{aoe:true,dmg:85000,self:120,effects:[buff('upNpdamage',800,2)]})
+  ];
+  const waves=[[70000,70000],[98000,128000],[146000]];
+  const args={roster:people,viableOnly:true,rules:{tierOf:id=>id%2}};
+  const baseline=teamStream({...args,reading:readQuest({waves,roster:people})});
+  const batched=teamStream({...args,reading:readQuest({waves,roster:people,rules:{staged:true}})});
+  const sig=t=>JSON.stringify([t.ids,t.plan,t.pattern,t.tier,t.members,t.mcTry,t.score]);
+  const unroll=g=>[...g].flat().map(sig).sort();
+  const full=unroll(baseline.groups),first=[],more=[];
+  for(const rows of batched.groups){
+    if(!rows.length)continue;
+    const {ids,tier}=rows[0];
+    batched.remember(ids);
+    first.push(...rows.map(sig));
+    more.push(...batched.more(ids,tier).map(sig));
+  }
+  const late=unroll(batched.later);
+  expect(first.length).toBeGreaterThan(0);
+  expect(more.length+late.length).toBeGreaterThan(0);
+  expect([...first,...more,...late].sort()).toEqual(full);
+});
+
 // 一位从者：开场 20、自充 self（默认 30），宝具对任意敌人打 dmg
 const svt = (id, { aoe = false, dmg = 100000, adv = false, sp = false, crit = 20000, effects = [], self = 30, extra = {} } = {}) => ({
   id, rarity: 5, tdLv: 5, aoe, effects, initial: 20, self, ...extra,
@@ -46,6 +74,64 @@ const codes = [
 // 第一面 30 万单怪，第二面小怪群，第三面 75 万大怪带小怪
 const waves = [[300000], [35000, 36000, 49000], [56000, 750000]];
 const reading = readQuest({ waves, roster });
+
+// 三位出手者各放一次宝具，比较的是同一份分工可选的每件礼装。
+function chargesTrial(gauges, choices) {
+  const people = gauges.map((g,i)=>svt(i+1, {aoe:true,dmg:500000,self:g-20}));
+  const input = {waves:[[100000],[100000,100000],[100000]],roster:people};
+  const assess = teamAssessor({...input,reading:readQuest(input),codes:choices});
+  return assess.assessAll([1,2,3]).find(t=>t.members.every(m=>m.np.length===1));
+}
+
+it('群充各给一份，三人同时缺 10% 或 5% 都能补齐，不能把多余部分转让',()=>{
+  for (const amount of [10,5]) for (const target of ['ptAll','ptFull','ptOther']) {
+    const gain = amount*100;
+    const group = {id:7,effects:[fx(71,'gainNp',target,'',gain)]};
+    const single = {id:8,effects:[fx(81,'gainNp','ptOne','',gain)]};
+    const t=chargesTrial(Array(3).fill(100-amount),[single,group]);
+    expect(t.mcTry).toEqual([7]);
+    expect(t.energy.map(x=>x.gap)).toEqual([0,0,0]);
+    expect(chargesTrial([100-amount*2,100,100],[group]).mcTry).toEqual([]);
+  }
+});
+it('群充与单充按同一件礼装各自计入，不能把两件的效果拼在一起',()=>{
+  const party=fx(101,'gainNp','ptAll','',1000);
+  const one=fx(102,'gainNp','ptOne','',1000);
+  const choices=[{id:10,effects:[party]},{id:11,effects:[one]},{id:12,effects:[party,one]}];
+  expect(chargesTrial([80,90,90],choices).mcTry).toEqual([12]);
+  expect(chargesTrial([79,90,90],choices).mcTry).toEqual([]);
+});
+it('同额充能可共用估算，胜出的礼装仍记录本件的技能编号',()=>{
+  const weak={id:21,effects:[fx(211,'gainNp','ptOne','',1000)]};
+  const strong={id:22,effects:[fx(222,'gainNp','ptOne','',1000),fx(223,'addState','ptOne','upAtk:[]:[]',500)]};
+  for(const list of [[weak,strong],[strong,weak]]) {
+    const t=chargesTrial([90,100,100],list);
+    expect(t.mcTry).toEqual([22,21]);
+    expect(t.mc.id).toBe(22);
+    expect(t.energy.flatMap(e=>e.used.filter(s=>s.by==='mc').map(s=>s.skill))).toEqual([222]);
+  }
+});
+it('整份礼装名单与逐件筛选给出的可选分工相同，含多宝具、减冷却和不同颜色',()=>{
+  const people=[svt(7,{aoe:true,dmg:210000,self:180}),svt(8,{aoe:true,dmg:175000,self:80}),
+    svt(9,{dmg:310000,self:80})];
+  for(const [i,p] of people.entries()) for (const w of p.matchup) for (const m of w) m.color=i+1;
+  const role=(id,...waves)=>({all:[id],waves});
+  const plan=people=>({picks:['aoe','aoe','aoe'],burst:[],lasting:[],extra:[],patterns:[{people}]});
+  const read={sheet:[],rules:{finish:1},waves:[0,1,2].map(w=>({top:0,attackers:people.map((p,i)=>({
+    id:p.id,color:i+1,frac:w!==2 ? 1 : [0.45,0.41,0.4][i]
+  }))})),plans:[plan([role(7,0,2),role(8,1),role(9,2)]),plan([role(7,0),role(8,1),role(9,2)])]};
+  const choices=[...codes,...Array.from({length:31},(_,i)=>({id:50+i,effects:[
+    fx(501,'addState','ptOne','upCommandall:[{"id":400'+(1+i%3)+'}]:[]',100+50*i)]}))];
+  const run=list=>teamAssessor({roster:people,reading:read,codes:list}).assessAll([7,8,9]);
+  const all=run(choices);
+  expect(all.some(t=>t.members.reduce((s,m)=>s+m.np.length,0)>3)).toBe(true);
+  expect(all[0].mcTry.length).toBeGreaterThan(0);
+  expect(all[0].mcTry.length).toBeLessThan(choices.length);
+  expect(all[1].mcTry).toEqual([]);
+  const key=t=>JSON.stringify([t.plan,t.pattern,t.members.map(m=>[m.id,m.np])]);
+  const keys=(ts,id)=>ts.filter(t=>t.mcTry.includes(id)).map(key).sort();
+  for(const m of choices)expect(keys(all,m.id)).toEqual(keys(run([m]),m.id));
+});
 const { assess } = teamAssessor({ reading, roster });
 const member = (t, id) => t.members.find((m) => m.id === id);
 
@@ -154,7 +240,12 @@ it('锁卡的面要有人锁、有人被锁；只能锁队友的人不能锁自�
   // 把“被锁卡的人”改成只有 500 号自己：他只能锁队友，这套方案不成立，退到第一面放宝具
   const only = structuredClone(r);
   for (const p of only.plans) for (const e of p.extra) if (e.role === 'cards') e.all = [500];
-  expect(teamAssessor({ reading: only, roster }).assess([100, 300, 500]).picks[0]).toBe('anyNp');
+  const withoutSelf=teamAssessor({ reading: only, roster });
+  const choices=withoutSelf.assessAll([100,300,500]).map(x=>x.picks[0]);
+  expect(choices).toContain('anyNp');
+  expect(choices).not.toContain('cardsLocked');
+  // 中性宝具获得队友加成后也能参与该面，不能靠“只能锁队友”的技能强行自锁。
+  expect(withoutSelf.assess([100, 300, 500]).picks[0]).toBe('strongNp');
   // 如果他能锁自己，就成立
   only.sheet.find((x) => x.id === 500).lockSelf = true;
   expect(teamAssessor({ reading: only, roster }).assess([100, 300, 500]).picks[0]).toBe('cardsLocked');

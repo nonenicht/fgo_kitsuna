@@ -1,4 +1,5 @@
-export const defaultCodeIds=[110,120,190,170,330,40,410];
+// 自选名单按用户保存的值直接使用。只有自动模式与恢复默认使用这份名单。
+export const defaultCodeIds=[110,120,190,170,330,40,410,100,240,260,340];
 
 export function selectedCodeIds(catalog, choice) {
   const ids=choice?.mode==='custom' ? choice.ids ?? [] : defaultCodeIds;

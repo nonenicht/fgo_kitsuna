@@ -1032,6 +1032,22 @@ describe.skipIf(!hasData)('未决分支和非单调培养', () => {
     expect(r.stats.allTargetsProven).toBe(false);
   });
 
+  it('普通单面仅锁助战礼装，两种站位使用同一张未满破副本',async()=>{
+    const o=ordinary(), [ce]=Object.keys(o.account.ces).map(Number);
+    const st={limitCount:0,lv:ceLevelCap(o.data,ce,0)};
+    const supportLock={kind:'support',row:'',ces:[ce,null],ceStats:[st,null]};
+    const seen=[];
+    const r=await jointSearch({...o,settings:{supportLock},engine:engineFor(req=>{seen.push(req.team);return verified;})});
+    for(const board of [r.preferred.supportFront,r.preferred.supportBack]){
+      const first=board.tiers.current.results[0];
+      expect(first.layout.find(c=>c?.kind==='support').ces[0]).toBe(ce);
+      expect(first.supportMlb[0]).toBe(false);
+    }
+    const front=seen.flat().filter(x=>x?.support);
+    expect(front.length).toBeGreaterThan(0);
+    for(const x of front)expect(x.ce).toMatchObject({id:ce,lv:st.lv,limitBreak:false});
+  },60000);
+
   it('普通关卡指定助战后排时不虚构前排分数，也不阻止合法站位完成证明', async () => {
     const r = await jointSearch({ ...ordinary({ supportRow: 'back' }), engine: engineFor(() => verified) });
     expect(r.preferred.supportFront.initialUpper).toBeNull();

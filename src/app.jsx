@@ -4,7 +4,7 @@ import { Planner } from './planner/Planner.jsx';
 import { effective, settingsPatch } from './account/profile.js';
 import './profile.css';
 import { useSettings } from './store.js';
-import { buildInput, questCategory } from './core/input.js';
+import { questCategory } from './core/input.js';
 import { bondWindow } from './core/campaign-bond.js';
 import { withRearRange } from './solver/practicalSettings.js';
 import { useClientUpdates } from './ui/client-update.jsx';
@@ -19,8 +19,9 @@ import { AccountSettings } from './ui/account.jsx';
 import { ServantPickerModal, Face, svtName } from './ui/common.jsx';
 import { Help } from './ui/help.jsx';
 import { isOwnedSvt, svtAllowed, grandCandidates, activeGrand } from './core/input.js';
-import { cellsCEProblems, ceStatsOf, lockedCESlots } from './solver/ceStats.js';
-import { ceEffect } from './core/bond.js';
+import { cellsCEProblems } from './solver/ceStats.js';
+import { supportOf, supportFields, supportSettings, oldSupportRow } from './core/support.js';
+import { pureBondInput } from './solver/pureBond.js';
 
 const TABS = [
   ['calc', '配队计算'],
@@ -142,7 +143,8 @@ export function App({ initialData }) {
   );
 }
 
-function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite }) {
+function CalcPage({ data, s: draft, update, quest, goTab, account,consumeAll,onFavorite }) {
+  const s = useMemo(() => supportSettings(draft, oldSupportRow(draft, quest)), [draft, quest]);
   const [run, setRun] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -202,34 +204,16 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
 
   // 编队里锁定的礼装要填好突破和等级才能算（SPEC 第 10 节 2026-12-11），和实战计算同一条规则
   const lockCtx = { grandQuest, grandId: grandUse, supportSlots: grandQuest && s.grandSupport2 ? 2 : 1, npcSupport: !!restr?.npcSupport };
-  const ceProblem = cellsCEProblems(data, s.cells, lockCtx)[0] ?? '';
+  const ceProblem = cellsCEProblems(data, supportFields(s), lockCtx)[0] ?? '';
   const calc = () => {
     setErr('');
     if (ceProblem) { setErr(ceProblem); return; }
-    const grandId=quest?.kind==='grand'?activeGrand(s,quest):null;
-    const ownCEs=s.cells.flatMap(c=>c?.kind==='own'?(c.ces??[]).slice(0,c.id===grandId?2:1):c?.kind==='ownAny'?(c.ces??[]).slice(0,1):[]).filter(Number.isInteger);
-    if(new Set(ownCEs).size!==ownCEs.length){
-      setErr('仅羁绊计算每种己方礼装最多锁定一张。同一种礼装锁定在几格时，请运行实战计算。');return;
-    }
+    if (!quest) { setErr('请先选择关卡'); return; }
     // 只算羁绊没有人作战，六格都按“后排（只拿羁绊）”的范围挑，不用这个关卡的候选从者（用户 2026-12-11）
     const rs = withRearRange(s, { data, quest, restr, questCategory });
-    // 锁定的己方礼装满不满破按格子里填的突破算（上面已限定每种最多锁一张）
-    const ceMlb = { ...rs.ceMlb };
-    for (const c of s.cells) {
-      if (c?.kind !== 'own' && c?.kind !== 'ownAny') continue;
-      for (const k of lockedCESlots(c, lockCtx)) ceMlb[c.ces[k]] = ceStatsOf(c, k).limitCount >= 4;
-    }
     const bondAsOf = bondWindow(data, quest).from;
-    const b = buildInput(data, { ...rs, ceMlb, bondAsOf }, restr);
+    const b = pureBondInput(data, { ...rs, bondAsOf }, quest, restr, account);
     if (b.error) { setErr(b.error); return; }
-    // 助战格锁定、没满破的礼装按没满破算（SPEC 第 10 节 2026-12-11）。这个编号只给锁定的那一位用，从自动挑的名单里拿掉
-    const supCell = s.cells.find((c) => c?.kind === 'support');
-    for (const k of lockedCESlots(supCell, lockCtx)) {
-      const id = supCell.ces[k], ce = data.ces.find((x) => x.id === id);
-      if (!ce || ceStatsOf(supCell, k).limitCount >= 4) continue;
-      b.inp.supEff[id] = ceEffect(ce, false, true);
-      b.inp.supAuto = b.inp.supAuto.filter((x) => x !== id);
-    }
     workerRef.current?.terminate();
     const w = new Worker(new URL('./core/worker.js', import.meta.url), { type: 'module' });
     workerRef.current = w;
@@ -239,7 +223,7 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
       setBusy(false);
       w.terminate();
       if (!ev.data.ok) { setErr('计算出错：' + ev.data.error); return; }
-      setRun({ inp: b.inp, res: ev.data.res, teapot: s.teapot, quest: b.quest, bond: b.bond, phase: b.phase, notes: b.notes,
+      setRun({ inp: b.inp, res: ev.data.res, support: supportOf(s), teapot: s.teapot, quest: b.quest, bond: b.bond, phase: b.phase, notes: b.notes,
         bondAsOf, version: data.generatedAt });
     };
     w.onerror = (e) => { setBusy(false); setErr('计算出错：' + e.message); };
@@ -275,7 +259,7 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
 
       <section class="card">
         <h2>2. 编队（前排 3 格 + 后排 3 格）</h2>
-        <TeamGrid account={FULL?account:null} data={data} s={s} update={update} quest={quest} restr={restr} />
+        <TeamGrid account={FULL?account:null} data={data} s={draft} update={update} quest={quest} restr={restr} />
       </section>
 
       <section class="card">
@@ -296,13 +280,13 @@ function CalcPage({ data, s, update, quest, goTab, account,consumeAll,onFavorite
           <label><input type="checkbox" checked={s.teapot} onChange={(e) => update({ teapot: e.currentTarget.checked })} /> 茶壶（羁绊 ×2，只影响显示）</label>
           <label><input type="checkbox" checked={s.allowB15} onChange={(e) => update({ allowB15: e.currentTarget.checked })} /> 允许程序加入绊15从者</label>
           <Help>绊15 的从者会给全队 +25%（标成“已到上限”的自己不再获得羁绊）。不勾时，程序不会自己加入绊15 从者；你在编队里锁定的照样用。</Help>
-          <label>助战礼装
+          <label>自动选助战礼装
             <select value={s.supportMode} onChange={(e) => update({ supportMode: e.currentTarget.value })}>
               <option value="all">A：所有羁绊礼装</option>
               <option value="list">B：只用好友能借到的（在“礼装”页勾选）</option>
             </select>
             {/* 问号放在选项里面，窄屏折行时跟着下拉框，不单独掉到下一行（2026-12-11 排版） */}
-            <Help>A：假设好友的助战带什么羁绊礼装都借得到。B：只用你在“礼装”页勾选的好友礼装。</Help>
+            <Help>手动指定的助战礼装优先。A：假设好友的助战带什么羁绊礼装都借得到。B：只用你在“礼装”页勾选的好友礼装。</Help>
           </label>
         </div>
         <div class="row gap">

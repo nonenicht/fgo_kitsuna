@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { evaluateLayout, formCost } from '../core/bond.js';
 import { Face, svtName, CEName, pct } from './common.jsx';
+import { ceStatsText } from '../solver/ceStats.js';
 import { EventBondLine } from './event-bond.jsx';
 
 export function Results({ data, run }) {
@@ -16,12 +17,12 @@ export function Results({ data, run }) {
         {res.stats.timedOut ? ' · 超时，结果可能不是最优' : ''}
       </div>
       {notes?.length > 0 && <div class="small restr">{notes.map((n) => <div>· {n}</div>)}</div>}
-      {res.results.map((r, k) => <Plan data={data} inp={inp} r={r} rank={k + 1} teapot={teapot} />)}
+      {res.results.map((r, k) => <Plan data={data} inp={inp} support={run.support} r={r} rank={k + 1} teapot={teapot} />)}
     </div>
   );
 }
 
-function Plan({ data, inp, r, rank, teapot }) {
+function Plan({ data, inp, support, r, rank, teapot }) {
   // 用户可以把等价从者换上去（cost 放得下就行）：swaps = { 格子: 从者 id }
   const [swaps, setSwaps] = useState({});
   // 展开状态放在这里（下面的小组件每次渲染都是新函数，自己的 state 会被重置）
@@ -40,7 +41,7 @@ function Plan({ data, inp, r, rank, teapot }) {
   const mul = teapot ? 2 : 1;
   const rowOf = new Map(ev.rows.map((x) => [x.id, x]));
   const svById = (id) => data.servants.find((x) => x.id === id);
-  const ceById = (id) => data.ces.find((x) => x.id === id);
+  const ceById = (id) => data.ces.find((x) => x.id === (inp.ceCopies?.[id]?.id ?? id));
   const target = inp.mode === 'target' ? svById(inp.targetId) : null;
   return (
     <div class="card plan">
@@ -71,7 +72,8 @@ function Plan({ data, inp, r, rank, teapot }) {
       return (
         <div class="cell support">
           <div class="muted small">助战</div>
-          {c.ces.map((id) => <CELine id={id} alts={null} />)}
+          {c.id != null && svById(c.id) && <div class="row gap"><Face sv={svById(c.id)} size={44} /><b>{svtName(svById(c.id))}</b></div>}
+          {c.ces.map((id, k) => <CELine id={id} alts={null} stats={Number.isInteger(id) && support?.ces?.[k] === id ? support.ceStats?.[k] : null} />)}
           {alt?.ceAlts?.some((a) => a?.length) && <AltCEs lists={alt.ceAlts} />}
         </div>
       );
@@ -89,8 +91,8 @@ function Plan({ data, inp, r, rank, teapot }) {
           </div>
         </div>
         {sv.forms.length > 1 && <div class="form-note">形态：{form?.label}</div>}
-        <CELine id={c.ces[0]} label="礼装" alts={alt?.ceAlts?.[0]} />
-        {inp.grandQuest && c.id === inp.grandId && <CELine id={c.ces[1]} label="报酬位" alts={alt?.ceAlts?.[1]} />}
+        <CELine id={c.ces[0]} own label="礼装" alts={alt?.ceAlts?.[0]} />
+        {inp.grandQuest && c.id === inp.grandId && <CELine id={c.ces[1]} own label="报酬位" alts={alt?.ceAlts?.[1]} />}
         {row && (
           <div class="bond">
             <b>{row.bond * mul}</b>
@@ -103,12 +105,13 @@ function Plan({ data, inp, r, rank, teapot }) {
     );
   }
 
-  function CELine({ id, label, alts }) {
+  function CELine({ id, label, alts, own, stats = own ? inp.ceCopies?.[id] : null }) {
     const ce = id != null ? ceById(id) : null;
     return (
       <div class="ce-line small">
         {label && <span class="muted">{label}：</span>}
         {ce ? <CEName ce={ce} /> : <span class="muted">无</span>}
+        {stats && <span class="muted small"> · {ceStatsText(stats)}</span>}
         {alts?.length > 0 && <span class="muted">（可换成：<CEList ids={alts} n={3} />）</span>}
       </div>
     );

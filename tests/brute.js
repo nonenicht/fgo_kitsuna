@@ -69,7 +69,7 @@ export function bruteForce(inp) {
       const out = cells.map((c) => (c ? { ...c } : null));
       own.forEach((i, k) => { out[i] = { kind: 'own', id: cells[i].id, form: forms[k], ces: [null, null] }; });
       slots.forEach(([i, s], k) => { out[i].ces[s] = assign[k]; });
-      out[supIdx] = { kind: 'support', ces: sup.slice() };
+      out[supIdx] = { ...cells[supIdx], kind: 'support', ces: sup.slice() };
       // 活动自身及全队加成都交给求值器按实际出战成员计算，穷举时不按加成合并候选。
       const ev = evaluateLayout(inp, { cells: out });
       count++;
@@ -95,7 +95,7 @@ export function bruteForce(inp) {
         const u = units[k];
         const any = anyCells.includes(e);
         if (any && u.support) continue;
-        const c = u.support ? { kind: 'support', ces: Array(supSlots).fill('auto') }
+        const c = u.support ? { kind: 'support', ces: Array(supSlots).fill('auto'), ...inp.supportPick }
           : { kind: 'own', id: u.id, form: null, ces: [any ? cells0[e].ces?.[0] ?? null : 'auto', 'auto'] };
         used.add(e); cells[e] = c;
         place(k + 1, used, cells);

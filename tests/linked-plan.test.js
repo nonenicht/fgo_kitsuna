@@ -167,6 +167,86 @@ describe('活动优先与普通搜索复用',()=>{
 });
 
 describe('战斗榜联动的活动规划',()=>{
+  it('只锁助战活动礼装，前排借人与后排助战都能达到下界，逐段保留实际练度',()=>{
+    const a=fixture();
+    a.p.inventory={};a.p.supports=[];
+    a.settings.supportLock={kind:'support',ces:[11,null],ceStats:[{lv:19,limitCount:0}],row:''};
+    a.p.supportLock={kind:'support',id:6,ces:['auto',null],row:''};
+    const ctx=setupLinkedPlan(a);
+    expect(ctx.N).toBe(6);
+    expect(ordinaryEquivalent(ctx,a.settings)).toBe(false);
+    for(const party of [w,borrowed]){
+      const {list}=linkedProposals(ctx,party);
+      expect(list.length).toBeGreaterThan(0);
+      const result=list[0];
+      expect(result.runs).toBe(6);
+      for(const step of result.steps.filter(x=>x.o)){
+        const cells=step.o.layout.cells;
+        const who=cells.findIndex(c=>c?.kind==='support');
+        expect(who<3).toBe(party===borrowed);
+        expect(cells[who]).toMatchObject({id:6});
+        expect(cells[who].ces[0]).toBe(11);
+        expect(cells[who].ceBuilds[0]).toMatchObject({lv:19,limitBreak:false,limitCount:0,locked:true});
+        expect(step.o.uses[11]).toBeUndefined();
+      }
+      const wrong=structuredClone(result.steps);
+      wrong.find(x=>x.o).o.layout.cells.find(c=>c?.kind==='support').ceBuilds[0].lv=20;
+      expect(()=>validateLinked(ctx,wrong)).toThrow(/助战礼装练度/);
+    }
+    expect(()=>linkedProposals(ctx,{team:borrowed.team.map(m=>m.support?{...m,svtId:7}:m)})).toThrow(/冲突/);
+  });
+  it('三名己方已锁，助战替换第二人时，原从者和礼装一起退后，全程核验及手动换位沿用锁定',async()=>{
+    const a=fixture();
+    a.p.inventory[11]=copy(1,0);
+    a.settings.cells=[own(1),{...own(2,11),ceStats:[{lv:17,limitCount:0},null]},own(3),own(7),own(8),null];
+    a.settings.supportLock={...sup(6,11),ceStats:[{lv:20,limitCount:4},null],row:''};
+    const ctx=setupLinkedPlan(a);
+    const source=structuredClone(ctx.cells);
+    const task=linkedTask(ctx,draft(borrowed.team));
+    expect(task.list.length,task.notes.join('，')).toBeGreaterThan(0);
+    const r=await runLinkedTask(ctx,task,async()=>yes);
+    expect(r.status).toBe('verified');
+    for(const {o} of r.steps.filter(x=>x.o)){
+      expect(o.layout.cells.map(c=>c.id)).toEqual([1,6,3,7,8,2]);
+      expect(o.layout.cells[1].ceBuilds[0]).toMatchObject({id:11,lv:20,limitBreak:true});
+      expect(o.layout.cells[5].ceBuilds[0]).toMatchObject({id:11,lv:17,limitBreak:false});
+      expect(o.placement[5].free).toBe(false);
+      expect(o.uses[11].normal).toBe(1);
+    }
+    expect(ctx.cells).toEqual(source);
+    const tampered=structuredClone(r.steps);
+    tampered.find(t=>t.o).o.layout.cells[5].id=4;
+    expect(()=>validateLinked(ctx,tampered)).toThrow(/冲突/);
+    const ownOnly=linkedProposals(ctx,w);
+    expect(ownOnly.list.length).toBeGreaterThan(0);
+    expect(ownOnly.list[0].steps.find(t=>t.o).o.layout.cells.map(c=>c.id)).toEqual([1,2,3,7,8,6]);
+  });
+  it('单排、固定具体位置、只锁礼装可组合，位置或突破冲突时不启用错误排程',()=>{
+    const a=fixture();
+    a.settings.supportLock={kind:'support',ces:[11],row:'front',ceStats:[{lv:19,limitCount:0}]};
+    a.p.supportLock={kind:'support',ces:['auto'],row:'back'};
+    expect(()=>setupLinkedPlan(a)).toThrow(/位置冲突/);
+    a.p.supportLock={kind:'support',ces:[11],row:'',ceStats:[{lv:1,limitCount:4}]};
+    expect(()=>setupLinkedPlan(a)).toThrow(/冲突/);
+    a.p.supportLock=null;
+    a.p.cells=[null,sup(6),null,null,null,null];
+    const ctx=setupLinkedPlan(a);
+    expect(ctx.cells[1]).toMatchObject({id:6,ces:[11,null]});
+    expect(()=>linkedProposals(ctx,w)).toThrow(/冲突|不符/);
+    expect(linkedProposals(ctx,borrowed).list.length).toBeGreaterThan(0);
+  });
+  it('从活动页指定的助战礼装可带到两排，不能被全自动助战候选替代',()=>{
+    const a=fixture();
+    a.p.supportLock={kind:'support',ces:[11,null],row:'',ceStats:[{lv:1,limitCount:4}]};
+    a.p.inventory={};a.p.allowBondSupport=false;a.p.supports=[];
+    const ctx=setupLinkedPlan(a);
+    expect(ctx.N).toBe(5);
+    for(const party of [w,borrowed]){
+      const {list}=linkedProposals(ctx,party);
+      expect(list[0].runs).toBe(5);
+      expect(list[0].steps.find(x=>x.o).o.layout.cells.find(c=>c?.kind==='support').ces[0]).toBe(11);
+    }
+  });
   it('单独算出最低局数，实际队伍仍逐段重算。无点数时允许用掉落更高的布局',()=>{
     const args=fixture();
     const ctx=setupLinkedPlan(args);

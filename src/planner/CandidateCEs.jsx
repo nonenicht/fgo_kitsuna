@@ -1,3 +1,4 @@
+import {supportOf} from '../core/support.js';
 import {useState} from 'preact/hooks';
 import {CEName,ceEffectText} from '../ui/common.jsx';
 
@@ -11,7 +12,7 @@ function Pool({data,event,p,patch,settings,account,friend=false}){
   const key=friend?'plannerSupportCEs':'plannerOwnCEs';
   const label=friend?'助战':'己方';
   const custom=Array.isArray(p[key]);
-  const fixed=p.cells?.find(c=>c?.kind==='support')?.ces?.[0];
+  const fixed=supportOf(p)?.ces?.[0];
   const locked=friend&&fixed!==undefined&&fixed!=='auto';
   const eventIds=new Set(event.ces.map(c=>c.id));
   const stock=id=>account?.ces?(account.ces[id]?.count??account.ces[id]?.copies?.length??0):1;

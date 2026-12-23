@@ -56,7 +56,7 @@ export function cellsCEProblems(data, cells = [], ctx = {}) {
   (cells ?? []).forEach((cell, i) => {
     for (const k of lockedCESlots(cell, ctx)) {
       const id = cell.ces[k], why = ceStatsError(data, id, ceStatsOf(cell, k));
-      if (why) out.push('第 ' + (i + 1) + ' 格锁定的礼装 ' + name(id) + '：' + why);
+      if (why) out.push((i >= 6 ? '助战' : '第 ' + (i + 1) + ' 格') + '锁定的礼装 ' + name(id) + '：' + why);
     }
   });
   return out;

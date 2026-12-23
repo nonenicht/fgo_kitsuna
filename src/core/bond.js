@@ -48,11 +48,11 @@ export function evaluateLayout(inp, layout) {
   const cells = layout.cells;
   const own = [];
   let supportRow = null;
-  const supCEs = [];
+  let helper;
   cells.forEach((c, i) => {
     if (!c) return;
     const row = i < 3 ? 'front' : 'back';
-    if (c.kind === 'support') { supportRow = row; for (const id of c.ces ?? []) if (id != null) supCEs.push(id); }
+    if (c.kind === 'support') { supportRow = row; helper = c; }
     else if (c.kind === 'own') own.push({ ...c, row });
   });
   const problems = [];
@@ -60,6 +60,14 @@ export function evaluateLayout(inp, layout) {
   if (cells.filter((c) => c?.kind === 'support').length > 1) problems.push('助战多于 1 个');
   if (own.length > (inp.maxOwn ?? 5)) problems.push(`己方从者超过 ${inp.maxOwn} 骑`);
   if (inp.supportRow && supportRow && supportRow !== inp.supportRow) problems.push(`助战必须在${inp.supportRow === 'front' ? '前' : '后'}排`);
+  if (inp.supportPick && helper) {
+    const lock = inp.supportPick;
+    if (lock.id != null && helper.id !== lock.id) problems.push('助战从者与指定不符');
+    for (let k = 0; k < (inp.supportSlots ?? 1); k++) {
+      const id = lock.ces?.[k];
+      if (id !== undefined && id !== 'auto' && (helper.ces?.[k] ?? null) !== id) problems.push('助战礼装与指定不符');
+    }
+  }
   // 程序选从者、礼装指定的格子（inp.cells 里 kind 'ownAny'）：编队这一格必须是己方从者，普通礼装位是指定的礼装
   (inp.cells ?? []).forEach((want, i) => {
     if (want?.kind !== 'ownAny') return;
@@ -88,7 +96,11 @@ export function evaluateLayout(inp, layout) {
       const e = inp.ceEff[ce2]; if (e) effs.push({ eff: e, wearer: m.id });
     }
   }
-  for (const id of supCEs) { const e = inp.supEff[id]; if (e) effs.push({ eff: e, wearer: 'support' }); }
+  for (const [k, id] of (helper?.ces ?? []).entries()) {
+    if (id == null) continue;
+    const e = inp.supPinnedEffects && k in inp.supPinnedEffects ? inp.supPinnedEffects[k] : inp.supEff[id];
+    if (e) effs.push({ eff: e, wearer: 'support' });
+  }
   if (inp.costLimit != null && cost > inp.costLimit) problems.push(`cost ${cost} 超过上限 ${inp.costLimit}`);
 
   const nB15 = own.filter((m) => inp.servants[m.id].b15 > 0).length;

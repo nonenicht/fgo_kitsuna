@@ -1,10 +1,12 @@
 // 一次只联动一个活动关卡。先去掉从者与 Cost 约束求局数下界。
 // 各队在同一个下界上填回真实礼装和队员。能核验全部阶段的队伍才证实可达。
 // 空位和换装时机只产生候选排程，不能拿来证明累计羁绊最优。
+import {supportOf, supportRow, isSupport} from '../core/support.js';
 import {prepareOptions,dropOptions} from './bond.js';
 import {preparePlan,accountStock,gainFor,optionsFor,solvePlan,solveFixed} from './plan.js';
 import {compactSlots,alternatives} from './linked-slots.js';
 import {validateLinked} from './linked-audit.js';
+import {linkedLocks} from './linked-locks.js';
 export {validateLinked};
 
 const fixed=id=>id!==undefined&&id!=='auto';
@@ -17,7 +19,7 @@ const runOnly=r=>r.steps.flatMap(s=>s.o?[s.o]:[]);
 // 两页锁定同时生效。不能让活动页的空格清除战斗页的锁定，反过来也一样。
 function mergeCell(a,b,i){
   if(!a&&!b)return null;
-  const conflict=()=>{throw Error('第 '+(i+1)+' 格与已有锁定冲突，请检查从者、助战位置、形态和礼装。')};
+  const conflict=()=>{throw Error((i<0?'助战条件':'第 '+(i+1)+' 格')+'与已有锁定冲突，请检查从者、助战位置、形态和礼装。')};
   if(a&&b&&(a.kind==='support')!==(b.kind==='support'))conflict();
   for(const k of ['id','form','battleForm'])
     if(a?.[k]!=null&&b?.[k]!=null&&a[k]!==b[k])conflict();
@@ -51,10 +53,12 @@ function lockFront(ctx,w){
     const group=m.support?null:cells[i]?.form??ctx.settings.forms?.[m.svtId];
     if(form<0||c?.form!=null&&c.form!==form||group!=null&&group!==form)
       throw Error('战斗形态与羁绊形态不匹配，请更新战斗榜。');
-    cells[i]=mergeCell(cells[i],{kind,id:m.svtId,form,battleForm:look},i);
+    const lock=cells[i]??(m.support?ctx.settings.supportLock:null);
+    cells[i]=mergeCell(lock,{kind,id:m.svtId,form,battleForm:look},i);
   }
   const front=cells.slice(0,3).some(c=>c.kind==='support');
-  if(front&&cells.slice(3).some(c=>c?.kind==='support')||
+  const row=supportRow(ctx.settings);
+  if(row && front!==(row==='front')||front&&cells.slice(3).some(c=>c?.kind==='support')||
     !front&&cells.slice(3).every(c=>c&&c.kind!=='support'))
     throw Error('这支队伍的助战位置和锁定不符。');
   if(cells.filter(c=>c?.kind==='support').length>1)
@@ -80,8 +84,15 @@ export function setupLinkedPlan({solver,data,event,settings={},account,p={},q,re
     throw Error('本关缺少可用的平均掉落样本，不能证明最少局数。');
   if(restr===undefined)restr=quest.r?.[q.phase]??null;
   const cells=Array.from({length:6},(_,i)=>mergeCell(settings.cells?.[i],p.cells?.[i],i));
+  if(cells.filter(isSupport).length>1)throw Error('配队和活动固定了不同的助战格，请统一位置。');
+  const rows=new Set([supportRow(settings),supportRow(p),restr?.supportRow].filter(Boolean));
+  if(rows.size>1)throw Error('配队、活动和关卡要求的助战位置冲突，请统一设置。');
+  const friend=mergeCell(supportOf(settings),supportOf(p),-1);
+  const at=cells.findIndex(isSupport);
+  if(at>=0)cells[at]=friend;
+  const supportLock=at<0&&friend?{...friend,row:supportRow(settings)||supportRow(p)}:null;
   p={...p,supports:p.supports??[],inventory:p.inventory??accountStock(event,account)};
-  const config={...settings,cells,questId:q.id,questPhase:q.phase,mode:'team',targetId:null,teapot:false,
+  const config={...settings,cells,supportLock,questId:q.id,questPhase:q.phase,mode:'team',targetId:null,teapot:false,
     rearRange:p.rearRange??settings.rearRange,plannerOwnCEs:p.plannerOwnCEs,plannerSupportCEs:p.plannerSupportCEs,
     costLimit:p.costLimit??settings.costLimit??115,topN:1,bondAsOf:settings.bondAsOf??Date.now()/1000};
   delete config.planner;
@@ -89,7 +100,8 @@ export function setupLinkedPlan({solver,data,event,settings={},account,p={},q,re
   // 活动页的等级 1 只表示指定突破。只有战斗页的明确等级用于实际战斗。
   const fixedStats=cells.map((c,i)=>Number.isInteger(settings.cells?.[i]?.ces?.[0])
     ?settings.cells[i].ceStats?.[0]:null);
-  const ctx={solver,data,event,e:event,quest,q,settings:config,account,p,restr,cells,fixedStats,plan,
+  const supportStats=supportOf(settings)?.ceStats?.[0]??null;
+  const ctx={solver,data,event,e:event,quest,q,settings:config,account,p,restr,cells,fixedStats,supportStats,plan,
     items:new Set(event.ces.map(c=>c.id)),servants:new Map(data.servants.map(s=>[s.id,s])),samples:[],notes:[]};
   // 下界不挑选后排。即使后排名单为空，战斗榜已经确定的前排仍能上场。
   const relaxed=input(ctx,cells);
@@ -171,7 +183,7 @@ export function setupLinkedPlan({solver,data,event,settings={},account,p={},q,re
 export function ordinaryEquivalent(ctx,settings){
   const {p}=ctx;
   return !!ctx.plain&&settings.mode!=='target'&&!settings.battleCEs?.length&&
-    !p.cells?.some(Boolean)&&p.allowBondSupport!==false&&
+    !p.cells?.some(Boolean)&&!p.supportLock?.id&&!supportRow(p)&&!fixed(p.supportLock?.ces?.[0])&&p.allowBondSupport!==false&&
     !Array.isArray(p.plannerOwnCEs)&&!Array.isArray(p.plannerSupportCEs)&&
     (p.costLimit==null||p.costLimit===(settings.costLimit??115))&&
     (!p.rearRange||JSON.stringify(p.rearRange)===JSON.stringify(settings.rearRange));
@@ -232,13 +244,14 @@ function keepEquipment(ctx,w,cells){
 export function linkedProposals(ctx,w,{quick=false,plain=false,keep=null}={}){
   const list=[],notes=[],seen=new Set();
   if(!ctx.N)return {pool:[],list,notes};
+  ctx=linkedLocks(ctx,w.team);
   const cells=lockFront(ctx,w);
   if(keep&&!keepEquipment(ctx,w,cells))return {pool:[],list,notes};
   const params=input(ctx,cells);
   const priced=options=>options.map(o=>{
     const layout={cells:o.layout.cells.map((c,i)=>{
       if(!c)return c;
-      const st=ctx.fixedStats[i],build=c.ceBuilds?.[0];
+      const st=isSupport(c)?ctx.supportStats:ctx.fixedStats[i],build=c.ceBuilds?.[0];
       if(i<3){
         const pin=cells[i];
         if(c.id!==pin.id||c.kind!==pin.kind||c.form!==pin.form)

@@ -1,6 +1,8 @@
 import loadHighs from 'highs';
 import wasm from 'highs/runtime?url';
 import { priorityTask, runPriority } from './priority.js';
+import { supportOf, supportRow } from '../core/support.js';
+import { ceLevelCap } from '../solver/ceStats.js';
 import { setupLinkedPlan, ordinaryEquivalent } from './linked-plan.js';
 import { linkedWin } from './linked-check.js';
 import { linkedTask, runLinkedTask } from './linked-run.js';
@@ -9,6 +11,18 @@ import { linkedTask, runLinkedTask } from './linked-run.js';
 let ctx,serial=0,paused=false;
 const tasks=new Map(),calls=new Map(),queue=[];
 const send=msg=>self.postMessage(msg);
+// 活动页只记录满破档位，试伤时按活动的通用等级规则补齐。配队页明确的练度始终优先。
+function battleFriend(ctx){
+  const pin=supportOf(ctx.settings);
+  if(!pin)return null;
+  const id=pin.ces?.[0],friend={...pin,row:supportRow(ctx.settings)};
+  if(Number.isInteger(id)&&!ctx.supportStats){
+    const limitCount=pin.ceStats?.[0]?.limitCount??4;
+    const cap=ceLevelCap(ctx.data,id,limitCount);
+    friend.ceStats=[{limitCount,lv:ctx.items.has(id)?Math.min(30,cap):cap},null];
+  }
+  return friend;
+}
 async function start(input){
   // 与规划器初始化并行，无需启动第二个战斗引擎。旧服务无此资料时沿用原顺序。
   const ids=[...new Set([...input.data.ces.filter(c=>c.bond),...input.event.ces].map(c=>c.id))];
@@ -19,7 +33,7 @@ async function start(input){
   ctx=setupLinkedPlan({...input,solver,onProgress:label=>send({label})});
   ctx.ceProfiles=(await profile)?.profiles;
   send({ready:true,floor:ctx.N,plain:ordinaryEquivalent(ctx,input.settings),
-    ...(input.priority&&{cells:ctx.cells})});
+    ...(input.priority&&{cells:ctx.cells,supportLock:battleFriend(ctx)})});
 }
 function schedule(key,entry,manual){
   const job={key,entry,manual};

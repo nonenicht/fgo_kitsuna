@@ -189,7 +189,7 @@ function search(inp, data, support) {
   }
   function save(r,cost,score,free) {
     const cells=inp.cells.slice();
-    cells[support]={kind:'support',ces:[supId]};
+    cells[support]={kind:'support',...(inp.supportPick?.id!=null&&{id:inp.supportPick.id}),ces:[supId]};
     for (const i of r.cells) {
       const u=assigned[i], ce=cells[i]?.ces[0];
       cells[i]={kind:'own',id:u.id,form:u.f,ces:[ce==='auto'?null:ce??null,null]};

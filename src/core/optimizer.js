@@ -20,6 +20,7 @@
 //                    { kind:'ownAny', ces:[c1] }              这一格放一骑程序选的己方从者，普通礼装位必须是 c1（礼装 id 或 null）
 //                                                    （SPEC 第 10 节 2026-12-07）。穿的人从必须上场的和可选的从者里出，站这一格的那一排
 //   maxOwn         己方从者最多几骑（关卡限制；缺省 5）
+//   supportPick    未指定格子的助战从者和礼装，前后排共用
 //   supportRow     助战必须在 'front' / 'back'（关卡限制；缺省不限）
 //   supportSlots   助战礼装数（1，冠位战里助战是冠位从者时为 2）
 //   ownAuto        程序可以给己方选的礼装 id（持有、是羁绊礼装、没有被锁定在格子里）
@@ -35,6 +36,7 @@
 //      在组之间做带上界剪枝的深度优先搜索选人；
 //   3. 叶子上精确计算（含取整），站位穷举；
 //   4. 用上界剪枝：上界 ≤ 当前第 N 名时不再展开。
+import { Heap } from './heap.js';
 import { bondOf, condMatches, formCost, FRONT_BONUS, SUPPORT_FRONT_BONUS, BOND15_BONUS, scoreOf } from './bond.js';
 
 const SCORE_SCALE = 1e7;
@@ -72,6 +74,85 @@ export function optimize(inp, opts = {}) {
   return { results, stats: { ...stats, ms: Date.now() - t0, timedOut } };
 }
 
+// 对照榜只关心各名次的分数，不需要为一千套编成逐一展开可替换列表。
+// 每个待查分支都有一个可靠上界。只有不低于所有待查上界的分数，才可对外显示。
+// 同分取第一名次，未处理的并列不会改变这个名次。
+export function rankBondScores(inp, {timeLimitMs=10000, onFirst, onProgress, now=()=>performance.now()}={}) {
+  const begin=now(), P=prepare(inp);
+  if (P.error) return {scores:[],error:P.error};
+  const n=Math.max(1,Math.min(1000,Math.trunc(inp.topN)||1000));
+  const top=new TopN(n,true);
+  const queue=new Heap(node=>node.ub);
+  const stats={ceConfigs:0, leaves:0, prunedCe:0};
+  function enqueue(root,st,picks,i,cost,largest,parentUB) {
+    const {P,ctx}=root;
+    const budget=P.inp.costLimit-ctx.fixedCost-cost+(ctx.rewardFree?largest:0);
+    if (budget<0) return;
+    const ub=Math.min(parentUB,upperBound(P,st,ctx,i,ctx.maxCE-picks.length,budget));
+    if (ub<=top.threshold()) return;
+    queue.push({root,picks,i,cost,largest,ub});
+  }
+  // 所有助战位置和不同费用的形态先入队，再开始认定名次。
+  function visit(ctx,depth) {
+    if (depth<P.costChoices.length) {
+      const [id,versions]=P.costChoices[depth];
+      for (const v of versions) visit({...ctx,svt:{...ctx.svt,[id]:v}},depth+1);
+      return;
+    }
+    prepareAtoms(ctx);
+    for (const sup of ctx.supportOptions) enumerateSupport(ctx,sup,supPick=>{
+      const st=baseState(ctx,sup,supPick);
+      const search=ceSearchContext(ctx,st);
+      if (search) enqueue({P:ctx,sup,supPick,ctx:search},st,[],0,0,0,Infinity);
+    });
+  }
+  visit(P,0);
+  let firstMs=null, nextReport=0, sent=0;
+  while (queue.size) {
+    const ub=queue.peek().ub;
+    if (firstMs==null && top.items.length && top.items[0].score>=ub) {
+      firstMs=now()-begin;
+      onFirst?.(top.items[0].score);
+      nextReport=firstMs+250;
+      sent=1;
+    }
+    if (ub<=top.threshold()) break;
+    const elapsed=now()-begin;
+    if (elapsed>=timeLimitMs) break;
+    // 若某个大分支恰好遇到外层时限，界面至少保留最近一次已确认的前缀。
+    if (onProgress && firstMs!=null && elapsed>=nextReport) {
+      nextReport=elapsed+250;
+      const confirmed=top.items.filter(x=>x.score>=ub);
+      if (confirmed.length>sent) {
+        sent=confirmed.length;
+        onProgress(confirmed.map(x=>x.score));
+      }
+    }
+    const {root,picks,i,cost,largest}=queue.pop();
+    const {P:ctxP,ctx,sup,supPick}=root, classes=ctxP.ownClasses;
+    const st=baseState(ctxP,sup,supPick);
+    for (const j of picks) addEff(st.acc,classes[j].eff);
+    if (i===classes.length || picks.length===ctx.maxCE) {
+      stats.ceConfigs++;
+      const counts=new Array(classes.length).fill(0);
+      for (const j of picks) counts[j]++;
+      searchTeam(ctxP,st,ctx,counts,picks.length,cost,cost-(ctx.rewardFree?largest:0),top,stats);
+      continue;
+    }
+    const c=classes[i], max=Math.min(c.ids.length,ctx.maxCE-picks.length);
+    enqueue(root,st,picks,i+1,cost,largest,ub);
+    for (let k=1;k<=max;k++) {
+      addEff(st.acc,c.eff);
+      enqueue(root,st,picks.concat(new Array(k).fill(i)),i+1,cost+k*c.cost,Math.max(largest,c.cost),ub);
+    }
+  }
+  const pending=queue.peek()?.ub??-Infinity;
+  const scores=top.items.filter(x=>x.score>=pending).map(x=>x.score);
+  const ms=now()-begin;
+  return {scores,stats:{...stats,ms,firstMs:firstMs??(scores.length?ms:null),
+    timedOut:queue.size>0&&scores.length<n}};
+}
+
 // ---------------------------------------------------------------- 预处理
 
 function prepare(inp) {
@@ -87,6 +168,9 @@ function prepare(inp) {
   P.ownEff = {}; P.supEff = {};
   for (const [id, e] of Object.entries(inp.ceEff ?? {})) P.ownEff[id] = norm(e);
   for (const [id, e] of Object.entries(inp.supEff ?? {})) P.supEff[id] = norm(e);
+
+  P.supPinnedEffects = {};
+  for (const [k, e] of Object.entries(inp.supPinnedEffects ?? {})) P.supPinnedEffects[k] = norm(e);
 
   // 从者：每个形态命中哪些条件（位掩码，条件数不超过 30）
   const formMask = (traits) => {
@@ -129,7 +213,7 @@ function prepare(inp) {
     const row = i < 3 ? 'front' : 'back';
     if (!c) { if (row === 'front') freeFront++; else freeBack++; return; }
     if (c.kind === 'npc') return;
-    if (c.kind === 'support') { P.supportCell = { row, ces: c.ces ?? [] }; return; }
+    if (c.kind === 'support') { P.supportCell = { row, id: c.id, ces: c.ces ?? [] }; return; }
     if (c.kind === 'ownAny') { P.any.push({ cell: i, row, ce: c.ces?.[0] ?? null }); return; }
     P.locked.push({ id: c.id, cell: i, row, ces: c.ces ?? ['auto', 'auto'] });
   });
@@ -191,12 +275,12 @@ function prepare(inp) {
   // 助战礼装
   const supSlots = inp.supportSlots ?? 1;
   P.supFixed = []; let supAutoSlots = 0;
-  const supCes = P.supportCell ? P.supportCell.ces : Array(supSlots).fill('auto');
+  const supCes = P.supportCell?.ces ?? inp.supportPick?.ces ?? [];
   for (let k = 0; k < supSlots; k++) {
     // 只有缺省才自动选。显式 null 要保留为空位。
     const c = supCes[k] === undefined ? 'auto' : supCes[k];
     if (c === 'auto') supAutoSlots++;
-    else if (c != null) P.supFixed.push({ id: c, eff: P.supEff[c] });
+    else if (c != null) P.supFixed.push({ id: c, eff: k in P.supPinnedEffects ? P.supPinnedEffects[k] : P.supEff[c] });
   }
   P.supAutoSlots = supAutoSlots;
   // 助战礼装是好友的：可以和己方礼装相同；冠位助战的两张也可以是同一张礼装
@@ -299,9 +383,14 @@ function removeEff(acc, e, n = 1) {
   else { if (e.kind === 'pct') acc.c[e.ci] -= e.v * n; else acc.cf[e.ci] -= e.v * n; }
 }
 // 某个形态掩码下的（百分比, 固定值）
-function pctFlatFor(acc, mask, nConds) {
+function pctFlatFor(acc, mask) {
   let p = acc.u, f = acc.uf;
-  for (let i = 0; i < nConds; i++) if (mask & (1 << i)) { p += acc.c[i]; f += acc.cf[i]; }
+  // 形态掩码只包含已登记的条件，按原来的低位到高位累加。
+  while (mask) {
+    const i = 31 - Math.clz32(mask & -mask);
+    p += acc.c[i]; f += acc.cf[i];
+    mask &= mask - 1;
+  }
   return [p, f];
 }
 
@@ -320,8 +409,7 @@ function baseState(P, sup, supPick) {
 
 // ---------------------------------------------------------------- 己方礼装枚举
 
-function searchOwnCEs(P, st, startIdx, top, stats) {
-  const cls = P.ownClasses;
+function ceSearchContext(P, st) {
   const lockedSlots1 = P.locked.filter((l) => l.slot1).length;
   // 程序选从者的格子（W 个）也要由必须上场的或选出来的从者站：多出 W 个格子，但这些人的普通礼装位已经用掉
   const W = P.any.length;
@@ -334,7 +422,14 @@ function searchOwnCEs(P, st, startIdx, top, stats) {
   const maxCE = maxNormalSlots + (rewardFree ? 1 : 0);
   const fixedCost = P.lockedSvtCost + P.forcedCost + P.lockedCost;
   if (fixedCost > P.inp.costLimit) return;
-  const ctx = { maxCE, rewardFree, maxPicks, fixedCost, lockedSlots1, W };
+  return { maxCE, rewardFree, maxPicks, fixedCost, lockedSlots1, W };
+}
+
+function searchOwnCEs(P, st, startIdx, top, stats) {
+  const ctx = ceSearchContext(P,st);
+  if (!ctx) return;
+  const { maxCE, rewardFree, fixedCost }=ctx;
+  const cls = P.ownClasses;
 
   const counts = new Array(cls.length).fill(0);
   const rec = (i, nCE, costSum, maxCost) => {
@@ -373,7 +468,6 @@ function searchOwnCEs(P, st, startIdx, top, stats) {
 
 // 上界：剩下的 r 张礼装每张都按“对这骑最有利的剩余类别”计算，且不考虑 cost，选最好的若干骑。
 function upperBound(P, st, ctx, i, r, budget) {
-  const nC = P.conds.length;
   const cls = P.ownClasses;
   // 每个条件掩码下，剩余类别里最好的 r 张百分比 / 固定值（粗略：把固定值折算成对应的上界）
   // 剩余礼装的上界只取决于起始类别、剩余格数和形态掩码。同一次求解的各分支可共用。
@@ -397,7 +491,7 @@ function upperBound(P, st, ctx, i, r, budget) {
     return res;
   };
   const ub1 = teamUpperBound(P, st, ctx, (mask) => {
-    const [p0, f0] = pctFlatFor(st.acc, mask, nC);
+    const [p0, f0] = pctFlatFor(st.acc, mask);
     const [p1, f1] = r > 0 ? bestRem(mask) : [0, 0];
     return [p0 + p1, f0 + f1];
   }, budget);
@@ -405,7 +499,7 @@ function upperBound(P, st, ctx, i, r, budget) {
   // 第二个上界：剩下的礼装也按 cost 计入拉格朗日松弛。
   // 一张礼装最多给每骑加 s×v/1000（s 是位置加成后的基础羁绊，不超过 ⌊基础×1.24⌋），取整最多多 1。
   const perLam = new Array(LAMBDAS.length);
-  teamUpperBound(P, st, ctx, (mask) => pctFlatFor(st.acc, mask, nC), budget, perLam);
+  teamUpperBound(P, st, ctx, (mask) => pctFlatFor(st.acc, mask), budget, perLam);
   const T = P.locked.length + P.forced.length + ctx.maxPicks;
   const sMax = Math.floor((P.inp.base * (1000 + FRONT_BONUS + SUPPORT_FRONT_BONUS)) / 1000);
   const gs = [], cs = [];
@@ -501,9 +595,7 @@ function boundScore(P, st, selfMax, lockedList, freeList, remList, left, budget 
         for (let k = 0; k < g.count && k < nLeft; k++) { nv.push(bv + partyGain); nc.push(g.cost); if (ff > 0) gains.push(gain); }
       }
     }
-    if (ff > 0) gains.sort((x, y) => y - x);
-    let gainSum = 0;
-    for (let k = 0; k < ff && k < gains.length; k++) gainSum += gains[k];
+    const gainSum = frontGainSum(gains,ff);
     let remBest = Infinity;
     lams.forEach((lam, li) => {
       const v = topKSum(nv, nc, lam, nLeft) + exactKSum(bv15, bc15, lam, mAdd) + (lam ? lam * budget : 0);
@@ -519,6 +611,21 @@ function boundScore(P, st, selfMax, lockedList, freeList, remList, left, budget 
     if (score > best) best = score;
   }
   return best;
+}
+
+// 前排最多三格。和全部排序后取前 k 项相同，包括并列、少于 k 项及负值。
+function frontGainSum(values, k) {
+  if (!k || !values.length) return 0;
+  let a=-Infinity,b=-Infinity,c=-Infinity;
+  for (let i=0;i<values.length;i++) {
+    const x=values[i];
+    if (x>a) { c=b; b=a; a=x; }
+    else if (x>b) { c=b; b=x; }
+    else if (x>c) c=x;
+  }
+  if (k===1 || values.length===1) return a;
+  if (k===2 || values.length===2) return a+b;
+  return a+b+c;
 }
 
 // 所有己方成员都提供全队加成，包括已封顶者。
@@ -596,7 +703,7 @@ function searchTeam(P, st, ctx, counts, nCE, ceCostSum, optCost, top, stats) {
   const bestForm = (forms) => {
     let best = null;
     for (const f of forms) {
-      const [ce, fl] = pctFlatFor(st.acc, f.mask, nC);
+      const [ce, fl] = pctFlatFor(st.acc, f.mask);
       const p = ce + f.eventSelf;
       if (!best || p > best.p || (p === best.p && fl > best.f)) best = { p, f: fl, mask: f.mask, form: f };
     }
@@ -831,7 +938,7 @@ function forEachCombo(arr, k, cb) {
 // ---------------------------------------------------------------- 前 N 名
 
 class TopN {
-  constructor(n) { this.n = Math.max(1, n); this.items = []; this.byId = new Map(); }
+  constructor(n, scoresOnly=false) { this.scoresOnly=scoresOnly; this.n = Math.max(1, n); this.items = []; this.byId = new Map(); }
   full() { return this.items.length >= this.n; }
   threshold() { return this.items.length >= this.n ? this.items[this.items.length - 1].score : -Infinity; }
   offer(score, id, make) {
@@ -840,7 +947,7 @@ class TopN {
       if (score <= old.score) return;
       this.items.splice(this.items.indexOf(old), 1);
     } else if (this.full() && score <= this.threshold()) return;
-    const item = { score, id, data: make() };
+    const item = { score, id, data: this.scoresOnly ? null : make() };
     this.byId.set(id, item);
     // 插入并保持降序
     let i = this.items.length;
@@ -881,7 +988,7 @@ function materialize(P, inp, r) {
       for (const f of s.forms) {
         if (f.cost > match.cost || f === match) continue;
         // 允许并列最优形态，即使两骑的形态顺序不同。不能靠主动换成较差的形态凑等价。
-        const [ce, flat] = pctFlatFor(r.acc, f.mask, nC);
+        const [ce, flat] = pctFlatFor(r.acc, f.mask);
         const p = ce + f.eventSelf;
         if (p > m.p || (p === m.p && flat > m.f)) return null;
       }
@@ -929,7 +1036,8 @@ function materialize(P, inp, r) {
   inp.cells.forEach((c, i) => { if (!c) (i < 3 ? emptyFront : emptyBack).push(i); });
   if (supCell < 0) supCell = r.supRow === 'front' ? emptyFront.shift() : emptyBack.shift();
   {
-    const fixedSup = P.supportCell?.ces ?? [];
+    const friend = P.supportCell ?? inp.supportPick;
+    const fixedSup = friend?.ces ?? [];
     const slots = inp.supportSlots ?? 1;
     const ces = [];
     const auto = supCEs.slice(), ceAlts = [];
@@ -939,7 +1047,7 @@ function materialize(P, inp, r) {
       ces.push(c === 'auto' ? x?.id ?? null : c);
       ceAlts.push(x?.alts ?? []);
     }
-    cells[supCell] = { kind: 'support', ces };
+    cells[supCell] = { kind: 'support', ...(friend?.id != null && {id: friend.id}), ces };
     altInfo[supCell] = { ceAlts };
   }
   // 未锁定成员放空格；站程序选从者格子的放进那一格，普通礼装位是指定的礼装

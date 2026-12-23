@@ -111,7 +111,7 @@ function plansOf(read) {
     const opts = chosen.map((v) => v.o), also = chosen.map((v) => v.also);
     const slots = [], extra = [];
     opts.forEach((o, w) => o.needs.roles.forEach((r) => (r.np && (!r.optional || r.role === also[w]) ? slots : extra).push(
-      { wave: w, role: r.role, label: r.label, np: r.np, count: r.count, all: r.all, ...(r.optional && { optional: r.optional }) })));
+      { wave: w, role: r.role, label: r.label, np: r.np, count: r.count, all: r.all, ...(r.first && {first:r.first}), ...(r.optional && { optional: r.optional }) })));
     const waves = (f) => opts.flatMap((o, w) => (f(o.needs) ? [w] : []));
     const patterns = [];
     for (const groups of splits(slots.length)) {
@@ -119,7 +119,9 @@ function plansOf(read) {
       if (groups.some((g) => new Set(g.map((i) => slots[i].wave)).size < g.length)) continue;
       const people = groups.map((g) => {
         const all = g.map((i) => slots[i].all).reduce((a, b) => a.filter((x) => b.includes(x)));
-        return { waves: g.map((i) => slots[i].wave), nps: g.length, count: all.length, who: all.slice(0, 8), all };
+        const first = g.some(i=>slots[i].first) ? all.filter(id=>g.every(i=>!slots[i].first||slots[i].first.includes(id))) : all;
+        return { waves: g.map((i) => slots[i].wave), nps: g.length, count: all.length, who: all.slice(0, 8), all,
+          ...(first.length<all.length && {first}) };
       });
       if (people.some((x) => !x.count) || !distinct(people.map((x) => x.all))) continue;
       patterns.push({ people, attackers: people.length, seats: 3 - people.length });
@@ -216,7 +218,7 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
       const best = xs.reduce((a,b) => b.full > a.full ? b : a);
       const max = key => Math.max(...xs.map(v=>v[key]));
       return {...best, cls:Math.min(...xs.map(v=>v.cls)), aoe:xs.some(v=>v.aoe),
-        singleForm:xs.some(v=>!v.aoe && v.cls<5), areaForm:xs.some(v=>v.aoe && v.cls<5),
+        singleForm:xs.some(v=>!v.aoe), areaForm:xs.some(v=>v.aoe),
         smalls:xs.some(v=>v.aoe && v.smalls), own:max('own'), refund:max('refund'),
         frac:max('frac'), one:max('one'), keep:max('keep'), tested:max('tested'),
         clear:best.clear.map((_,k) => xs.some(v=>v.clear[k])) };
@@ -231,9 +233,13 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
     // 极难：加成全压上，一发宝具也清不掉，要第二发宝具或普通卡补刀。
     const pressure = clear >= R.easy ? 'easy' : clearKeep >= R.easy ? 'medium' : clearFull >= 1 ? 'hard' : 'beyond';
     const band = pressure === 'easy' || pressure === 'medium' ? 'regular' : 'high';
-    const qualified = attackers.filter((a) => a.cls < 5);
+    // 克制、特攻用于优先挑人，不能否决实测清场、队友增伤或可补刀的宝具。
+    // 锁定三人的小范围搜索直接交给三人组判定，不再用候选池做第二次筛选。
+    const preferred = attackers.filter((a) => a.cls < 5);
+    const qualified = R.fixedFront ? attackers : attackers.filter(a => a.cls < 5 ||
+      a.clear.some(Boolean) || Math.max(a.frac,a.keep,a.one,a.full)>=R.finish);
     // 合格出手者里，自己的技能就能把宝具充满的有几位
-    const ready = numberOf(qualified.filter((a) => a.own >= 100));
+    const ready = numberOf(preferred.filter((a) => a.own >= 100));
     const best = Math.max(0, ...(qualified.length ? qualified : attackers).map((a) => a.full));
     const cheapAoe = numberOf(roster.filter(p => modes(p).some(v => (w>0||!v.change?.np) && v.aoe && hps.every((h,j) => (j===top && shape==='bigSmall') || ratio(v.damage?.[w]?.[j],h)>=1))));
 
@@ -264,7 +270,7 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
     const need = { easy: '', medium: '带上持续的群体加成就能打死，不和后面抢', hard: final ? '要把爆发加成留到这一面' : '要把爆发加成压在这一面，后面的面就用不上了', beyond: '一发宝具打不死，要第二发宝具或普通卡补刀' }[pressure];
     if (shape === 'single') {
       if (attackers.some(a => a.clear[0])) options.push({ kind: 'anyNp', cost: 'low', text: '随便一发宝具，不用克制和特攻' });
-      options.push({ kind: 'strongNp', cost: band === 'regular' ? 'medium' : 'high', text: `高伤宝具：按主手规则选克制或特攻的人（${need}）` });
+      options.push({ kind: 'strongNp', cost: band === 'regular' ? 'medium' : 'high', text: `高伤宝具：优先考虑克制或特攻，也按试伤补入（${need}）` });
       if (stars && best >= R.finish && qualified.some(a => !a.clear[0])) options.push({ kind: 'npPlusCards', cost: 'medium', text: '宝具打大半，剩下靠普通卡暴击补刀（要给星的人）' });
       // 单怪面也可以两个人各放一发宝具合打（用户 2026-12-10）
       options.push({ kind: 'doubleNp', cost: 'high', text: '两发宝具合打' });
@@ -280,13 +286,19 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
       options.push({ kind: 'stPlusAoe', cost: 'high', text: '单体宝具打大怪，小怪交给一个便宜的光炮或普通卡' });
       options.push({ kind: 'aoePlusFinish', cost: 'high', text: '高伤光炮清小怪并打掉大怪大半，剩下靠第二发宝具或普通卡补' });
     } else {
-      options.push({ kind: 'strongAoe', cost: 'high', text: `高伤光炮：按主手规则选克制或特攻的人${need ? '（' + need + '）' : ''}` });
+      options.push({ kind: 'strongAoe', cost: 'high', text: `高伤光炮：优先考虑克制或特攻，也按试伤补入${need ? '（' + need + '）' : ''}` });
       options.push({ kind: 'doubleNp', cost: 'high', text: '两发宝具合打' });
     }
     // 要求单：每种打法要哪几个角色。能量按人记：谁放宝具，谁要 100%；两发宝具是两个人各要 100%，不是一个人 200%
     // （用户 2026-12-09）。这里只列每个角色有哪些人可选，不选人。
     // who 是靠前的几位（给人看），all 是完整名单（给程序用）
-    const list = (xs) => ({ who: xs.slice(0, 8).map((a) => a.id), all: xs.map((a) => a.id), count: xs.length, ready: xs.filter((a) => a.own >= 100).length });
+    // 只把“单人已清”或“实测搭档已清”与原优先项一起排在首批。估算项保留在完整列表。
+    const observed = a=>a.clear[0] || a.tested>0 && a.clear[3];
+    const list = (xs, fast = a=>a.cls<5 || observed(a)) => {
+      const all=xs.map(a=>a.id), first=R.staged?xs.filter(fast).map(a=>a.id):all;
+      return {who:all.slice(0,8),all,count:all.length,ready:xs.filter(a=>a.own>=100).length,
+        ...(first.length<all.length && {first})};
+    };
     const ids = (xs) => ({ who: xs.slice(0, 8), all: xs.slice(), count: xs.length });
     const soloOk = attackers.filter((a) => a.clear[0]);
     const starIds = roster.filter((p) => starSupply(p) >= R.critAll).map((p) => p.id);
@@ -294,14 +306,14 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
     const role = (role, label, np, rule, pick, optional) => ({ role, label, np, rule, ...pick, ...(optional && { optional }) });
     const sheet = {
       anyNp: () => [role('clear', '清场的人', 100, false, list(soloOk))],
-      anyAoe: () => [role('clear', '清场的光炮', 100, false, list(soloOk.filter((a) => a.aoe)))],
-      strongNp: () => [role('attack', '出手者', 100, true, list(qualified))],
+      anyAoe: () => [role('clear', '清场的光炮', 100, false, list(qualified.filter(a=>a.aoe && (R.fixedFront||a.clear.some(Boolean)||Math.max(a.frac,a.keep,a.one,a.full)>=R.finish)),observed))],
+      strongNp: () => [role('attack', '出手者', 100, true, list(qualified.filter(a=>a.cls<5||!a.clear[0])))],
       npPlusCards: () => [role('attack', '出手者', 100, true, list(qualified)), role('stars', '给星的人', 0, false, ids(starIds))],
       cardsNatural: () => [role('stars', '给星的人', 0, false, ids(starIds))],
       cardsLocked: () => [role('cards', '被锁卡的人', 0, false, ids([...new Set(lockOk.map((x) => x.id))])),
         role('lock', '锁卡的人', 0, false, ids([...new Set(lockOk.map((x) => x.by ?? x.id))]))],
       stPlusAoe: () => [role('attack', '打大怪的单体', 100, true, list(qualified.filter(a => a.singleForm ?? !a.aoe))),
-        role('clear', '清小怪的光炮', 100, false, list(attackers.filter((a) => a.aoe && a.smalls)), '也可以用普通卡')],
+        role('clear', '清小怪的光炮', 100, false, list(attackers.filter((a) => a.aoe && (a.smalls||R.fixedFront||a.clear.some(Boolean))),a=>a.smalls||observed(a)), '也可以用普通卡')],
       aoePlusFinish: () => [role('attack', '高伤光炮', 100, true, list(qualified.filter(a => a.areaForm ?? a.aoe))),
         role('finish', '补刀的第二发宝具', 100, true, list(qualified), '也可以用普通卡')],
       strongAoe: () => [role('attack', '高伤光炮', 100, true, list(qualified.filter(a => a.areaForm ?? a.aoe)))],
@@ -330,7 +342,7 @@ export function readQuest({ waves, roster: given, pairs = null, rules = {} }) {
       o.needs.finish = finishOf(o.kind, o.needs.nps);
     }
     return { index: w, n: hps.length, hp: hps, top, H1, H2, shape, clear, clearKeep, clearOne, clearFull, testedAttackers, pressure, band, best, cheapAoe, lock, ready,
-      attackers, qualified: qualified.length, options };
+      attackers, qualified: preferred.length, options };
   });
 
   // 关键面：末面一定算；前面的面里，没几个人能单独清的也算，要专门安排出手者（至于要哪种加成，看这一面的压力）。
@@ -447,7 +459,7 @@ export function describeReading(r, name = (id) => String(id)) {
   for (const w of r.waves) {
     lines.push(`第 ${w.index + 1} 面：${SHAPE[w.shape]}（${w.hp.map(wan).join(' / ')}），${w.band === 'regular' ? '常规档' : '高压档'}（试伤：${PRESSURE[w.pressure]}）。` +
       `能一发宝具清掉的五星高宝：单独 ${w.clear} 位，带两位队友的持续加成 ${w.clearKeep} 位，只带一位队友（加成全压上）${w.clearOne} 位，两位队友加成全压上 ${w.clearFull} 位；` +
-      `合格出手者 ${w.qualified} 位（其中 ${w.ready} 位靠自己的技能就能充满宝具），加成全压上最多打掉最大敌人的 ${pct(w.best)}` +
+      `有克制或特攻的出手者 ${w.qualified} 位（其中 ${w.ready} 位靠自己的技能就能充满宝具），加成全压上最多打掉最大敌人的 ${pct(w.best)}` +
       (w.shape === 'bigSmall' ? `；能清小怪的光炮 ${w.cheapAoe} 位` : ''));
     for (const o of w.options) {
       const l = o.lock;

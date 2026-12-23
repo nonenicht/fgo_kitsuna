@@ -2,14 +2,14 @@
 // 前排就是这三人时的最大羁绊作为下限，搜索只收比它高的，上限不超过它的三人组直接跳过。
 // 合成数据，引擎用假的应答。
 import fs from 'node:fs';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { h } from 'preact';
 import { bondRace, referenceBond, SUPPORT_BASE } from '../src/solver/verifiedBond.js';
 import { referenceCells, referenceFront, referenceProblems } from '../src/solver/referenceFront.js';
-import { practicalSetup, referenceFloor, runPractical } from '../src/solver/practicalRun.js';
+import { practicalSetup, referenceFloor, referenceSession, runPractical } from '../src/solver/practicalRun.js';
 import { referenceRow } from '../src/solver/practicalEntries.js';
 import { ReferenceLine, referenceLayoutText } from '../src/ui/practical-options.jsx';
-import { MysticPicker } from '../src/ui/common.jsx';
+import { MysticPicker, CEChoice, CEName, ceName } from '../src/ui/common.jsx';
 import { ReferenceEditor } from '../src/ui/reference-view.jsx';
 import { CEStatsField } from '../src/ui/team.jsx';
 
@@ -264,7 +264,7 @@ describe('参考打法交给页面', () => {
 // ---- 编辑器：把 vnode 树里我们自己的小组件展开（不调有 hooks 的组件），看结构和交互 ----
 const kids = (v) => (v == null || typeof v === 'boolean' ? [] : Array.isArray(v) ? v.flatMap(kids) : [v]);
 // 不展开：突破和等级框（CEStatsField）、选人选礼装的框（Pick，带 set 和 placeholder），它们有 hooks
-const skip = (x) => x.type === MysticPicker || x.type === CEStatsField || (x.props && 'set' in x.props && 'placeholder' in x.props);
+const skip = (x) => x.type === CEChoice || x.type === CEName || x.type === MysticPicker || x.type === CEStatsField || (x.props && 'set' in x.props && 'placeholder' in x.props);
 function expand(v) {
   return kids(v).map((x) => {
     if (typeof x !== 'object') return x;
@@ -273,7 +273,7 @@ function expand(v) {
   }).flat();
 }
 function each(v, f) { for (const x of kids(v)) { f(x); if (typeof x === 'object') each(x.props?.children, f); } }
-function text(v) { let t = ''; each(v, (x) => { if (typeof x === 'string' || typeof x === 'number') t += x; }); return t; }
+function text(v) { let t = ''; each(v, (x) => { if (typeof x === 'string' || typeof x === 'number') t += x; if (x?.type === CEName) t += ceName(x.props.ce); }); return t; }
 const find = (v, pred) => { const out = []; each(v, (x) => { if (typeof x === 'object' && pred(x)) out.push(x); }); return out; };
 
 describe('参考打法编辑器（simple：普通多面本）', () => {
@@ -297,8 +297,10 @@ describe('参考打法编辑器（simple：普通多面本）', () => {
     const set = (v) => { value = v; };
     let tree = render(value, set);
     expect(find(tree, (x) => x.type === CEStatsField)).toHaveLength(0);
-    const cePick = find(tree, (x) => x.props?.placeholder === '礼装（自动）')[0];
-    cePick.props.set(42);
+    const picks = find(tree, (x) => x.type === CEChoice);
+    expect(picks).toHaveLength(3);
+    expect(picks[0].props.data).toBe(data);
+    picks[0].props.onPick(42);
     expect(value.cells[0]).toEqual({ kind: 'own', id: 1, ces: [42, null] });
     expect(value.cells.slice(3)).toEqual(ref([]).cells.slice(0, 3)); // 后排原样
     tree = render(value, set);
@@ -310,7 +312,7 @@ describe('参考打法编辑器（simple：普通多面本）', () => {
     find(render(value, set), (x) => x.type === CEStatsField)[0].props.onChange({ lv: 70 });
     expect(value.cells[0].ceStats).toEqual([{ limitCount: 3, lv: 70 }, null]);
     // 再换礼装：突破和等级清掉
-    find(render(value, set), (x) => x.props?.placeholder === '礼装（自动）')[0].props.set('auto');
+    find(render(value, set), (x) => x.type === CEChoice)[0].props.onPick('auto');
     expect(value.cells[0]).toEqual({ kind: 'own', id: 1, ces: ['auto', null] });
   });
   it('换成助战：从者清空，从可借助战里选；有问题时在下面写出来', () => {
@@ -364,6 +366,33 @@ describe.skipIf(!ready)('参考打法（真实数据）', () => {
     expect(front.filter((c) => c?.kind === 'support')).toHaveLength(1);
     expect(front.find((c) => c?.id === 605300).ceBuilds[0]).toMatchObject({ id: 9308100, lv: 50, limitCount: 2, limitBreak: false, locked: true });
     expect(front.some((c) => c?.id === 106500)).toBe(true);
+  });
+  it('在引擎就绪前应用三人参考，非法修改不清除下限，主计算沿用原值',async()=>{
+    const s=realS(null);
+    const o={data:real,account:realAccount,s,quest:{id:QUEST,phase:1},dataDir,waves:3,bondSettings:s};
+    const prepared=referenceSession(o);
+    expect(prepared.current).toBeNull();
+    const first=prepared.update(ref([own(605300),own(106500),sup(GUEST)]));
+    expect(first.bond).toBeGreaterThan(0);
+    expect(()=>prepared.update(ref([own(106500),own(106500),sup(GUEST)]))).toThrow();
+    expect(prepared.current).toBe(first);
+    const ask=vi.fn(),controller=new AbortController(),boards=[];
+    controller.abort();
+    const out=await runPractical({...o,seconds:5,signal:controller.signal,engines:[{ask}],onBoard:r=>boards.push(r)},prepared);
+    expect(boards[0].reference).toBe(first);
+    expect(out.report.reference).toBe(first);
+    expect(ask).not.toHaveBeenCalled();
+  });
+  it('参考前排能选未加入试伤的己方，羁绊与全部加入时一致，不改变试伤池', () => {
+    const s = realS(ref([own(605300), own(106500), sup(GUEST)]));
+    const o = { data: real, account: realAccount, s, quest: { id: QUEST, phase: 1 }, dataDir, waves: 3, bondSettings: s };
+    const expected = referenceFloor(o, practicalSetup(o));
+    s.questCandidates[QUEST].ids = [106500, 100100];
+    const st = practicalSetup(o);
+    const actual = referenceFloor(o, st);
+    expect(actual).toMatchObject({ ids: expected.ids, score: expected.score, borrow: expected.borrow });
+    expect(st.ids).not.toContain(605300);
+    expect(st.shapes.get(605300)).toBeFalsy();
   });
   it('开算时先查参考打法：不对就在用引擎之前报错', async () => {
     let asked = 0;

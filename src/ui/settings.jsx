@@ -140,10 +140,10 @@ export function GrandSettings({ data, s, update }) {
 // ---------------------------------------------------------------- 候选从者（按关卡分类分别保存）
 
 // “候选从者”页只留分层（用户 2026-12-10 选“去掉分类名单”）。每个关卡用哪些从者，在配队计算页“参与的从者”里按关卡设。
-export function CandidateSettings({ data, s, update, account }) {
+export function CandidateSettings({ data, s, update, account, quest }) {
   return (
     <div>
-      <TierEditor data={data} s={s} update={update} account={account} />
+      <TierEditor data={data} s={s} update={update} account={account} quest={quest} />
       <p class="small">每个关卡用哪些从者，在“配队计算”页的“参与的从者 · 候选从者”里设：按分层勾选几层，或自己指定名单。</p>
     </div>
   );

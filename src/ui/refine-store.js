@@ -169,6 +169,30 @@ export async function startRecheck(key, call, row = null) {
   }
 }
 
+// 页面不回传任何战斗结论、编成或分数。用户点确认时，取回同一轮本机保存的结果。
+export async function decideManual(key, runToken, accept) {
+  const st=checks.get(key);
+  if (!st?.result?.ticket || st.deciding || st.busy) return;
+  const {ticket}=st.result;
+  const current=()=>checks.get(key)?.result?.ticket===ticket;
+  setCheck(key,{deciding:true,decisionError:''});
+  try {
+    const reply=await post('manual-choice',{runToken,ticket,accept});
+    if(!reply.ok)throw Error(await reply.text());
+    const chosen=await reply.json();
+    if(!current())return;
+    if(!accept){
+      const {ticket:discard,...old}=st.result;
+      setCheck(key,{deciding:false,result:{...old,declined:true}});
+      return;
+    }
+    if(!chosen.ok||!chosen.entry)throw Error('没有收到确认后的核验结果，请重新核验。');
+    setCheck(key,{deciding:false,result:{...chosen,accepted:true,entry:{...chosen.entry,manualCheck:true}}});
+  } catch(e) {
+    if(current())setCheck(key,{deciding:false,decisionError:e.message});
+  }
+}
+
 /** 停止手动核验：先请后台停（会带回已核到哪里），请求送不到就直接断开 */
 export async function stopRecheck(key) {
   const job = recheckOf(key)?.job;

@@ -187,6 +187,19 @@ function lockPoints(m){
   return [...points].filter(s=>s>m.sMin&&s<m.sMax).sort((a,b)=>a-b);
 }
 
+// 同一组的每个候选仍用整队实打。按原顺序取首个成功项，不把先返回的当成最优。
+// 某项之后才会遇到的错误，不能让已经成功的较低档消失。
+async function firstPassing(points, at, slots=1) {
+  const width=Math.max(1,Math.min(4,slots||1));
+  for(let i=0;i<points.length;i+=width){
+    if(width===1){if(await at(points[i]))return points[i];continue;}
+    const rs=await Promise.allSettled(points.slice(i,i+width).map(async p=>at(p)));
+    for(const [k,r] of rs.entries()){
+      if(r.status==='rejected')throw r.reason;
+      if(r.value)return points[i+k];
+    }
+  }
+}
 /** 第 i 位最少要多少 S（其余照 state）。只返回已通过的档位，未找到返回 null。 */
 export async function needS(ctx, state, i) {
   const m = ctx.model[i];
@@ -201,19 +214,13 @@ export async function needS(ctx, state, i) {
     const current=prev.lv==null?prev.s:sOf(m,prev);
     // 已经通过的起点也许位于一段很窄的区间，必须保留。
     const pts=[...new Set([...lockPoints(m),current])].sort((a,b)=>a-b);
-    for(const s of pts){
-      if(!Number.isFinite(s)||s<=m.sMin||s>=m.sMax)continue;
-      if(await at(s)){upper=s;break;}
-    }
+    upper=await firstPassing(pts.filter(s=>Number.isFinite(s)&&s>m.sMin&&s<m.sMax),at,ctx.width)??upper;
   }
   if(upper==null)return null;
   let best=await search(m.sMin,upper,at,ctx.width??1,step);
   // 多目标时检查更低的培养断点，不能把一次二分失败当作所有低档都不可行。
   if(ctx.entry.verification?.fixedPlan?.fixedTurns?.some(t=>t.pattern?.[0]===0&&t.pattern.some(x=>x<0))){
-    for(const s of breakpoints(m)){
-      if(s>=best)break;
-      if(await at(s)){best=s;break;}
-    }
+    best=await firstPassing(breakpoints(m).filter(s=>s<best),at,ctx.width)??best;
   }
   return locked||ctx.entry.activityStages?sOf(m,allocate(m,best)):best;
 }
@@ -240,8 +247,9 @@ export async function appendNeed(ctx, state, i, j) {
   const at = (v) => ctx.check(teamOf(ctx, state, i, { app: cur.map((x, k) => (k === j ? v : x)) }));
   if (await at(m.appMin[j])) return m.appMin[j];
   // 减 CD 次数、击杀时点都可能跨档变化。至多十档，逐档核对。
-  for(let n=m.appMin[j]+1;n<cur[j];n++)if(await at(n))return n;
-  return cur[j];
+  const next=[];
+  for(let n=m.appMin[j]+1;n<cur[j];n++)next.push(n);
+  return await firstPassing(next,at,ctx.width)??cur[j];
 }
 
 const copy = (state) => state.map((x) => x && { ...x, app: [...x.app] });
@@ -309,14 +317,29 @@ export async function refineStart(ctx, { onStage = () => {}, signal = null, init
     base = copy(bench);
   }
   // 2. 两个起点（一位一位降：后一位按前一位降好的值算，所以整套一定能过）
-  onStage('先降 ATK');
-  const atkFirst = copy(base);
-  for (const i of own) { stop(); atkFirst[i].s = await needS(ctx, atkFirst, i) ?? atkFirst[i].s; }
-  for (const i of own) for (const j of relevant[i]) { stop(); atkFirst[i].app[j] = await appendNeed(ctx, atkFirst, i, j); }
-  onStage('先降追加技能');
-  const appendFirst = copy(base);
-  for (const i of own) for (const j of relevant[i]) { stop(); appendFirst[i].app[j] = await appendNeed(ctx, appendFirst, i, j); }
-  for (const i of own) { stop(); appendFirst[i].s = await needS(ctx, appendFirst, i) ?? appendFirst[i].s; }
+  const atkFirst=copy(base),appendFirst=copy(base);
+  const lowerAttack=async state=>{
+    for(const i of own){stop();state[i].s=await needS(ctx,state,i)??state[i].s;}
+  };
+  const lowerAppend=async state=>{
+    for(const i of own)for(const j of relevant[i]){
+      stop();state[i].app[j]=await appendNeed(ctx,state,i,j);
+    }
+  };
+  if(ctx.width>1){
+    onStage('比较先降 ATK 和先降追加技能');
+    // 两份起点各自按原顺序走，只有完整输入相同才共用核验。
+    const results=await Promise.allSettled([
+      lowerAttack(atkFirst).then(()=>lowerAppend(atkFirst)),
+      lowerAppend(appendFirst).then(()=>lowerAttack(appendFirst)),
+    ]);
+    for(const r of results)if(r.status==='rejected')throw r.reason;
+  }else{
+    onStage('先降 ATK');
+    await lowerAttack(atkFirst);await lowerAppend(atkFirst);
+    onStage('先降追加技能');
+    await lowerAppend(appendFirst);await lowerAttack(appendFirst);
+  }
   // 3. 谁和谁联动（在“先降 ATK”的起点上试）：把一位的 ATK 拉满，看另一位比现在少 LINK_STEP 还能不能过。
   //    能过就是联动（一位多了，另一位就能少）。两个方向都试，一对两次，同时发。
   //    LINK_STEP 是 S 精度的两倍：S 最多多算 19，少 40 还能过只能是因为另一位拉满了。

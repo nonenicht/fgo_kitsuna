@@ -1,16 +1,21 @@
-import {selectedCodeIds} from '../solver/refineSelection.js';
+import {lockedFront} from '../solver/lockedFront.js';
+import {supportRow} from '../core/support.js';
+import {selectedCodeIds,defaultCodeIds} from '../solver/refineSelection.js';
 // 新实战计算（普通多面本）在“实战计算”里的设置块（SPEC 第 10 节 2026-12-10）。
 // 候选从者（只对这个关卡）、后排范围、培养面板里多出来的几行、御主礼装、停止条件和速度。助战范围在 joint.jsx 原来的“可借助战”里。
 import { useEffect, useState } from 'preact/hooks';
+import { prepareCheck } from './prepare-check.js';
 import { SimplePlan } from './simple-plan.jsx';
 import { weakHandProgram } from '../solver/practicalEntries.js';
 import { Field } from './help.jsx';
 import { recheckOf, recheckRunning, refineRunning, runningRecheck, startRecheck, stopRecheck, useRechecks } from './refine-store.js';
-import { ceLabel, MCName, Modal, ServantList, ServantPickerModal, svtName } from './common.jsx';
+import { CEName, ceLabel, MCName, Modal, ServantList, ServantPickerModal, svtName } from './common.jsx';
 import { ceStatsText } from '../solver/ceStats.js';
+import { RarityInputs } from './training.jsx';
+import { CandidateBatch, candidateConfig, candidateEdits } from './roster-batch.jsx';
 import { UnownedConfigModal } from './tier-editor.jsx';
 import { TIER_NAMES, tierLists, normalizeRules } from '../solver/servantTiers.js';
-import { benchExtra, codeChoice, defaultCandidates, questCandidates, rearPool, stopAndSpeed } from '../solver/practicalSettings.js';
+import { bonusCandidates, questParticipants, benchExtra, codeChoice, defaultCandidates, questCandidates, rearPool, stopAndSpeed } from '../solver/practicalSettings.js';
 import { isOwnedSvt, svtAllowed } from '../core/input.js';
 
 const nameOf = (data, id) => svtName(data.servants.find((x) => x.id === id)) || String(id);
@@ -21,43 +26,72 @@ const tiersText = (t) => (t.every(Boolean) ? '三层全选' : TIER_NAMES.filter(
 
 // waves：这关有几面（joint.jsx 用 questWaves 算好传进来，不知道是 null），定默认用
 export function QuestCandidates({ data, s, update, quest, account, waves = null }) {
-  const [pick, setPick] = useState(false), [config, setConfig] = useState(null);
+  const [pick, setPick] = useState(null), [config, setConfig] = useState(null);
   if (!quest) return null;
   const owned = (id) => !!account?.servants?.[id];
   const lists = tierLists({ servants: data.servants, owned, tdLvOf: (id) => account?.servants?.[id]?.tdLv, rules: normalizeRules(s.tierRules), manual: s.tierManual });
-  const cur = questCandidates(s, quest, waves);
-  const def = defaultCandidates(quest, waves);
+  const cur = questCandidates(s, quest, waves), def = defaultCandidates(quest, waves);
   const changed = s.questCandidates?.[quest.id] != null;
-  const save = (v) => update({ questCandidates: { ...s.questCandidates, [quest.id]: v } });
+  const save = (v,patch={}) => update({ ...patch,questCandidates: { ...s.questCandidates, [quest.id]: v } });
   const reset = () => { const o = { ...s.questCandidates }; delete o[quest.id]; update({ questCandidates: o }); };
   const tiersNow = cur.mode === 'tiers' ? cur.tiers : [false, false, false];
-  const union = (t) => lists.flatMap((l, i) => (t[i] ? l.map((x) => x.id) : []));
   const ids = cur.mode === 'custom' ? cur.ids : [];
-  const add = (more) => save({ mode: 'custom', ids: [...new Set([...ids, ...more])] });
-  const total = cur.mode === 'custom' ? ids.length : union(tiersNow).length;
-  return <Field wide label="候选从者（前排参与作战）" help="只对这个关卡。新实战计算里只决定前排参与作战的三人，后排看下面一行。没改过时：冠位战、单面本三层全选；多面本和还不知道几面的只用第一层（面数按默认敌方版本，选了别的版本就当不知道）。冠位战、单面本的实战计算还是原来的搜索，六格都按候选从者。按分层：用勾选的几层（分层在“候选从者”页改）。自己指定：只用名单里的从者，可以整层加入，也可以选账号里没有的从者（要填配置）。">
+  const bonus = bonusCandidates(data,quest,s);
+  const active=questParticipants({data,account,s,quest,waves});
+  const pins=quest.kind!=='grand' && waves!==1 && lockedFront(s.cells);
+  const row=supportRow(s,s.borrowRosters?.ordinary?.row);
+  const add=(more,patch)=>save({mode:'custom',ids:[...new Set([...ids,...more])]},patch);
+  const begin=(more,event=false)=>{
+    const fresh=more.filter(id=>!active.includes(id));
+    if(fresh.some(id=>!owned(id)))setPick({initial:fresh,event,review:true});
+    else if(event)save({...cur,event:true,eventExclude:[]});
+    else add(fresh);
+  };
+  const edit=v=>{update(candidateEdits(s,{[config]:v},owned));setConfig(null)};
+  return <Field wide label="候选从者（前排参与作战）" help="本关按分层取并集，也可切换为自己指定。活动羁绊加成随关卡、同期活动和已解锁加成变化。多面本锁定三位己方时，按这三位和允许的助战计算。后排另选。">
     <div>
       <div class="row gap wrap">
         <label><input type="radio" checked={cur.mode === 'tiers'} onChange={() => save({ mode: 'tiers', tiers: def.tiers })} /> 按分层</label>
         {[0, 1, 2].map((i) => <label><input type="checkbox" disabled={cur.mode !== 'tiers'} checked={tiersNow[i]}
-          onChange={(e) => save({ mode: 'tiers', tiers: tiersNow.map((x, j) => (j === i ? e.currentTarget.checked : x)) })} /> {TIER_NAMES[i]} <span class="muted small">{lists[i].length}</span></label>)}
-        <label><input type="radio" checked={cur.mode === 'custom'} onChange={() => save({ mode: 'custom', ids: union(tiersNow) })} /> 自己指定</label>
-        <span class="muted small">共 {total} 位</span>
+          onChange={(e) => save({ ...cur, tiers: tiersNow.map((x, j) => (j === i ? e.currentTarget.checked : x)) })} /> {TIER_NAMES[i]} <span class="muted small">{lists[i].length}</span></label>)}
+        <label><input type="checkbox" checked={!!cur.event} disabled={cur.mode!=='tiers'||(!bonus.length&&!cur.event)}
+          onChange={e=>{const on=e.currentTarget.checked;e.currentTarget.checked=!!cur.event;
+            if(on)begin(bonus,true);else save({mode:'tiers',tiers:tiersNow})}}/> 活动羁绊加成 <span class="muted small">{bonus.length}</span></label>
+        <label><input type="radio" checked={cur.mode === 'custom'} onChange={() => save({ mode: 'custom', ids: active })} /> 自己指定</label>
+        <span class="muted small">{pins?'分层或名单中有 ':'共 '}{active.length} 位</span>
       </div>
+      {pins&&<div class="rule-note"><b>已锁定三名己方前排</b>　{pins.map(id=>nameOf(data,id)).join('、')}。
+        {row==='back'?'助战留在后排，只试这三人。':<>
+          {row==='front'?'只试助战上前。':'先保留这三人的组合，也考虑助战上前。'}
+          每位允许的助战可替换其中一人，原从者带着礼装退到后排。</>}
+        其他己方候选不参与前排试算。</div>}
       <div class="muted small">{changed
-        ? <>已改（这关默认是{tiersText(def.tiers)}：{DEFAULT_WHY[def.why]}） <button class="link" onClick={reset}>恢复默认</button></>
-        : <>默认：{tiersText(def.tiers)}（{DEFAULT_WHY[def.why]}）</>}</div>
+        ? <>已改（本关默认{tiersText(def.tiers)}，{DEFAULT_WHY[def.why]}） <button class="link" onClick={reset}>恢复默认</button></>
+        : <>默认{tiersText(def.tiers)}，{DEFAULT_WHY[def.why]}</>}</div>
+      {cur.event&&<details><summary>查看活动羁绊名单（已排除 {cur.eventExclude.length} 位）</summary>
+        <div class="tier-chips">{bonus.filter(id=>!cur.eventExclude.includes(id)).map(id=>
+          <button class="tier-chip" onClick={()=>setConfig(id)}>{nameOf(data,id)}{owned(id)?'':'（未持有）'}</button>)}</div>
+        <button onClick={()=>setPick({initial:bonus,event:true,review:true,revise:true})}>调整活动名单</button>
+        <span class="small muted">排除仅作用于活动名单，其他已选层仍然有效。</span></details>}
       {cur.mode === 'custom' && <div>
-        <div class="row gap wrap">整层加入：{[0, 1, 2].map((i) => <button onClick={() => add(lists[i].map((x) => x.id))}>+ {TIER_NAMES[i]}</button>)}
-          <button onClick={() => setPick(true)}>+ 选从者</button><button class="ghost" onClick={() => save({ mode: 'custom', ids: [] })}>清空</button></div>
-        <div class="tier-chips">{ids.map((id) => <span class="tier-chip">
-          {owned(id) ? nameOf(data, id) : <button class="link" title="改配置" onClick={() => setConfig({ id })}>{nameOf(data, id)}（没有）</button>}
+        <div class="row gap wrap">整层加入{[0,1,2].map(i=><button onClick={()=>begin(lists[i].map(x=>x.id))}>+ {TIER_NAMES[i]}</button>)}
+          <button disabled={!bonus.some(id=>!ids.includes(id))} onClick={()=>begin(bonus)}>加入活动羁绊加成从者</button>
+          <button onClick={() => setPick({})}>+ 选从者</button><button class="ghost" onClick={() => save({ mode: 'custom', ids: [] })}>清空</button></div>
+        <div class="tier-chips">{ids.map(id=><span class="tier-chip">
+          <button class="link" title="逐人调整" onClick={()=>setConfig(id)}>{nameOf(data,id)}{owned(id)?'':'（未持有）'}</button>
           <button class="link" title="移出" onClick={() => save({ mode: 'custom', ids: ids.filter((x) => x !== id) })}>×</button></span>)}</div>
       </div>}
-      {pick && <ServantPickerModal title="加入候选从者（全部从者）" servants={data.servants} onClose={() => setPick(false)}
-        onPick={(id) => (owned(id) ? add([id]) : setConfig({ id, adding: true }))} />}
-      {config && <UnownedConfigModal data={data} id={config.id} initial={s.tierConfigs?.[config.id]} onClose={() => setConfig(null)}
-        onSave={(c) => { update((o) => ({ tierConfigs: { ...o.tierConfigs, [config.id]: c } })); if (config.adding) add([config.id]); setConfig(null); }} />}
+      {pick && <CandidateBatch title="加入候选从者（全部从者）" {...{data,s,account,quest}}
+        initial={pick.revise?bonus.filter(id=>!cur.eventExclude.includes(id)):pick.initial}
+        review={pick.review} existing={pick.revise?[]:active} onlyBonus={pick.event} onClose={()=>setPick(null)}
+        onApply={(more,patch)=>{
+          if(!pick.event)return add(more,patch);
+          const chosen=new Set(pick.revise?more:[...active,...more]);
+          save({...cur,event:true,eventExclude:bonus.filter(id=>!chosen.has(id))},patch);
+        }}/>}
+      {config!=null&&<UnownedConfigModal data={data} id={config} owned={owned(config)}
+        initial={candidateConfig(data,s,account,config)} onClose={()=>setConfig(null)}
+        onSave={edit} onReset={()=>edit(null)}/>}
     </div>
   </Field>;
 }
@@ -124,15 +158,25 @@ export function RearRangeField({ data, s, update, quest, restr, account, planner
 // 培养面板里新算法多出来的几行（用户 2026-12-10 同意把计算基准并进培养面板）：宝具、礼装攻击力、冠位、逐人调整
 export function BenchExtraRows({ data, s, update, account }) {
   const [pick, setPick] = useState(false), [edit, setEdit] = useState(null);
-  const x = benchExtra(s), over = s.benchOverrides ?? {};
+  const x = benchExtra(s), owned=id=>!!account?.servants?.[id];
+  const over={...Object.fromEntries(Object.entries(s.tierConfigs??{}).filter(([id])=>!owned(id))),...s.benchOverrides};
+  const editConfig=(id,v)=>{update(candidateEdits(s,{[id]:v},owned));setEdit(null)};
   const set = (patch) => update({ training: { ...s.training, bench: { ...x, ...patch } } });
   const grands = new Set((account?.grands ?? []).map((g) => g.svtId));
   return <div class="limit-group">
     <div class="limit-group-name">新算法（普通多面本）另外用的</div>
-    <Field label="宝具" help="勾上：按右边的值算，账号更高就用账号的。不勾：按账号。">
-      <label><input type="checkbox" checked={x.tdLv != null} onChange={(e) => set({ tdLv: e.currentTarget.checked ? 5 : null })} /> 按上限</label>
-      {x.tdLv != null && <><input type="range" min="1" max="5" value={x.tdLv} onInput={(e) => set({ tdLv: +e.currentTarget.value })} />
-        <input type="number" min="1" max="5" value={x.tdLv} onChange={(e) => set({ tdLv: +e.currentTarget.value })} /></>}
+    <Field label="宝具" help="按星级时各星默认五宝，均可调整。按账号时，未持有的从者默认五宝。">
+      <div class="row gap wrap"><select aria-label="宝具方式" value={s.training?.npMode==='rarity'?'rarity':x.tdLv==null?'account':'uniform'}
+        onChange={e=>{
+          const m=e.currentTarget.value;
+          update({training:{...s.training,npMode:m,bench:{...x,tdLv:m==='account'?null:x.tdLv??5}}});
+        }}>
+        <option value="uniform">统一指定宝具等级</option><option value="rarity">按稀有度指定宝具</option><option value="account">按账号</option>
+      </select>
+      {s.training?.npMode==='rarity'?<RarityInputs np training={s.training} onChange={patch=>update({training:{...s.training,...patch}})}/>
+        : x.tdLv!=null&&<><input type="range" min="1" max="5" value={x.tdLv} onInput={e=>set({tdLv:+e.currentTarget.value})}/>
+          <input aria-label="统一宝具等级" type="number" min="1" max="5" value={x.tdLv} onChange={e=>set({tdLv:+e.currentTarget.value})}/></>}
+      </div>
     </Field>
     <Field label="礼装攻击力" help="找打法时每位前排从者假设带这么高攻击力的礼装（0–2400）。找到以后换成实际礼装照搬核对。">
       <input type="range" min="0" max="2400" step="100" value={x.ceAtk} onInput={(e) => set({ ceAtk: +e.currentTarget.value })} />
@@ -144,14 +188,14 @@ export function BenchExtraRows({ data, s, update, account }) {
     <Field label="逐人调整" help="逐人培养值以账号现有练度为下限。账号里没有的从者在分层或候选从者里加入时填配置。">
       <span>{Object.keys(over).map((id) => <span class="tier-chip">
         <button class="link" onClick={() => setEdit(+id)}>{nameOf(data, +id)}</button>
-        <button class="link" title="去掉逐人调整" onClick={() => { const o = { ...over }; delete o[id]; update({ benchOverrides: o }); }}>×</button></span>)}
+        <button class="link" title="去掉逐人调整" onClick={()=>editConfig(id,null)}>×</button></span>)}
         <button type="button" onClick={() => setPick(true)}>+ 选从者调整</button></span>
     </Field>
     {pick && <ServantPickerModal title="逐人调整（全部从者）" servants={data.servants} onClose={() => setPick(false)} onPick={(id) => setEdit(id)} />}
     {edit != null && <UnownedConfigModal data={data} id={edit}
-      initial={over[edit] ?? (account?.servants?.[edit] ? { ...account.servants[edit], grand: grands.has(edit) } : s.tierConfigs?.[edit])}
-      title={'逐人调整：' + nameOf(data, edit) + '（逐人培养值以账号现有练度为下限）'} onClose={() => setEdit(null)}
-      onSave={(c) => { update({ benchOverrides: { ...over, [edit]: c } }); setEdit(null); }} />}
+      owned={owned(edit)} initial={candidateConfig(data,s,account,edit)}
+      title={'逐人调整 · '+nameOf(data,edit)} onClose={()=>setEdit(null)}
+      onSave={c=>editConfig(edit,c)} onReset={()=>editConfig(edit,null)}/>}
   </div>;
 }
 
@@ -161,9 +205,9 @@ export function CodesEditor({ data, s, update }) {
   const catalog=data.mysticCodes??{};
   const all=Object.keys(catalog).map(Number).sort((a,b)=>a-b);
   const ids=selectedCodeIds(catalog,c);
-  return <Field label="御主礼装" help="默认七件，可从游戏图鉴增减。所有御主礼装按 10 级计算。">
+  return <Field label="御主礼装" help={`默认 ${defaultCodeIds.length} 件，可从游戏图鉴增减。所有御主礼装按 10 级计算。`}>
     <div><div class="row gap wrap"><b>已选 {ids.length} 件 / 图鉴 {all.length} 件</b>
-      <button type="button" onClick={()=>save({mode:'auto',ids:[],ownedOnly:true})}>恢复默认七件</button></div>
+      <button type="button" onClick={()=>save({mode:'auto',ids:[]})}>恢复默认 {defaultCodeIds.length} 件</button></div>
       <details><summary>选择参与计算的御主礼装</summary><div class="tier-chips">{all.map(id=><label class="tier-chip" key={id}>
         <input type="checkbox" checked={ids.includes(id)} onChange={e=>save({mode:'custom',ownedOnly:true,ids:e.currentTarget.checked?[...ids,id]:ids.filter(x=>x!==id)})}/>
         <MCName data={data} mc={{id}}/> Lv.10</label>)}</div></details></div>
@@ -200,7 +244,7 @@ export function PracticalResults({ data, s, update, quest, run }) {
   const off = new Set(s.practicalPlansOff?.[quest?.id] ?? []);
   const toggle = (key, on) => update({ practicalPlansOff: { ...s.practicalPlansOff, [quest.id]: on ? [...off].filter((k) => k !== key) : [...off, key] } });
   return <div class="battle-output practical-output">
-    {p && run.seconds == null && <p class="small">进度 {p.seconds?.toFixed(0)} 秒：三人组已列出 {p.generated}（{p.complete ? '已列完' : '还在列'}），引擎试过 {p.tried}（{activity?'已提交活动候选 '+(p.proposed??0):'找到打法 '+p.found}），
+    {p && run.seconds == null && <p class="small">进度 {p.seconds?.toFixed(0)} 秒：三人组已列出 {p.generated}（{p.complete ? '已列完' : p.supplementing ? '首轮已列完，按需补充' : '还在列'}），引擎试过 {p.tried}（{activity?'已提交活动候选 '+(p.proposed??0):'找到打法 '+p.found}），
       {!activity&&'按羁绊剪掉 '+p.pruned+'，'}还在排队 {p.waiting}{p.engines != null ? `；引擎 ${p.engines} 个` : ''}{p.free != null ? `，空闲内存 ${(p.free / 2 ** 30).toFixed(1)} GB` : ''}</p>}
     {run.seconds != null && <p class="small">一共 {run.seconds.toFixed(0)} 秒{run.stats?.stoppedBy === 'count' ? '，凑够设定的解数停下' : ''}。
       {p?.generated!=null&&'本轮列出 '+p.generated+' 组，'}引擎试过 {run.stats?.tried} 组，{activity?'已提交活动候选 '+(run.stats?.proposed??0)+' 组。':'找到打法 '+run.stats?.found+' 组，按羁绊剪掉 '+run.stats?.pruned+' 组。'}{run.engineNote ? run.engineNote + '。' : ''}
@@ -217,7 +261,7 @@ export function PracticalResults({ data, s, update, quest, run }) {
 // 榜上方单独一行显示（joint.jsx 放），榜上只列比它高、验证过的结果。
 
 /** 参考打法的编成写成一行：“前排 甲（礼装 满破 · Lv.100）、乙、借 丙 ｜ 后排 …”。r：本机服务给的 reference */
-export function referenceLayoutText(data, r) {
+export function referenceLayoutText(data, r, images=false) {
   const layout = r?.layout ?? [];
   const cell = (c) => {
     if (!c) return '空';
@@ -226,9 +270,12 @@ export function referenceLayoutText(data, r) {
     const who = (sup ? '借 ' : '') + (id != null ? nameOf(data, id) : sup ? '助战' : '—');
     const ce = c.ces?.[0], b = c.ceBuilds?.[0];
     if (ce == null) return who;
+    const card=images&&data.ces.find(x=>x.id===ce);
+    if(card)return <>{who}（<CEName ce={card}/>{b?.locked?' '+ceStatsText(b):''}）</>;
     return who + '（' + ceLabel(data, ce) + (b?.locked ? ' ' + ceStatsText(b) : '') + '）';
   };
   const row = (from) => Array.from({ length: 3 }, (_, i) => cell(layout[from + i])).join('、');
+  if(images)return <>前排 {Array.from({length:6},(_,i)=><span key={i}>{i===0?'':i===3?' ｜ 后排 ':'、'}{cell(layout[i])}</span>)}</>;
   return '前排 ' + row(0) + ' ｜ 后排 ' + row(3);
 }
 
@@ -237,7 +284,7 @@ export function ReferenceLine({ data, reference }) {
   if (!reference) return null;
   const bond = reference.bond == null ? '—' : reference.bond.toLocaleString('zh-CN');
   return <p class="small reference-line" title={reference.note || undefined}>
-    参考打法（你给的前排，未验证）· 羁绊 {bond} · 编成 {referenceLayoutText(data, reference)}</p>;
+    参考打法（你给的前排，未验证）· 羁绊 {bond} · 编成 {referenceLayoutText(data, reference, true)}</p>;
 }
 
 // ---- 备选榜的手动核验（SPEC 第 10 节 2026-12-11） ----
@@ -290,11 +337,15 @@ export function mergeRechecks(p, passed = []) {
     }
     if(same>=0 && y.key.includes('#manual-') && items[same].e && byScore(y,items[same])===0){
       const current=items[same].e;
-      items[same]={...items[same],e:{...current,alternatives:[...(current.alternatives??[]),y.e]}};
+      items[same]={...items[same],manualKeys:[...(items[same].manualKeys??[]),y.key],
+        e:{...current,alternatives:[...(current.alternatives??[]),y.e]}};
       continue;
     }
     if (same >= 0 && byScore(y, items[same]) >= 0) { extra.push({ key: r.key, entry: r.entry, rank: null }); placed.set(r.key, { rank: null, onBoard: false, size }); continue; }
-    if (same >= 0) items.splice(same, 1);
+    if (same >= 0) {
+      const old=items.splice(same, 1)[0];
+      for (const key of [old.key,...(old.manualKeys??[])]) if(key) placed.set(key,{rank:null,onBoard:false,size});
+    }
     items.push(y);
   }
   items.sort(byScore); // 稳定排序：同分时原来的在前
@@ -302,6 +353,7 @@ export function mergeRechecks(p, passed = []) {
   items.forEach((y, i) => {
     const rank = i + 1, onBoard = i < size && y.kind !== 'row';
     if (y.kind === 'check') placed.set(y.key, { rank, onBoard, size });
+    for(const key of y.manualKeys??[]) placed.set(key,{rank,onBoard,size,alternative:true});
     if (onBoard) return board.push(y.e);
     if (y.kind === 'check') return extra.push({ key: y.key, entry: y.e, rank });
     // 被挤出榜的进备选榜，原来排不进的名次往后挪
@@ -401,7 +453,7 @@ function BackupRow({ onManual,data, x, p, runLocal, renderPlan, at, note = '' })
     verification={{strategy:weakHandProgram(x.preview)}}/> : null;
   if (!canRecheck(x)) return <li><details class="fold" onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>{line}</summary>{plan || <p>{x.reason}</p>}
-    {onManual&&x.ids?.length===3&&<button onClick={()=>onManual(x)}>在计算器中调整打法</button>}</details></li>;
+    {onManual&&x.ids?.length===3&&<button onClick={()=>onManual({...x,placementChange})}>在计算器中调整打法</button>}</details></li>;
   const r = st?.result;
   // 停用的原因（AGENTS.md：调用本机服务的按钮，降配或另一项核验在跑时先停用）
   const why = !p.ctx?.account || !p.ctx?.request ? '缺开算时的设置，请重新计算'
@@ -411,8 +463,11 @@ function BackupRow({ onManual,data, x, p, runLocal, renderPlan, at, note = '' })
     practicalRecheck: { sourceRunToken: p.ctx.runToken, codeIds:selected, tryBare, placementChange, entry: x, request: p.ctx.request, quest: p.quest } }, job.controller.signal, receive), x);
   const seconds = st?.busy && st.startedAt ? Math.max(0, Math.floor((now - st.startedAt) / 1000)) : null;
   return <li class="backup-row">
-    <details class="fold" onToggle={e=>setExpanded(e.currentTarget.open)}><summary>{line}</summary><p class="small muted">以下是基准配置找到的路线。实际从者和礼装尚未通过核验。</p>{plan}
-    {onManual&&<button onClick={()=>onManual(x)}>在计算器中调整打法</button>}
+    <details class="fold" onToggle={e=>{
+      setExpanded(e.currentTarget.open);
+      if(e.currentTarget.open&&p.ctx)prepareCheck(data.generatedAt,p.ctx.request?.practical?.s?.keepFreeGB);
+    }}><summary>{line}</summary><p class="small muted">以下是基准配置找到的路线。实际从者和礼装尚未通过核验。</p>{plan}
+    {onManual&&<button onClick={()=>onManual({...x,placementChange})}>在计算器中调整打法</button>}
     {expanded&&!st?.busy&&!r?.ok&&<div>
       <PlacementEditor data={data} slots={x.placement} change={placementChange} onChange={swap}/>
       <CodesEditor data={data} s={{practicalCodes:choice}} update={v=>setOverride(v.practicalCodes)}/>

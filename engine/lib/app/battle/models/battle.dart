@@ -731,7 +731,7 @@ class BattleData {
 
     final List<int> removeTraitIds = [];
     for (final svt in nonnullActors) {
-      for (final buff in svt.battleBuff.validBuffs) {
+      for (final buff in svt.battleBuff.validOfEither(BuffType.fieldIndividuality, BuffType.subFieldIndividuality)) {
         if (buff.buff.type == BuffType.fieldIndividuality &&
             buff.shouldActivateBuffNoProbabilityCheck(svt.getTraits())) {
           if ((buff.vals.Value ?? 0) != 0) allTraits.add(buff.vals.Value!);
@@ -741,7 +741,7 @@ class BattleData {
         }
       }
     }
-    allTraits.removeWhere((trait) => removeTraitIds.contains(trait.abs()));
+    if (removeTraitIds.isNotEmpty) allTraits.removeWhere((trait) => removeTraitIds.contains(trait.abs()));
 
     final List<int> traitsOnField = [];
     // final List<int> removeTraitIdsOnField = [];

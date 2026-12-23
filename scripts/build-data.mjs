@@ -226,6 +226,7 @@ export function buildServants(nice, basic, wikiSvts, svtNames, costumeNames, cla
     const sv = {
       id: s.id, no: s.collectionNo, jp: s.name,
       cls: s.classId, clsName: s.className, r: s.rarity, cost: s.cost,
+      ...(s.lvMax > 0 && {lvMax:s.lvMax}),
       attr: s.attribute,
       align: base.filter((x) => x >= 300 && x < 320),
       gender: base.includes(1) ? 'm' : base.includes(2) ? 'f' : 'o',

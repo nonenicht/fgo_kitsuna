@@ -250,6 +250,76 @@ List<List<int>> _combos(int n, int size) {
 
 // 仅在当前进程复用完全相同的实际输入及已执行前缀。不能跨配置继承证明。
 final _fixedPrefix=<String,_Hit>{};
+
+// 同一套实装重排后两面的宝具时，第一面经常按完全相同的顺序施技和选敌。
+// 只存未锁卡、实际使用宝具的首面试伤，不能代替清场证明或跨面状态。
+// 以引擎输入全文划分最近的几个编成，按编成限制每张表的大小。
+typedef _OpeningTrials = Map<String, (_Hit, int)>;
+final _openingTrials = <String, _OpeningTrials>{};
+const _perOpening = 192;
+const _openingRows = 6 * _perOpening;
+const _openingUnits = 6 * 65536;
+_OpeningTrials? _openingFor(Map plan) {
+  final input = plan['_actualInput'];
+  if (input is! String || input.length > 65536 || plan['proposalOnly'] != true ||
+      plan['fixedTurns'] != null || (plan['interactiveProof'] != true && plan['scanUntilProof'] != true)) {
+    return null;
+  }
+  final key = jsonEncode([input, plan['critAll'], plan['critFocus'],
+    (plan['waves'] as List).length, (plan['waves'] as List).first]);
+  final table = _openingTrials.remove(key) ?? <String, (_Hit,int)>{};
+  // 各种御主礼装在同一队伍上轮流尝试。稀疏的小表只按实际条数计费，
+  // 为当前分工预留完整容量。总条数和索引长度仍受原来的上限约束。
+  var rows = _perOpening, units = key.length;
+  for (final item in _openingTrials.entries) {
+    rows += item.value.length;
+    units += item.key.length;
+  }
+  while (_openingTrials.isNotEmpty &&
+      (_openingTrials.length >= 32 || rows > _openingRows || units > _openingUnits)) {
+    final oldest = _openingTrials.keys.first;
+    rows -= _openingTrials.remove(oldest)!.length;
+    units -= oldest.length;
+  }
+  return _openingTrials[key] = table;
+}
+// 降配来回比较追加、等级和御主礼装时，同一份实际编成经常隔数百次再出现。
+// 仅在交互核验进程保留耗时的完整前缀。不影响主搜索的容量和淘汰顺序。
+final _checkedPrefixes = <String, _Hit>{};
+int _prefixUnits = 0;
+
+// 固定回放在第一次使用御主技能前，战斗仍可通过 addStateByAvailableMasterSkill
+// 查询御主技能。只有当前实际装备的技能数量、顺序、等级、初始冷却和逐项特性
+// 都相同时，才能复用牌序证明。这里不接收网页给的等价标记。初始化、每次施技、
+// 跨面提交和最终验证一律使用本次的实际礼装。搜索和锁卡不走此分支。
+String? _unusedCodeScope(BattleData b, Map plan) {
+  final raw = plan['_actualInput'];
+  if (raw is! String || raw.length > 8192 || plan['interactiveProof'] != true ||
+      plan['manualDetails'] == true || plan['proposalOnly'] == true ||
+      b.mysticCode == null || b.masterSkillInfo.isEmpty) return null;
+  final actual = jsonDecode(raw) as Map;
+  final code = actual.remove('mysticCode');
+  if (actual['mode'] != 'planCheck' || code is! Map || code['id'] != b.mysticCode!.id ||
+      code['level'] != b.mysticCodeLv) return null;
+  final profile = <List>[];
+  for (final s in b.masterSkillInfo) {
+    final skill = s.skill;
+    if (skill == null || s.chargeTurn != 0 || s.rankUps != null ||
+        skill.functions.any((f) => f.funcType == FuncType.replaceMember)) return null;
+    profile.add([s.skillNum, s.skillLv, s.chargeTurn, s.getIndividualiyArray()]);
+  }
+  return jsonEncode([actual, b.mysticCodeLv, profile]);
+}
+void _rememberPrefix(String key, _Hit value) {
+  if (key.length > 8192 || _checkedPrefixes.containsKey(key)) return;
+  while (_checkedPrefixes.length >= 768 || _prefixUnits + key.length > 2048 * 1024) {
+    final oldest = _checkedPrefixes.keys.first;
+    _checkedPrefixes.remove(oldest);
+    _prefixUnits -= oldest.length;
+  }
+  _checkedPrefixes[key] = value;
+  _prefixUnits += key.length;
+}
 // A separate, bounded negative cache. Keep the ordinary prefix ordered: AB and BA
 // can both win but leave different resources, or disagree on a single target.
 // Only a completed repairMulti search can disprove BOTH orders.
@@ -374,6 +444,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   // 缓存仅存在于同一 planSearch 的固定战斗输入内。键为完整、按顺序的实际动作，
   // 不用 NP、HP 等不完整摘要。上界构造会直接改状态，因此完全绕开此缓存。
   final memoHits=plan['_hits'] as Map<String,(_Hit,int)>?;
+  final opening=plan['_opening'] as _OpeningTrials?;
   // 已完整证明判不过的前几面（键 → 证明给的原因），见 planSearch 的 attempt。
   // rejectedAt：最近一次因此不推进的是第几面；判一面时据此区分“这一面这样开已证明不过，接着多开技能”和别的失败。
   final rejectedRoutes=plan['_rejected'] as Map<String,String>?;
@@ -632,7 +703,23 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return old.$1;
     }
     final s0 = sims;
-    final h = await assessRaw(w, nps, forceCrit: forceCrit, cap: cap,onCompletePairMiss:onCompletePairMiss);
+    // key 中的 path 包含每次施技者、技能、双方目标、技能选项和宝具切换。
+    // 之后只调用依赖当前战场的 scoutCards。若剩余额度不足以照旧完成本次试伤，
+    // 仍逐步实算，以便完全复现原来的试算截断位置。
+    final reusable = opening != null && w == 0 && !forceCrit && !spent &&
+        memoHits != null && proposal && nps.isNotEmpty && battle.restrictedDeck?.length != 5 &&
+        key.length <= 1024;
+    final prior = reusable ? opening[key] : null;
+    final _Hit h;
+    if (prior != null && s0 + prior.$2 <= maxSims) {
+      sims += prior.$2;
+      h = prior.$1;
+    } else {
+      h = await assessRaw(w, nps, forceCrit: forceCrit, cap: cap,onCompletePairMiss:onCompletePairMiss);
+      if (reusable && !spent && sims <= maxSims && sims > s0 && opening.length < _perOpening) {
+        opening[key] = (h, sims-s0);
+      }
+    }
     // 试算次数用完时的结果可能没算完，不存（别的尝试额度还够，会拿到这个半截的“清不掉”）
     if(memoHits!=null&&!spent&&memoHits.length<512)memoHits[key]=(h,sims-s0);
     tally('w${w + 1} 评估');
@@ -1445,6 +1532,10 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     if (fixed.length != waves.length || fixed.isEmpty || force) return false;
     // 记录里带了指令卡就是“完全照搬”，不管后面在哪一步判不过，结果里都标出来
     fixedCards = fixed.any((x) => (x as Map)['cards'] != null);
+    final unused = _unusedCodeScope(battle, plan);
+    // 截止点按固定操作计算，不随回溯移动。
+    final firstUse = unused == null ? 0 : fixed.indexWhere((t) =>
+        t['lockedColors'] != null || (t['skills'] as List).any((m) => m['svt'] == null || m['mc'] != null));
     Future<bool> advance(int w) async {
       if (w == fixed.length) return battle.isBattleWin;
       if (battle.isBattleWin || battle.waveCount != w+1) return false;
@@ -1497,13 +1588,19 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         return false;
       }
       final input=plan['_actualInput'];
-      final key=input==null?null:jsonEncode([input,plan['manualDetails']==true,plan['critAll'],plan['critFocus'],plan['flexTarget'],plan['repairMulti'],
+      String prefixKey(String scope) => jsonEncode([scope,plan['manualDetails']==true,plan['critAll'],plan['critFocus'],plan['flexTarget'],plan['repairMulti'],
         waves.take(w+1).toList(),fixed.take(w+1).toList(),
         // 先前的锁卡选色会改变这里的 NP、星数及状态；当前面按下一面需求排序。
         for (final t in turns) if (t['lockedColors'] != null) t['lockedColors'],
         if (battle.restrictedDeck?.length == 5 && w+1 < waves.length) waves[w+1],
       ]);
-      final cached=key==null?null:_fixedPrefix[key];
+      final key=input==null?null:prefixKey(input);
+      final interactive = plan['interactiveProof'] == true;
+      final share = unused != null && (firstUse < 0 || w < firstUse) &&
+          battle.restrictedDeck?.length != 5 && !turns.any((t) => t['lockedColors'] != null) &&
+          battle.masterSkillInfo.every((s) => s.chargeTurn == 0);
+      final proofKey = share ? prefixKey(unused) : key;
+      final cached=key==null?null:_fixedPrefix[key]??(interactive?_checkedPrefixes[proofKey]:null);
       final pairKey=cached==null && nps.length==2 && !spent && sims<maxSims
           ? _pairMissScope(battle,plan,waves,fixed,w,turns) : null;
       if(pairKey!=null && _pairMissFirst[pairKey]==nps.last){
@@ -1526,6 +1623,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       if(key!=null&&!spent){
         if(_fixedPrefix.length>=192)_fixedPrefix.remove(_fixedPrefix.keys.first);
         _fixedPrefix[key]=hit;
+        if (interactive && sims - before >= 5) _rememberPrefix(proofKey!, hit);
       }
       if(hit.level==null){
         final detail=hit.info['failureDetail'];
@@ -1612,6 +1710,22 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
 /// 结果同 planCheck，多了 runs（一共找了几遍）、invest（打通的那一遍提前开了什么）、bounds（每一面的上限：true 够、false 不够、null 没判）。
 /// 上限不够时 kind 是 bound，failAt 是那一面。打不通时返回走得最远的一遍。
 Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
+  if (plan['scanUntilProof'] != true) return _planSearchBody(battle, plan);
+  // 预取只做独立的试伤。第一次走到实装证明时交回原来的有序队列。
+  // 不能让不同进程的证明缓存改变后面一个分工可用的试算次数。
+  try {
+    final result = await _planSearchBody(battle, plan);
+    return {...result, 'scanComplete': true};
+  } on _NeedsOrderedProof {
+    return {'scanComplete': false};
+  }
+}
+
+class _NeedsOrderedProof implements Exception {
+  const _NeedsOrderedProof();
+}
+
+Future<Map<String, dynamic>> _planSearchBody(BattleData battle, Map plan) async {
   final sw = Stopwatch()..start();
   final waves = [
     for (final w in plan['waves'] as List) [...(((w as Map)['np'] as List?) ?? const []).cast<int>()],
@@ -1625,6 +1739,7 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
   final memo=<String,Map<String,dynamic>>{};
   int reused=0, saved=0, extra=0;
   final hits=<String,(_Hit,int)>{}, gains=<String,int>{}, counts=<String,int>{};
+  final opening=waves.isEmpty ? null : _openingFor(plan);
   String prefix(List xs,int n)=>xs.take(n).map((row)=>(row as List).map((m)=>
       '${m["svt"]}/${m["skill"]}/${m["mc"]}/${m["target"]}').join(',')).join('|');
   // 快速试伤只是筛选。找到清场候选后，先在这套队伍上按全部出法完整证明一次；
@@ -1661,10 +1776,12 @@ Future<Map<String, dynamic>> planSearch(BattleData battle, Map plan) async {
     late Map<String,dynamic> r;
     // 每次尝试最多证明 6 个候选：一般第一个就过；判不过的多半在前几手就停，不到 1 秒。
     for(int round=0;;round++){
-      r=await run({...plan,'_hits':hits,'_gains':gains,'_counts':counts,'invest':xs,'force':false,'bound':null,
+      r=await run({...plan,'_hits':hits,'_gains':gains,'_counts':counts,
+        if(opening!=null)'_opening':opening,'invest':xs,'force':false,'bound':null,
         'maxSims':max(1,limit-used),'_rejected':rejected});
       used+=(r['sims'] as int?)??0;
       if(r['ok']!=true||r['candidate']!=true)break;
+      if (plan['scanUntilProof'] == true) throw const _NeedsOrderedProof();
       final p=await run(proofPlan(r,budget-sims-used));
       used+=(p['sims'] as int?)??0;
       if(p['ok']==true){

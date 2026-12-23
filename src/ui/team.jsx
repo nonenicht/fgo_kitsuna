@@ -1,3 +1,4 @@
+import { supportOf, editSupport, setDraftCell, setSupportCE, supportDraftPosition, oldSupportRow, isSupport } from '../core/support.js';
 import { grandLabel } from '../core/input.js';
 import { useState } from 'preact/hooks';
 import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className, questEvent, formCostText, formOption } from './common.jsx';
@@ -152,6 +153,60 @@ export function mergeCEStats(old, patch) {
   return Object.keys(next).length ? next : null;
 }
 
+// 两个页面共用助战编辑器。活动单独规划只要求满破状态。
+export function SupportControls({ data, s, update, quest, restr, slots = 1, planner = false, eventId }) {
+  const [pick, show] = useState(null);
+  const c = supportOf(s);
+  const at = s.cells?.findIndex(isSupport) ?? -1;
+  const pos = supportDraftPosition(s, planner ? '' : oldSupportRow(s, quest));
+  const sv = c?.id && data.servants.find(x => x.id === c.id);
+  const save = patch => update(editSupport(s, patch));
+  const stat = (k, value) => {
+    const st = [...(c?.ceStats ?? [null, null])];
+    st[k] = value;
+    save({ ceStats: st });
+  };
+  const reset = () => update({ supportPosition: '', supportLock: null,
+    ...(at >= 0 && {cells: s.cells.map(v => isSupport(v) ? null : v)}) });
+  return <div class="support-controls" aria-label={planner ? '周回助战设置' : '配队助战设置'}>
+    <div class="row gap wrap">
+      <label>助战位置 <select aria-label={planner ? '周回助战位置' : '配队助战位置'} value={pos}
+        onChange={e => update({ supportPosition: e.currentTarget.value })}>
+        <option value="">前后排都算</option><option value="front">只在前排</option><option value="back">只在后排</option>
+        {at >= 0 && <option value="fixed">固定在第 {at + 1} 格</option>}
+      </select></label>
+      <button type="button" onClick={() => show('svt')}>助战从者 · {sv ? svtName(sv) : c?.id ? '#' + c.id : '程序选'}</button>
+      {c?.id && <button type="button" class="link" onClick={() => save({id:null, form:null})}>取消指定从者</button>}
+      {planner && at < 0 && sv?.forms?.length > 1 &&
+        <select aria-label="助战形态" value={c.form ?? ''} onChange={e => save({form:e.currentTarget.value === '' ? null : +e.currentTarget.value})}>
+          <option value="">默认形态</option>{sv.forms.map((f,i) => <option value={i}>{f.label}</option>)}
+        </select>}
+      {Array.from({length:slots}, (_, k) => <button type="button" onClick={() => show(k)}>
+        助战礼装{slots > 1 ? k + 1 : ''} · {ceLabel(data, c?.ces?.[k])}</button>)}
+      {(c || pos) && <button type="button" class="link" onClick={reset}>重置助战</button>}
+    </div>
+    {at < 0 && !restr?.npcSupport && Array.from({length:slots}, (_, k) => {
+      const id = c?.ces?.[k], v = c?.ceStats?.[k];
+      if (!Number.isInteger(id)) return null;
+      return planner ? <label class="small">助战礼装突破 <select value={v?.limitCount == null ? '' : v.limitCount >= 4 ? 4 : 0}
+        onChange={e => stat(k, e.currentTarget.value === '' ? null : {limitCount: +e.currentTarget.value, lv:1})}>
+        <option value="">默认借满破</option><option value="0">未满破</option><option value="4">满破</option>
+      </select></label> : <div class="row gap wrap" key={k + '-' + id}>
+        <span class="small">{ceLabel(data, id)}</span>
+        <CEStatsField data={data} id={id} value={v} onChange={delta => stat(k, mergeCEStats(v,delta))} />
+      </div>;
+    })}
+    <div class="small muted">{pos === 'fixed' ? '助战固定在第 ' + (at + 1) + ' 格。' :
+      '六格里的助战位只用于编辑，实际站位按上方选择。'}只锁礼装时，从者保留“程序选”。</div>
+    {pick === 'svt' && <ServantPickerModal title="指定助战从者" freeSupport
+      servants={data.servants.filter(x => svtAllowed(quest,x,restr))} onClose={() => show(null)}
+      onPick={id => save({id,form:c?.id === id ? c.form : null})} />}
+    {typeof pick === 'number' && <CEPickerModal data={data} title="助战礼装" allowAuto
+      eventId={eventId ?? questEvent(data, quest)} onClose={() => show(null)}
+      onPick={id => save(setSupportCE(c, pick, id))} />}
+  </div>;
+}
+
 // ---------------------------------------------------------------- 6 格编队
 
 export function TeamGrid({ data, s, update, quest, restr, account }) {
@@ -160,7 +215,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
   const grandId = grandQuest ? activeGrand(s, quest) : null;
   const cells = s.cells.slice(0, 6);
   while (cells.length < 6) cells.push(null);
-  const setCell = (i, c) => update((o) => { const cs = o.cells.slice(); while (cs.length < 6) cs.push(null); cs[i] = c; return { cells: cs }; });
+  const setCell = (i, c) => update(o => setDraftCell(o, i, c));
   const hasSupport = cells.some((c) => c?.kind === 'support');
   const supSlots = grandQuest && s.grandSupport2 ? 2 : 1;
   const eligible = data.servants.filter((sv) => isOwnedSvt(s, sv.id) && (!quest || svtAllowed(quest, sv, restr)) && !cells.some((c) => c?.kind === 'own' && c.id === sv.id));
@@ -187,7 +242,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
     if (any) {
       const keep = c?.kind === 'ownAny' && c.ces?.[0] === v && c.ceStats?.[0];
       cs[i] = { kind: 'ownAny', ces: [v, null], ...(keep ? { ceStats: [c.ceStats[0], null] } : {}) };
-      return { cells: cs };
+      return setDraftCell(o, i, cs[i]);
     }
     if (!c) return { cells: cs };
     const { ceStats, copyIndex, ...rest } = c;
@@ -213,7 +268,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
       <div class={'cell ' + mode}>
         <div class="cell-head">
           <span class="muted small">{i < 3 ? '前排' : '后排'} {i % 3 + 1}</span>
-          <select value={mode} onChange={(e) => {
+          <select aria-label={'第 ' + (i + 1) + ' 格编队方式'} value={mode} onChange={(e) => {
             const v = e.currentTarget.value;
             if (v === 'empty') setCell(i, null);
             else if (v === 'support') setCell(i, { kind: 'support', ces: ['auto', 'auto'] });
@@ -258,7 +313,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
         )}
         {mode === 'support' && (
           <div class="cell-body">
-            <div class="muted small">好友助战（本人不获得羁绊）</div>
+            <div class="muted small">{c.id ? svtName(data.servants.find(x => x.id === c.id)) : '好友助战'} · {s.supportPosition === 'fixed' ? '已固定位置' : '按助战位置设置'}</div>
             {Array.from({ length: supSlots }, (_, k) => (
               <>
                 <button class="slot" onClick={() => setPicker({ type: 'ce', cell: i, slot: k, support: true })}>助战礼装{supSlots > 1 ? k + 1 : ''}：{ceLabel(data, c.ces?.[k])}</button>
@@ -273,6 +328,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
 
   return (
     <div>
+      <SupportControls {...{data,s,update,quest,restr}} slots={supSlots} />
       <div class="grid6">
         <div class="row-label">前排</div>
         {cells.slice(0, 3).map((c, i) => renderCell(c, i))}
@@ -280,8 +336,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
         {cells.slice(3, 6).map((c, i) => renderCell(c, i + 3))}
       </div>
       <div class="row gap wrap small muted">
-        {!hasSupport && <span>没有设助战位：程序会比较助战站前排和后排，取羁绊更高的。</span>}
-        <button class="ghost" onClick={() => update({ cells: [null, null, null, null, null, null] })}>清空编队</button>
+        <button class="ghost" onClick={() => update({ cells: Array(6).fill(null), supportLock: null, supportPosition: '' })}>清空编队</button>
       </div>
       {picker?.type === 'svt' && (
         <ServantPickerModal title={`第 ${picker.cell + 1} 格：选择己方从者`} servants={eligible}

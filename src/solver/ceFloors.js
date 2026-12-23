@@ -11,9 +11,11 @@ import { evaluateLayout } from '../core/bond.js';
 import { phaseOf } from '../core/quest.js';
 import { prepareSupport, lockedSupportMlb } from './supportLayouts.js';
 import { searchSettings } from './search.js';
+import { locksForParty } from './lockedFront.js';
 import { replayRequest, checkReplay } from './substitutes.js';
 import { lockedCE } from './ceLocks.js';
 import { ceUseLevel } from './ceStats.js';
+import { supportFields } from '../core/support.js';
 import { supportCeLocks } from './supportConfig.js';
 import { verified,hintPlanOf } from './verifiedBond.js';
 export { lockedCE, adjustableFront } from './ceLocks.js';
@@ -62,7 +64,7 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
   const atk = atkFn ?? ceAtkTable(dataDir);
   // 助战格锁定的礼装按编队里填的突破和等级重建（supportConfig.js 的 supportCeStats）
   const grandQuest = data.quests.find((x) => x.id === quest.id)?.kind === 'grand';
-  const base = replayRequest({ entry, quest, data, account, locks: { ...locks, ...supportCeLocks(settings?.cells, grandQuest ? 2 : 1) }, baseOnly: true });
+  const base = replayRequest({ entry, quest, data, account, locks: { ...locks, ...supportCeLocks(supportFields(settings ?? {}), grandQuest ? 2 : 1) }, baseOnly: true });
   const strategy = entry.verification.strategy, coverage = base.options?.coverage;
   const stopped = () => signal?.aborted;
   let replays = 0,failure=null;const replayMemo=new Map(),proofs=new Map();
@@ -88,7 +90,8 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
     const r = await engine.request({ ...req, budgetSeconds: 120 });
     return checkReplay(req, r).replayOK === true;
   }
-  const pinned = settings.cells ?? [];
+  const pinned = locksForParty(settings.cells ?? [],entry.layout,settings.supportLock);
+  if(pinned!==settings.cells)settings={...settings,cells:pinned};
   const front = base.team.slice(0, 3);
   const ceAtkOf = (ce) => (ce?.id == null ? 0 : atk(ce.id, ce.lv) ?? 0);
   // 羁绊用的库存，和这条结果算的时候同一套设置：编队锁定的礼装是单独的锁定副本，锁定占用的账号副本别人不能用
@@ -156,7 +159,7 @@ export async function frontCeFloors({ entry, quest, locks = {}, settings, restr,
   });
   const real = (v) => (v == null ? null : ctx.inv.builds.get(v) ?? { id: ctx.inv.real(v) });
   // 助战礼装满不满破：结果里存的；没存时按编队助战格锁定的礼装填的突破
-  const supportMlb = entry.supportMlb ?? lockedSupportMlb(ctx.s.cells, q.kind === 'grand' ? 2 : 1);
+  const supportMlb = entry.supportMlb ?? lockedSupportMlb(supportFields(ctx.s), q.kind === 'grand' ? 2 : 1);
   const prepared = prepareSupport(ctx.data, { ...ctx.s, cells, supportMlb });
   const built = buildInput(prepared.data, prepared.settings, rq);
   if (built.error) throw Error(built.error);

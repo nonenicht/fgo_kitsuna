@@ -131,6 +131,10 @@ async function main() {
   const service = createService({
     webRoot,
     siteData: () => store.site().dir,
+    solverDataKey: () => {
+      const cur=store.current();
+      return [cur.engine.dir,cur.site.dir];
+    },
     clientInfo: { version: info.version, capture: !!capture, dataHome: true, linkedEngine: true },
     linked: linkedEngine({
       options: () => ({ exe: engineExe, dataDir: store.current().engine.dir, cacheDir: engineCache }),

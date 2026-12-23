@@ -2,6 +2,7 @@ import {useState,useMemo,useEffect,useRef} from 'preact/hooks';
 import {Face,svtName,CEName} from '../ui/common.jsx';
 import {PlannerInputs} from './Inputs.jsx';
 import {accountStock,eligibleTrades} from './plan.js';
+import {activityOptions} from '../ui/quest-order.js';
 import {QuestBrowser} from '../ui/quests.jsx';
 import {cachedRestr} from '../data.js';
 import {bondWindow} from '../core/campaign-bond.js';
@@ -85,7 +86,7 @@ function Results({data,event,sol,quests,busy}){
   </section>;
 }
 export function Planner({data,settings,account,update}){
-  const events=data.farming??[], saved=settings.planner??{};
+  const events=useMemo(()=>activityOptions(data.farming??[],Date.now()/1000),[data]), saved=settings.planner??{};
   const [browse,setBrowse]=useState(false),[task,setTask]=useState({}),[tick,tock]=useState(Date.now());
   const [depth,start]=useState(0);
   const ref=useRef(null), running=useRef(false), active=useRef(false);
@@ -103,7 +104,7 @@ export function Planner({data,settings,account,update}){
       quests.push({...q,ph,searchAlso:[e.name,e.id],noSample:!row.runs||!row.items.length});
     }
     return {data:{...data,quests},byId};
-  },[data,qs]);
+  },[data,qs,events]);
   useEffect(()=>()=>ref.current?.terminate(),[]);
   useEffect(()=>{
     const id=setInterval(()=>tock(Date.now()),1500);

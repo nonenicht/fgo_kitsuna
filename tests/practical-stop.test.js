@@ -10,7 +10,7 @@ import { EnginePool, cancelAfterStop } from '../src/solver/engine.js';
 vi.mock('../src/solver/questTeams.js', async (orig) => {
   const real = await orig();
   return { ...real,
-    teamStream: (o) => (o.reading?.fake ? { groups: o.reading.groups(), compare: () => 0 } : real.teamStream(o)),
+    teamStream: (o) => (o.reading?.fake ? { groups: o.reading.groups(), compare: () => 0, ...o.reading.extra } : real.teamStream(o)),
     planScript: (x, ...a) => (x.fake ? { waves: [[0], [0], [0]], spend: 0, mcSpend: 0 } : real.planScript(x, ...a)) };
 });
 vi.mock('../src/solver/chargeHint.js', () => ({ chargeHint: () => null }));
@@ -34,6 +34,38 @@ describe('固定三人后的羁绊剪枝', () => {
     expect(ensure).toHaveBeenCalledTimes(hasLine?1:0);
     expect(ask.mock.calls.length>0).toBe(!hasLine);
     expect(bond.stats.skipped).toBe(hasLine?1:0);
+  });
+});
+
+describe('分批补充三人组',()=>{
+  it('补充生成在引擎消费后继续，已有组合延后取剩余分工，每种都派发一次',async()=>{
+    const trace=[],saved=[],extended=[];
+    function* list(start,end){for(let i=start;i<end;i++)yield [row(i)]}
+    const extra={later:list(100,220),remember:ids=>saved.push(ids[0]),more:ids=>{
+      extended.push(ids[0]);return [];
+    }};
+    const ask=async req=>{
+      trace.push(req.team[0].svtId);return {ok:true,plan:{kind:'none'}};
+    };
+    const ready=vi.fn();
+    const r=await go({reading:{fake:true,groups:()=>list(10,100),extra},engines:[{ask},{ask}],seconds:10,onReady:ready});
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveLength(90);
+    expect(extended.sort((a,b)=>a-b)).toEqual(saved);
+    expect(trace.sort((a,b)=>a-b)).toEqual(Array.from({length:210},(_,i)=>i+10));
+    expect(r.groupCount).toBe(210);
+  });
+  it('补充队列已满时按停止能唤醒生成器，停止后不继续枚举',async()=>{
+    const controller=new AbortController(),count={n:0};
+    const extra={later:endless(count),remember(){},more:()=>[]};
+    const ask=async()=>{controller.abort();return {ok:false,cancelled:true}};
+    const r=await go({reading:{fake:true,groups:()=>[],extra},engines:[{ask}],seconds:15,signal:controller.signal});
+    expect(r.stats.stoppedBy).toBe('user');
+    expect(count.n).toBeGreaterThan(0);
+    expect(count.n).toBeLessThanOrEqual(49);
+    const seen=count.n;
+    await new Promise(resolve=>setTimeout(resolve,20));
+    expect(count.n).toBe(seen);
   });
 });
 

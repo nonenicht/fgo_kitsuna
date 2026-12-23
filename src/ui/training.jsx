@@ -9,6 +9,7 @@ import { ReplayHands, ScoreDetails, Trace } from './battle-details.jsx';
 import { canRefine, localJob, startRefine, stopRefine, useRefine } from './refine-store.js';
 import { CEName } from './common.jsx';
 import { adjustableFront } from '../solver/ceLocks.js';
+import { naturalLevels } from '../solver/practicalSettings.js';
 import { limitShown } from './multiwave-controls.js';
 
 // 培养上限面板（SPEC 第 10 节 2026-12-07）：每项可勾选“允许培养”，用拖动条或输入框设上限，和 Laplace 的设置方式一样。
@@ -55,6 +56,21 @@ function LimitRow({ row, value, onChange, disabled }) {
 // extra：新算法（普通多面本）多出来的几行（宝具、礼装攻击力、冠位、逐人调整），由实战计算页传进来（用户 2026-12-10 同意合并）
 // multiWave：普通多面本（新实战计算）。新算法不读的几项不显示（用户 2026-12-11）：
 //   HP 芙芙（不培养，按账号现有）、搜索方式和纹章（只有原来的搜索用）、按原来规则算的预览（新算法 ATK 芙芙至少 1000、宝具按上面设的，和预览不一样）
+export function RarityInputs({training={},onChange,np=false}) {
+  const key=np?'npByRarity':'levelByRarity';
+  return <div class="bench-rarities">
+    {[5,4,3,2,1,0].map(r=>{
+      const v=training[key]?.[r]??(np?5:naturalLevels[r]);
+      return <label>{r}★<input type="number" aria-label={r+'星'+(np?'宝具等级':'培养等级')} min="1" max={np?5:120}
+        value={v} onChange={e=>{
+          const n=Math.max(1,Math.min(np?5:120,Math.round(+e.currentTarget.value)||v));
+          e.currentTarget.value=String(n);
+          onChange({[key]:{...training[key],[r]:n}});
+        }}/></label>;
+    })}
+  </div>;
+}
+
 export function TrainingOptions({ value = {}, onChange, disabled, preview = [], account, extra = null, multiWave = false }) {
   const v = value ?? {}, patch = x => onChange({ ...v, ...x });
   let limits;
@@ -69,6 +85,7 @@ export function TrainingOptions({ value = {}, onChange, disabled, preview = [], 
   const groups = [];
   for (const r of LIMIT_ROWS) {
     if (!limitShown(r.key, multiWave)) continue;
+    if (multiWave && r.key==='lv' && ['natural','rarity'].includes(v.levelMode)) continue;
     const g = r.group ?? '';
     if (!groups.length || groups.at(-1).name !== g) groups.push({ name: g, rows: [] });
     groups.at(-1).rows.push(r);
@@ -80,16 +97,26 @@ export function TrainingOptions({ value = {}, onChange, disabled, preview = [], 
     try { return { ...p, changes: trainer.preset(p.sv, 'custom').changes }; } catch (e) { return { ...p, error: e.message }; }
   }) : [];
   // 多面本上不显示的项（HP 芙芙）勾着也不算“按上限培养”
-  const allowed = limitsAllowTraining(multiWave ? { ...limits, hpFou: null } : limits);
+  const allowed = multiWave && ['natural','rarity'].includes(v.levelMode) || limitsAllowTraining(multiWave ? { ...limits, hpFou: null } : limits);
   return <details class="training-options" open>
     <summary>培养 / 计算基准（己方） · {allowed ? '按上限培养' : '全部不培养'}{v.expanded && !multiWave ? ' · 逐项尝试' : ''}</summary>
     <fieldset disabled={disabled}>
       <div class="row gap wrap preset-row">
         <span class="field-label">一键填入<Help>只是快捷填好下面各项的上限，填完还能再改。“T1 基础”“T1 额外”“综合”对应原来的三档。</Help></span>
-        {PRESETS.map(([k, label]) => <button type="button" onClick={() => patch({ limits: normalizeLimits(LIMIT_PRESETS[k]) })}>{label}</button>)}
+        {PRESETS.map(([k, label]) => <button type="button" onClick={() => patch({ limits: normalizeLimits(LIMIT_PRESETS[k]), ...(multiWave&&{levelMode:'uniform'}) })}>{label}</button>)}
       </div>
       <p class="rule-note">只对己方从者。勾选的项目最多培养到右边的值；不勾就保持账号里的现有练度。
         <b>上限低于某骑现有练度时，按现有练度算，不会降级。</b></p>
+      {multiWave && <div class="bench-level-mode">
+        <Field label="等级方式" help="等级和宝具可以分别按星级指定。自然满级取从者不用圣杯的等级上限，已超过该等级的按账号算。">
+          <div class="row gap wrap"><select aria-label="等级方式" value={v.levelMode??'uniform'} onChange={e=>patch({levelMode:e.currentTarget.value})}>
+            <option value="uniform">统一指定等级</option><option value="natural">自然满级（不用圣杯）</option>
+            <option value="rarity">按稀有度指定等级</option></select>
+            {v.levelMode==='natural'&&<span class="small muted">5★ 90 · 4★ 80 · 3★ 70 · 2★ 65 · 1★ 60 · 0★ 65，特殊情况按游戏数据</span>}
+            {v.levelMode==='rarity'&&<RarityInputs training={v} onChange={patch}/>}
+          </div>
+        </Field>
+      </div>}
       {groups.map(g => <div class="limit-group">
         {g.name && <div class="limit-group-name">{g.name}</div>}
         {g.rows.map(r => <LimitRow row={r} value={getLimit(limits, r)} disabled={disabled}

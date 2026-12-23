@@ -341,9 +341,10 @@ describe.skipIf(!ready)('recheckBackup（真实数据）', () => {
     expect(inside.allowMainBest).toBe(true);
     const changedSupport=draft.party.map((m,i)=>i===1?{...m,tdLv:2}:m);
     const simulation=await manualBattle({...o,draft:{...draft,party:changedSupport},ask});
-    expect(simulation).toMatchObject({ok:true,simulation:true});
-    expect(simulation.win).toBeUndefined();
-    expect(simulation.reason).toContain('练度');
+    expect(simulation).toMatchObject({ok:true,allowMainBest:false});
+    expect(simulation.review.join(' ')).toMatch(/助战.*宝具等级填了 2/);
+    expect(simulation.review.join(' ')).toContain('御主礼装');
+    expect(simulation.win.team[1].tdLv).toBe(2);
   });
   it('自填打法按实际编成入榜，挑卡与预算耗尽不能计为任意卡通过',async()=>{
     const draft={party:people.map(id=>({id,support:false})),code:0,

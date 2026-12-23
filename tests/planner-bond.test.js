@@ -26,6 +26,32 @@ function sample(){
 }
 
 describe('活动周回 · 羁绊和库存',()=>{
+  it('只锁借用礼装不占库存也不占某一格，与两排分开计算后取最高一致',()=>{
+    const a=sample();
+    a.settings.cells=[own(1),own(2),null,null,null,null];
+    a.inventory={};a.supports=[{id:12,mlb:true}];
+    a.event.servantEffects=[{id:6,add:{8:3}}];
+    for(const id of [null,6]){
+      const scores=[];
+      for(const row of ['front','back','']){
+        a.settings.supportLock={...sup(11,false),row,id};
+        const rows=buildOptions(a);
+        expect(rows.length).toBeGreaterThan(0);
+        for(const o of rows){
+          const at=o.layout.cells.findIndex(c=>c?.kind==='support');
+          if(row)expect(at<3).toBe(row==='front');
+          const c=o.layout.cells[at];
+          expect(c.ces[0]).toBe(11);
+          if(id)expect(c.id).toBe(id);
+          expect(c.ceBuilds[0].limitBreak).toBe(false);
+          expect(o.uses[11]).toBeUndefined();
+          expect(o.add[8]).toBeGreaterThanOrEqual(id?4:1);
+        }
+        scores.push(Math.max(...rows.map(o=>o.bond)));
+      }
+      expect(scores[2]).toBe(Math.max(scores[0],scores[1]));
+    }
+  });
   it('同名副本按满破分别计数，借同名礼装不占库存',()=>{
     const s=sample();
     s.settings.cells=[own(1,11,true),own(2,11,false),own(3,11,false),sup(11,false),own(4,12),own(5,13)];

@@ -72,7 +72,7 @@ export function dispatchOrder(fresh,compare,bond,stats){
 // onProgress：每隔 progressSeconds 秒报一次进度（生成了多少组、试了多少、剪了多少、还剩多少）。
 // signal：页面上点“停止”时中止（APP 里用）
 export async function race({reading,roster,pairs,codes,rules,engines,quest,options,build,bond,seconds,signal=null,pause=null,onReady,onRoute=()=>{},onActivity=null,retryBounds=true,onBound=()=>{},stopAfter=0,onProgress=null,progressSeconds=60,warn,hooks=null}){
-  const {groups,compare,count}=teamStream({reading,roster,pairs,codes,rules,viableOnly:true});
+  const {groups,compare,count,later,remember,more}=teamStream({reading,roster,pairs,codes,rules,viableOnly:true});
   const profiles=new Map(roster.map(x=>[x.id,x])),codeBy=new Map(codes.map(x=>[x.id,x]));
   const stats={tried:0,found:0,none:0,cut:0,calls:0,runs:0,sims:0,bounded:0,capped:0,same:0,arrangements:0,quick:0,reused:0,savedSims:0,unconfirmed:0};
   // 只留得到结果要用的东西（用户 2026-12-10）：账面不通过的安排一概不留，也不为报告做统计。
@@ -83,7 +83,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
   // 内存不足时引擎会退役，不能把队列容量绑定在累计启动过的进程数上。
   const pendingLimit=()=>Math.min(24,Math.max(8,2*engines.filter(e=>!e.retired).length));
   let sinceCheck=0;
-  let rowCount=0;
+  let rowCount=0, supplementing=false, mixing=false, share=0;
   // 时限从开算就计时（seconds 是剩下的秒数），列名单也算在内，到了列名单同样停下（SPEC 第 10 节 2026-12-11）
   const now=()=>performance.now()-(pause?.elapsedMs()??0);
   let busy=0,end=now()+seconds*1000,complete=false,groupCount=0,aborted=false;
@@ -102,6 +102,15 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       }
     }
   }
+  const enabled=x=>x.ok && !planScript(x).unsupported && (rules.planAllowed?.(x.plan)??true);
+  function* attempts(entries,extend){
+    yield* jobs(entries);
+    if(extend){
+      const extra=more(entries[0].ids,entries[0].tier).filter(enabled);
+      for(const x of extra)entries.push(x);
+      yield* jobs(extra);
+    }
+  }
   async function produce(){
     let tick=now(),batch=[];
     while(paused())await pause.wait();
@@ -118,27 +127,48 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     function publish(){
       const prev=fresh.at(-1);
       fresh.push(...batch);batch=[];
-      fresh.sort((a,b)=>a.seed||b.seed?(a.seed?.score??0)-(b.seed?.score??0):compare(b.entries[0],a.entries[0]));
+      fresh.sort((a,b)=>a.seed||b.seed?(a.seed?.score??0)-(b.seed?.score??0):
+        ((a.priority??0)-(b.priority??0))||compare(b.entries[0],a.entries[0]));
       order.remember(prev);feed();wake();
     }
     while(paused())await pause.wait();
-    for(const rows of groups){
-      // 点了停止、时间到了或凑够了：列名单立刻停（用户 2026-12-11：“列名单也要停止”）。没列完不算列完，不调 onReady
-      if(expired()){wake();return}
-      rowCount+=rows.length;
-      // planAllowed：用户在“打法方案”里勾掉的方案不试（SPEC 第 10 节 2026-12-10）
-      const entries=rows.filter(x=>x.ok&&!planScript(x).unsupported&&(rules.planAllowed?.(x.plan)??true));
-      if(entries.length){
-        groupCount++;
-        const tokens=entries[0].ids;
-        batch.push({entries,ids:rules.owner?tokens.map(rules.owner):tokens,shape:rules.formChoice?.(tokens),iter:jobs(entries),known:new Map(),seen:new Set(),ms:0,started:false,rescues:[]});
+    for(const stream of later?[groups,later]:[groups]){
+      if(stream===later){
+        publish();
+        supplementing=true;
       }
-      if(batch.length>=24)publish();
-      if(now()-tick>12){
-        await yieldLoop();
+      for(const rows of stream){
+        // 原有队列完整保留。新增分工按引擎消费速度生成，避免一次构建几十万条备选。
+        if(supplementing){
+          // 首轮的大队列先按原顺序消化，再把补充名单与原队的后续尝试穿插。
+          while(!expired()&&fresh.length>=Math.max(48,engines.length*6)){
+            if(engines.every(e=>e.retired))return;
+            await new Promise(resolve=>waiting.add(resolve));
+          }
+          mixing=true;
+        }
         while(paused())await pause.wait();
         if(expired()){wake();return}
-        tick=now();
+        rowCount+=rows.length;
+        const entries=rows.filter(enabled);
+        if(entries.length){
+          const tokens=entries[0].ids,ids=rules.owner?tokens.map(rules.owner):tokens,shape=rules.formChoice?.(tokens);
+          const priority=rules.pins&&!onActivity?bond.fixedUpper?.(ids,shape):undefined;
+          if(priority!==-Infinity){
+            const extend=!!more&&!supplementing;
+            if(extend)remember(tokens);
+            groupCount++;
+            batch.push({entries,ids,shape,priority,iter:attempts(entries,extend),known:new Map(),seen:new Set(),ms:0,started:false,rescues:[]});
+          }
+        }
+        if(batch.length>=24)publish();
+        if(now()-tick>12){
+          if(supplementing&&batch.length&&!fresh.length)publish();
+          await yieldLoop();
+          while(paused())await pause.wait();
+          if(expired()){wake();return}
+          tick=now();
+        }
       }
     }
     publish();complete=true;
@@ -348,7 +378,9 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       // 每组先获得一次派发；名单生成期间也不插入旧组的重试或深搜。
       // 已有打法的实装每两支新队续两份。队列已满时先给最早等待的分支让路。
       const resume=pending.length&&(!fresh.length||sinceCheck>=2||pending.length>=pendingLimit());
-      const g=resume?pending.shift():order.take()||(complete&&(again.shift()||rescue.shift()));
+      // 补充候选开始后，老队的未试打法也继续推进。
+      const revisit=mixing&&again.length&&(!fresh.length||++share%2===0);
+      const g=resume?pending.shift():revisit?again.shift():order.take()||(complete&&(again.shift()||rescue.shift()));
       if(!g){
         if(complete&&!busy)return;
         await new Promise(resolve=>waiting.add(resolve));continue;
@@ -361,7 +393,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       wake();await yieldLoop();
     }
   }
-  const progress=()=>!paused()&&onProgress?.({generated:groupCount,complete,tried:stats.tried,found:stats.found,none:stats.none,...(onActivity&&{proposed:stats.proposed??0}),
+  const progress=()=>!paused()&&onProgress?.({generated:groupCount,complete,...(supplementing&&!complete&&{supplementing:true}),tried:stats.tried,found:stats.found,none:stats.none,...(onActivity&&{proposed:stats.proposed??0}),
     pruned:bond.stats.skipped,waiting:fresh.length+pending.length+again.length+rescue.length,running:busy});
   const timer=onProgress?setInterval(progress,progressSeconds*1000):null;
   // hooks.add(e)：算的过程中空闲内存多了，practicalRun 加开的引擎从这里接进来（用户 2026-12-10）。结束后再加不管用。

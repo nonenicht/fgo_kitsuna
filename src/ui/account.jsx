@@ -72,7 +72,7 @@ const count=x=>Object.keys(x??{}).length;
 const summary=a=>count(a.servants)+' 骑 · 礼装 '+count(a.ces)+' 种 · 纹章 '+(a.commandCodes?count(a.commandCodes)+' 种':'未知')+' · 御主礼装 '+count(a.mysticCodes)+' 件 · 冠位 '+a.grands.length+' 骑';
 const show=v=>JSON.stringify(v)??'缺失';
 const withoutJob=({checkpointId,checkpointHistory,...s})=>s;
-const legacyKeys=new Set([...Object.keys(newProfile().settings),'borrowProfiles','borrowRosters','battleSupports','battleRow','battleParams','battleExtraBuffs','battleMinutes','battleTimeCap','battleTargets','battleTargetTier','checkSupports','supportChecks','rankMode','battleCEs','training']);
+const legacyKeys=new Set([...Object.keys(newProfile().settings),'borrowProfiles','borrowRosters','battleSupports','battleRow','supportPosition','battleParams','battleExtraBuffs','battleMinutes','battleTimeCap','battleTargets','battleTargetTier','checkSupports','supportChecks','rankMode','battleCEs','training']);
 function oldOptions(s){
   if(!Array.isArray(s.cells)||s.cells.length!==6||!Number.isFinite(s.costLimit))throw Error('旧设置格式不兼容');
   return Object.fromEntries(Object.entries(s).filter(([k])=>legacyKeys.has(k)));

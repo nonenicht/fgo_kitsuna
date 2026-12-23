@@ -151,7 +151,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   const need = (plan, w) => (plan.finish?.[w]?.rest ? reading.rules.finish : 1);
 
   // 能量账。mc：御主礼装或 null。
-  function energyOf(ids, npOf, firing, mc, allowCodeCut=true) {
+  function energyOf(ids, refunds, firing, mc, allowCodeCut=true) {
     const gauge = new Map(ids.map((id) => [id, kitOf(byId.get(id)).initial]));
     const items = [];
     const times = uses(ids, mc);
@@ -208,12 +208,17 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
         }
         rows.push({ wave: w, id: f, before: Math.round((100 - lack) * 10) / 10, gap: Math.max(0, Math.round((100 - gauge.get(f)) * 10) / 10), used, ...(recast && { recast: true }) });
         // 放完宝具：能量清空，按试伤的回收量回（队友持续的卡色和 NP 获得加成按比例算进去）
-        const p = byId.get(f), m = p.matchup?.[w]?.[waves[w].top], card = m?.card ?? 1000;
-        let back = p.refund?.[w] ?? 0;
-        for (const h of ids) {
-          if (h === f) continue;
-          const v = vector(view(byId.get(h), w, waves[w].top, w + 1), m?.color);
-          back *= (card + v.c) / card * (1000 + v.refund) / 1000;
+        const memo = refunds[w] ??= new Map();
+        let back = memo.get(f);
+        if (back === undefined) {
+          const p = byId.get(f), m = p.matchup?.[w]?.[waves[w].top], card = m?.card ?? 1000;
+          back = p.refund?.[w] ?? 0;
+          for (const h of ids) {
+            if (h === f) continue;
+            const v = vector(view(byId.get(h), w, waves[w].top, w + 1), m?.color);
+            back *= (card + v.c) / card * (1000 + v.refund) / 1000;
+          }
+          memo.set(f,back);
         }
         gauge.set(f, back);
       }
@@ -233,6 +238,17 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     return true;
   }
   const equipment = [null, ...codes];
+  // 仅复用粗排的充能账。技能顺序、目标、数值相同才共用。带减冷却的礼装单独算。
+  const chargeClasses = new Map();
+  const powerSlots = equipment.map((m,i) => {
+    if (!m) return 0;
+    const k = codeKit(m);
+    if (k.cuts || k.charges.some(c=>!Number.isFinite(c.v))) return i;
+    if (!k.charges.length) return 0;
+    const key = JSON.stringify(k.charges.map(c=>[c.to,c.v]));
+    if (!chargeClasses.has(key)) chargeClasses.set(key,i);
+    return chargeClasses.get(key);
+  });
   function evaluate(ids, tuple, npOf, plan, must, limits, viableOnly) {
     const firing = waves.map((_, w) => tuple.filter((id) => npOf.get(id).includes(w)));
     const npWaves = waves.map((_, w) => w).filter((w) => firing[w].length && !CARDS.has(plan.picks[w]));
@@ -255,7 +271,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
         return s + x;
       }, 0);
     });
-    const energy = energyOf(ids, npOf, firing, null);
+    const energy = energyOf(ids, limits.refunds, firing, null);
     const gap = energy.reduce((s, e) => s + e.gap, 0);
     let best = null;
     for (const spend of schedules(gives, want)) {
@@ -265,7 +281,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
       if (!best || better(t, best)) best = t;
     }
     const measured = !pairs ? 0 : tuple.reduce((n, a) => n + ids.filter((h) => h !== a && pairs[a + '/' + h]).length, 0);
-    return { ids, npOf, firing, npWaves, possible,
+    return { ids, refunds:limits.refunds, firing, npWaves, possible,
       // solo：他放宝具的每一面，单独（不算队友）能打掉血最多那个敌人的多少
       members: ids.map((id, k) => ({ id, aoe: !!(at[0].get(id) ?? at[last].get(id))?.aoe, np: npOf.get(id) ?? [], solo: (npOf.get(id) ?? []).map((w) => +(at[w].get(id)?.frac ?? 0).toFixed(3)),
         roles: must.filter((e) => has(e.all, id)).map((e) => e.role + '@' + e.wave), spend: best.spend[k] })),
@@ -367,18 +383,21 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   // 把固定的加法按原顺序记下来。每个分工仍按各自的宝具次数、回收及队友宝具回充算缺口。
   // 御主礼装只共享这部分计算，单件的充能与增伤始终成对判断。
   const byCut = new Map();
-  for (const mc of equipment) {
+  for (const [index, mc] of equipment.entries()) {
     const cuts = mc ? codeKit(mc).cuts : 0;
     if (!byCut.has(cuts)) byCut.set(cuts, []);
-    byCut.get(cuts).push({mc, charge: mc ? codeKit(mc).charges.reduce((n,c) => n + c.v, 0) : 0});
+    // 御主给全队的 NP 每人都能拿到。给单体的 NP 才是几位出手者共用一份。
+    const charges = mc ? codeKit(mc).charges : [];
+    const party = charges.filter(c=>c.to==='all'||c.to==='others').reduce((n,c)=>n+c.v,0);
+    byCut.get(cuts).push({mc,index,charge:charges.reduce((n,c)=>n+c.v,0),party});
   }
   function limitsFor(ids) {
     const initial = ids.map(id => kitOf(byId.get(id)).initial);
-    const options = [];
+    const options = [], reuse = new Map();
     for (const group of byCut.values()) {
       for (const times of usesOptions(ids, group[0].mc)) {
         const most = new Map();
-        const choices = group.map(({mc, charge}) => ({mc, shared: charge}));
+        const choices = group.map(({mc,index,charge,party})=>({mc,index,shared:charge,party,single:charge-party}));
         const sources = ids.map((id, i) => {
           const kit = kitOf(byId.get(id)), adds = [];
           const add = (to, amount) => adds.push({to, amount});
@@ -386,7 +405,10 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
           for (const c of kit.charges) {
             const v = c.v * (typeof c.skill === 'number' ? times(id, c.skill) : 1);
             if (c.to === 'self') add(i, v);
-            else if (c.to === 'one') for (const choice of choices) choice.shared += v;
+            else if (c.to === 'one') for (const choice of choices) {
+              choice.shared += v;
+              choice.single += v;
+            }
             else for (let j=0; j<ids.length; j++) if (c.to === 'all' || j !== i) add(j, v);
           }
           for (const r of kit.regen) for (let j=0; j<ids.length; j++) {
@@ -394,14 +416,18 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
           }
           return {id, adds, give: kit.npGive};
         });
-        options.push({most, choices, sources});
+        // 伤害公式只看三人各自能否再开，充能仍按每种减冷却分配单算。
+        const key = ids.map(id=>most.get(id)>1?'1':'0').join('');
+        if (!reuse.has(key)) reuse.set(key,[]);
+        options.push({most, choices, sources, memo:reuse.get(key),
+          limit:Math.ceil(Math.max(...choices.map(c=>c.shared+c.party*(ids.length-1))))});
       }
     }
-    return {initial, options};
+    return {initial, options, refunds:[]};
   }
   function possibleCodes(ids, npOf, firing, npWaves, {initial, options}) {
     const possible = new Set();
-    for (const {most, choices, sources} of options) {
+    nextOption: for (const {most, choices, sources, memo, limit} of options) {
       if (choices.every(c => possible.has(c.mc))) continue;
       const have = initial.slice();
       for (let i=0; i<sources.length; i++) {
@@ -419,22 +445,82 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
         if (early && give) for (let j=0; j<ids.length; j++) have[j] += give * early;
       }
       const lack = ids.reduce((n, id, i) => n + Math.max(0, 100 * (npOf.get(id)?.length ?? 0) - have[i]), 0);
-      for (const {mc, shared} of choices) {
-        if (lack > shared || possible.has(mc)) continue;
-        if (damageEnough(ids, firing, npWaves, mc, most)) possible.add(mc);
+      // 只跳过所有礼装都不可能补足的总量。小数边界留给下方逐件判断。
+      if (lack > limit + 1e-9) continue;
+      const filters = [];
+      for (const w of npWaves) {
+        const pass = wavePass(ids, firing, w, most, memo);
+        if (!pass) continue nextOption;
+        filters.push(pass);
+      }
+      each: for (const {mc,index,shared,party,single} of choices) {
+        if (possible.has(mc)) continue;
+        for (const f of filters) if (!f[index]) continue each;
+        // 一份充能就够时直接沿用。仍有缺口时，群充只能补每人自己缺的部分。
+        if (lack>shared && (!party || ids.reduce((s,id,i)=>
+          s+Math.max(0,100*(npOf.get(id)?.length??0)-have[i]-party),0)>single)) continue;
+        possible.add(mc);
       }
     }
     return possible;
   }
-  function damageEnough(ids, firing, npWaves, mc, most) {
-    return npWaves.every((w) => {
-      const raw = firing[w].reduce((n, a) => {
-        let x = (at[w].get(a)?.frac ?? 0) * (mc ? (byId.get(a).npForms?.length ? Math.max(multiplier(mc,1), multiplier(mc,2), multiplier(mc,3)) : multiplier(mc, at[w].get(a)?.color ?? 2)) : 1) * (most.get(a) > 1 ? 1.3 : 1);
-        for (const h of ids) if (h !== a) { const l = lift(a, h, w); x *= 1 + (l.x - 1) * (l.real ? 1 : 1.3) * (most.get(h) > 1 ? 1.3 : 1); }
-        return n + x;
-      }, 0);
-      return raw >= (firing[w].length < 3 ? reading.rules.finish : 0.9);
+  // 同一面同一出手顺序下，只有礼装的宝具倍率随选择变化。
+  // 变色宝具沿用原来的估算，取三色中最大的倍率。真正试打仍逐件进行。
+  const dynamicColor = Symbol('变色');
+  const rateTables = new Map();
+  function rates(color) {
+    let table = rateTables.get(color);
+    if (table) return table;
+    const values = equipment.map(mc => !mc ? 1 : color === dynamicColor ?
+      Math.max(multiplier(mc,1), multiplier(mc,2), multiplier(mc,3)) : multiplier(mc,color));
+    const steps = [...new Set(values)].sort((a,b) => a-b)
+      .map(rate => ({rate, pass:values.map(v => v>=rate)}));
+    table = {values, steps};
+    rateTables.set(color,table);
+    return table;
+  }
+
+  // 只复用当前三人组、当前减冷却分配下的一面。出手顺序也进入缓存。
+  function wavePass(ids, firing, w, most, memo) {
+    const actors = firing[w];
+    let key = 0;
+    for (const id of actors) key = key * (ids.length+1) + ids.indexOf(id)+1;
+    const cache = memo[w] ??= new Map();
+    let pass = cache.get(key);
+    if (pass !== undefined) return pass;
+    const need = actors.length < 3 ? reading.rules.finish : 0.9;
+    const attacks = actors.map(a => {
+      const actor = at[w].get(a);
+      const table = rates(byId.get(a).npForms?.length ? dynamicColor : actor?.color ?? 2);
+      const factors = [most.get(a)>1 ? 1.3 : 1];
+      for (const h of ids) if (h !== a) {
+        const l = lift(a,h,w);
+        factors.push(1+(l.x-1)*(l.real ? 1 : 1.3)*(most.get(h)>1 ? 1.3 : 1));
+      }
+      return {base:actor?.frac ?? 0,table,factors};
     });
+    // 乘法顺序必须与原式一致，避免恰好过线时出现浮点误差。
+    function value(a,mul) {
+      let x = a.base * mul;
+      for (const f of a.factors) x *= f;
+      return x;
+    }
+    const a = attacks[0];
+    if (attacks.length===1 && a.base>=0 && a.factors.every(f=>f>=0 && Number.isFinite(f))
+        && Number.isFinite(a.base) && a.table.values.every(v=>Number.isFinite(v)&&v>=0)) {
+      // 单个出手者按增伤从低到高找分界。更高倍率共享过线结论。
+      pass = a.table.steps.find(s=>value(a,s.rate)>=need)?.pass ?? null;
+    } else {
+      // 同面多宝具可能分别吃到不同颜色的加成，按原顺序逐件相加。
+      pass = equipment.map((_,i) => {
+        let total = 0;
+        for (const a of attacks) total += value(a,a.table.values[i]);
+        return total >= need;
+      });
+      if (!pass.some(Boolean)) pass = null;
+    }
+    cache.set(key, pass);
+    return pass;
   }
 
   // 是否确实跨过这次重开的截止面。队友可重开的减 CD 按乐观上限扣除，避免把其贡献记到礼装上。
@@ -455,24 +541,34 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     }
     return need>upper && need<=guaranteed+codeKit(mc).cuts;
   }
-  // 定了安排以后，挑御主礼装：每件把能量账和伤害账重算一遍
+  // 定了安排以后，分别复用等效的充能账和伤害账，再按每件礼装的实际组合评分。
   function dress(t, plan) {
-    const { npOf, firing, npWaves, possible, ...out } = t;
+    const { refunds, firing, npWaves, possible, ...out } = t;
     // 御主礼装的增伤算在出手者单独打得最少的那一面
     const soloAt = (w) => firing[w].reduce((s, a) => s + (at[w].get(a)?.frac ?? 0), 0);
     const hard = npWaves.length ? npWaves.reduce((b, w) => (soloAt(w) < soloAt(b) ? w : b)) : null;
     const color = hard == null ? 2 : at[hard].get(firing[hard][0])?.color ?? 2;
     const shortOf = (raw) => waves.map((_, w) => (npWaves.includes(w) ? Math.max(0, +(need(plan, w) - raw[w]).toFixed(3)) : 0));
-    const rows = equipment.map((m) => {
-      // 不提供充能或减冷却的礼装与空礼装的能量账完全一致，伤害账仍逐件算。
-      const energy = m && (codeKit(m).charges.length || codeKit(m).cuts) ? energyOf(t.ids, npOf, firing, m) : t.energy;
-      const gap = energy.reduce((s, e) => s + e.gap, 0);
-      const mul = m ? multiplier(m, color) : 1, raw = t.raw.map((x, w) => (w === hard ? +(x * mul).toFixed(3) : x)), short = shortOf(raw);
-      const ok = gap <= LEDGER.npTol && short.every((x, w) => x <= LEDGER.dmgTol * need(plan, w));
+    const chargeRows = [], damageRows = new Map();
+    const rows = equipment.map((m,index) => {
+      const slot = powerSlots[index];
+      if (!chargeRows[slot]) {
+        const energy = slot ? energyOf(t.ids,refunds,firing,m) : t.energy;
+        chargeRows[slot] = {energy,gap:energy.reduce((s,e)=>s+e.gap,0)};
+      }
+      const {energy,gap} = chargeRows[slot];
+      const mul = m ? multiplier(m, color) : 1;
+      let dmg = damageRows.get(mul);
+      if (!dmg) {
+        const raw = t.raw.map((x,w)=>w===hard ? +(x*mul).toFixed(3) : x), short = shortOf(raw);
+        dmg = {raw,short,ok:short.every((x,w)=>x<=LEDGER.dmgTol*need(plan,w)),miss:short.reduce((a,b)=>a+b,0)};
+        damageRows.set(mul,dmg);
+      }
+      const ok = gap <= LEDGER.npTol && dmg.ok;
       // 只给本安排在指定面实际用到的重开计分。保留礼装的其他效果，单独扣掉减 CD 对照。
       let cdGain = 0;
       if (m && codeKit(m).cuts && energy.some(e => e.recast)) {
-        const noCut = codeKit(m).charges.length ? energyOf(t.ids,npOf,firing,m,false) : t.energy;
+        const noCut = codeKit(m).charges.length ? energyOf(t.ids,refunds,firing,m,false) : t.energy;
         const lastUse = new Map();
         for (const [i,e] of energy.entries()) {
           for (const use of e.used) {
@@ -483,11 +579,15 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
           }
         }
       }
-      return { m, energy, gap, raw, short, mul, ok, cdGain, miss: Math.max(0, gap - LEDGER.npTol) / 100 + short.reduce((a, b) => a + b, 0) };
+      return {m,slot,energy,gap,raw:dmg.raw,short:dmg.short,mul,ok,cdGain,miss:Math.max(0,gap-LEDGER.npTol)/100+dmg.miss};
     // 补得上的在前；补得上的里面不带礼装优先，其次宝具增伤高的；都补不上按差得少的排
     }).sort((a, b) => (b.ok - a.ok) || (a.ok ? (!a.m - !b.m) * -1 || b.mul - a.mul : a.miss - b.miss || b.mul - a.mul));
     const pickOf = (x) => (x?.m ? { id: x.m.id, name: x.m.name } : null);
     const top = rows[0];
+    // 输出的施技记录必须写所选礼装本身的技能编号。
+    if (top.slot && equipment[top.slot] !== top.m && top.energy.some(e=>e.used.some(u=>u.by==='mc'))) {
+      top.energy = energyOf(t.ids,refunds,firing,top.m);
+    }
     // 说得通的礼装，按先后：细账也够的在前；其次看礼装提前重开实际补上的 NP，再看增伤
     const fits = rows.filter((r) => possible.has(r.m))
       .sort((a, b) => (b.ok - a.ok) || (b.cdGain - a.cdGain) || b.mul - a.mul);
@@ -504,17 +604,21 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     const must = p.extra.filter(e => !e.optional);
     return p.patterns.map((pat, ti) => ({p, pi, pat, ti, must}));
   });
-  let index;
-  function assessAll(ids, {viableOnly = false, count} = {}) {
+  let index, firstIndex;
+  // 两批使用同一套分工和御主礼装计算。首批只缩小索引，后续按具体出手者取差集。
+  function assessAll(ids, {viableOnly = false, count, stage} = {}) {
     const out = [];
     let current = -1, seen, limits;
-    for (const {p, pi, pat, ti, must} of ids.length === 3 ? (index ??= indexPatterns(patterns))(ids) : patterns) {
+    const matches=stage==='first' ? (firstIndex??=indexPatterns(patterns.map(o=>({...o,pat:{...o.pat,
+      people:o.pat.people.map(g=>g.first?{...g,all:g.first}:g)}})))) : (index??=indexPatterns(patterns));
+    for (const {p, pi, pat, ti, must} of ids.length === 3 ? matches(ids) : patterns) {
       if (pi !== current) {
         current = pi;
         seen = !must.length || meetsExtras(ids, must) ? new Set() : null;
       }
       if (!seen) continue;
       for (const tuple of assignments(pat.people, ids, has)) {
+        if(stage==='later' && tuple.every((id,g)=>!pat.people[g].first||has(pat.people[g].first,id))) continue;
         const npOf = new Map(tuple.map((id, g) => [id, pat.people[g].waves]));
         const sig = ids.map((id) => (npOf.get(id) ?? []).join('')).join('|');
         if (seen.has(sig)) continue;
@@ -542,6 +646,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
  * 返回的每一队格式见 teamAssessor。
  */
 // 一个三人组的所有分工一起产出。分批只改变派发时机，不能截断候选。
+import { fixedTriples } from './lockedFront.js';
 export function teamStream({reading,roster,pairs=null,codes=[],rules={},viableOnly=false}){
   const count={rows:0};
   const {assessAll,better}=teamAssessor({reading,roster,pairs,codes});
@@ -552,14 +657,28 @@ export function teamStream({reading,roster,pairs=null,codes=[],rules={},viableOn
   const allow=rules.allowTrio??(()=>true);
   // 任何匹配方案的三人组都必须包含其最小必需名单中的一人。
   // 取各方案名单的并集作为起点，按原来的 k/i/j 顺序产出，同一组三人只评一次。
-  const anchors=new Set();
-  reading.plans.forEach((plan,index)=>{
-    if(rules.planAllowed?.(index)===false)return;
-    const roles=[...plan.slots,...plan.extra.filter(role=>!role.optional)];
-    const smallest=roles.reduce((best,role)=>!best||role.all.length<best.length?role.all:best,null);
-    for(const id of smallest??ids)anchors.add(id);
-  });
-  function* groups(){
+  const staged=!!(viableOnly && !rules.pins && reading.rules?.staged && reading.plans.some(p=>p.slots.some(r=>r.first)));
+  const active=new Set();
+  function* groups(stage){
+    if (rules.pins) {
+      for (const triple of fixedTriples(ids,rules.pins,rules.owner,rules.scope)){
+        if(!allow(triple))continue;
+        // 保持 owner 顺序，与锁卡快速路线使用同一组键和出手者索引。
+        triple.sort((a,b)=>rules.owner(a)-rules.owner(b));
+        yield assessAll(triple,{viableOnly,count}).map(t=>({...t,tier:0})).sort(compare);
+      }
+      return;
+    }
+    const anchors=new Set();
+    reading.plans.forEach((plan,index)=>{
+      if(rules.planAllowed?.(index)===false)return;
+      const roles=[...plan.slots,...plan.extra.filter(role=>!role.optional)];
+      const smallest=roles.reduce((best,role)=>{
+        const list=stage==='first'&&role.first?role.first:role.all;
+        return !best||list.length<best.length?list:best;
+      },null);
+      for(const id of smallest??ids)anchors.add(id);
+    });
     const previous=[];
     for(let k=0;k<ids.length;k++){
       if(k>0&&anchors.has(ids[k-1]))previous.push(k-1);
@@ -572,12 +691,17 @@ export function teamStream({reading,roster,pairs=null,codes=[],rules={},viableOn
           const triple=[ids[i],ids[j],ids[k]].sort((a,b)=>(rules.owner?.(a)??a)-(rules.owner?.(b)??b));
           if(!allow(triple))continue;
           const tier=tierOf(ids[k]);
-          yield assessAll(triple,{viableOnly,count}).map(t=>({...t,tier})).sort(compare);
+          if(stage==='later'&&active.has(triple.join('/')))continue;
+          yield assessAll(triple,{viableOnly,count,stage}).map(t=>({...t,tier})).sort(compare);
         }
       }
     }
   }
-  return {groups:groups(),compare,count};
+  return {groups:groups(staged?'first':null),compare,count,...(staged && {
+    later:groups('later'),
+    remember:triple=>active.add(triple.join('/')),
+    more:(triple,tier)=>assessAll(triple,{viableOnly,count,stage:'later'}).map(t=>({...t,tier})).sort(compare)
+  })};
 }
 export function pickTeams({ reading, roster, pairs = null, codes = [], rules = {} }) {
   const R = { ...PICK, ...rules };

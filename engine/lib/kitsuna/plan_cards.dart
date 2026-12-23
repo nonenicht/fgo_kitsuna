@@ -110,6 +110,16 @@ Iterable<List<int>> _patterns(List<int> np) sync* {
   }
 }
 
+// 看牌挑卡最多列六条「从者、颜色」规则。两张以上普通卡时，只看各规则
+// 的头两张。在九种标记的自然牌库里，这六对不可能覆盖每种五张手牌。
+// 九个顶点，异色或异人的一对连一条无向边。同标记的两张不能命中五张
+// 不同标记的手牌。若至多五条边，删四点便可去掉全部边（五条边必有共端点）。
+// 六条边时，有三度以上的点，或有两个不相邻的二度点，删它们再逐边删一点
+// 也最多删四点。剩下五点都能各取一张。唯一例外是三角形加三条独立的边，
+// 此时六条规则全用完。每个分量各取一点，其中一种有复数实体的标记取两张。
+// 因此仅在这个条件下，一条失败即可排除本排列。锁卡、特殊牌库、详细诊断照旧。
+const _pickLimit = 6;
+
 class _Outcome {
   final List<int> chain, crit, floor;
   final String state;
@@ -174,6 +184,10 @@ Future<_Hit> _checkCards(
     return out;
   }
   late final byLabel = labels();
+  final onlyUniversal = anyOnly || (ordinary && fixed != null &&
+      plan['interactiveProof'] == true && _pickLimit <= 6 &&
+      np.length <= 1 && ids.length == 15 && byLabel.length == 9 &&
+      byLabel.values.any((cards) => cards.length > 1));
   String survivors() => [
     for (final e in b.nonnullEnemies)
       if (e.hp > 0) '敌 ${e.fieldIndex + 1} 号（${e.lBattleName}）剩 ${e.hp} HP',
@@ -192,7 +206,9 @@ Future<_Hit> _checkCards(
   final sometimes = stars >= (plan['critFocus'] ?? 25) && !all && forced == null
       ? deck.possible().difference(critical)
       : <int>{};
-  Future<_Outcome?> concrete(int target, List<int> chain, List<int> crit) =>
+  List<int>? previewLeft;
+  Future<_Outcome?> concrete(int target, List<int> chain, List<int> crit,
+      {bool inspectSolo = false}) =>
       trial(() async {
         b.enemyTargetIndex = target;
 
@@ -205,6 +221,10 @@ Future<_Hit> _checkCards(
         if(exhausted())return null;
         count();
         await _strictTurn(b, acts, lockedIncome: lockedIncome);
+        if (inspectSolo) {
+          if(details && b.waveCount==w+1 && !b.clearedBeforeEnemyTurn) info['afterNp']=survivors();
+          previewLeft = _safeClear(b,w) ? const [] : [for (final e in b.nonnullEnemies) e.fieldIndex];
+        }
         if (np.length == 2 && uncertainState()) unsafePair = true;
         if (!_safeClear(b, w)) {
           if (details && chain.length == 3 && b.waveCount == w + 1 &&
@@ -308,20 +328,32 @@ Future<_Hit> _checkCards(
   bool npFirst(List<int> s) => s[0] < 0;
   bool middle(List<int> s) => s[0] == 0 && s[1] < 0 && s[2] == 0;
   List<int>? two;
+  _Outcome? soloHit;
   if (single && pinned != null && (plan['repairMulti'] == true || npFirst(pinned)) && _oneServantHand(b, deck)) {
-    final left = await trial(() async {
-      b.enemyTargetIndex = aimed;
-      final acts = _actions(b, [-np.single - 1], []);
-      if (acts.any((a) => !a.isValid(b)) || exhausted()) return null;
-      count();
-      await _strictTurn(b, acts);
-      if(details && b.waveCount==w+1 && !b.clearedBeforeEnemyTurn) {
-        final left=survivors();
-        if(left.isNotEmpty)info['afterNp']=left;
+    // 交互核验中，开头这次只放宝具与稍后检查宝具清场的行动完全一致。
+    // 仅在此面、该目标和该出牌位置复用。同一人连打及卡宝卡仍分别检查。
+    if (plan['interactiveProof']==true && npFirst(pinned)) {
+      soloHit = await concrete(aimed, [-np.single-1], const [], inspectSolo:true);
+      if (previewLeft?.length==2) {
+        two=previewLeft;
+        info.remove('left');
+        hp=0;
       }
-      return _safeClear(b, w) ? <int>[] : [for (final e in b.nonnullEnemies) e.fieldIndex];
-    });
-    if (left != null && left.length == 2) two = left;
+    } else {
+      final left = await trial(() async {
+        b.enemyTargetIndex = aimed;
+        final acts = _actions(b, [-np.single - 1], []);
+        if (acts.any((a) => !a.isValid(b)) || exhausted()) return null;
+        count();
+        await _strictTurn(b, acts);
+        if(details && b.waveCount==w+1 && !b.clearedBeforeEnemyTurn) {
+          final left=survivors();
+          if(left.isNotEmpty)info['afterNp']=left;
+        }
+        return _safeClear(b, w) ? <int>[] : [for (final e in b.nonnullEnemies) e.fieldIndex];
+      });
+      if (left != null && left.length == 2) two = left;
+    }
   }
   final repairTwo = plan['repairMulti'] == true && two != null;
   final repairOld = !explicit && plan['repairMulti'] == true && !single && b.nonnullEnemies.length > 1;
@@ -348,7 +380,8 @@ Future<_Hit> _checkCards(
     if(exhausted())return miss();
     for (final target in targets) {
       if (!lockedIncome && shape.first < 0 && !shape.skipWhile((i) => i < 0).any((i) => i < 0)) {
-        final bare = await test(target, shape.where((i) => i < 0).toList());
+        final bare = previewLeft != null && target == aimed && single
+            ? soloHit : await test(target, shape.where((i) => i < 0).toList());
         if (bare != null && np.length == 3)
           return pass('np', target, [bare], shape);
         if (bare!=null && shape.length==3 && np.isNotEmpty && np.length<3) {
@@ -397,11 +430,11 @@ Future<_Hit> _checkCards(
           if (owner == null &&
               picks.map((i) => groups[i].first ~/ 5).toSet().length == 1)
             return;
-          final hit=await test(target,chain);
+          final hit = await test(target, chain);
           records.add((picks: picks, hit: hit));
           if (exhausted()) return;
-          if (anyOnly) {
-            // Lower resource floors alone are fine. Different continuation states are not.
+          if (onlyUniversal) {
+            // 允许回收下限不同，跨面状态必须相同。
             rejected = hit == null ||
                 (ordinary && hit.state != records.first.hit?.state);
           } else if (ordinary && np.length == 2 && picks.length == 1 &&
@@ -486,7 +519,7 @@ Future<_Hit> _checkCards(
           good.every((x) => x.hit!.state == good.first.hit!.state)) {
         return pass('any', target, good.map((x) => x.hit!).toList(), shape);
       }
-      if (anyOnly) continue;
+      if (onlyUniversal) continue;
       // 只接受用户能按站位和颜色识别的出法。同色不同刻印必须全部通过。
       final buckets = <String, List<int>>{};
       for (int i = 0; i < records.length; i++) {
@@ -514,7 +547,7 @@ Future<_Hit> _checkCards(
           }
           choices.add(e.key.split(','));
           if (_covers(ids, masks)) {
-            if (choices.length <= 6)
+            if (choices.length <= _pickLimit)
               return pass('pick', target, accepted, shape, choices);
             break;
           }

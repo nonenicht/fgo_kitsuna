@@ -103,5 +103,10 @@ export function randomInstance(seed) {
     const lock = cells.find(c => c?.kind === 'own' && c.id === id);
     if (lock && r() < 0.5) lock.form = pick([0, 1]);
   }
+  if (!cells.some(c => c?.kind === 'support') && r() < 0.45) {
+    const ces = Array.from({ length: inp.supportSlots }, () => pick([null, 'auto', ...supAuto]));
+    inp.supportPick = { kind: 'support', ces, ...(r() < 0.5 && {id: 88001}) };
+    if (Number.isInteger(ces[0]) && r() < 0.5) inp.supPinnedEffects = {0: pick(effPool)()};
+  }
   return inp;
 }

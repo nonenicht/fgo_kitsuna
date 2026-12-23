@@ -13,12 +13,13 @@
 //   denyText?: [文字…]
 //   maxOwn?: 数,           己方从者最多几骑（svtNum / mySvtNum；equal N 为 N 骑，below N 为不到 N 骑）
 //   front?: [{ t, npcOk, text }]  这个特性（一般是从者本身的编号）的己方从者必须放在前排；npcOk：没有时可以用 NPC 版本代替
+//   uniqueSvtOnly?: 1  关卡不允许同时编入同一位己方从者和助战
 //   grand?: [职阶特性…],   必须编入这些职阶的己方冠位从者（myGrandSvt）
 //   notes?: [文字…],       程序没有处理的限制，原样显示给用户
 //   waves?: 数,            有几面（默认敌方版本的 stages）。每一面都有敌人才记，和引擎读关卡时的检查一样；记不了就不写（当作不知道）。
 //                          用来定候选从者的默认（用户 2026-12-11：单面本三层全选）
 // }
-const NO_EFFECT = new Set(['uniqueIndividuality', 'uniqueSvtOnly', 'activeGrandBoard']); // 对羁绊计算没有影响
+const NO_EFFECT = new Set(['uniqueIndividuality', 'activeGrandBoard']); // 对羁绊计算没有影响
 
 export function summarizeRestrictions(phase) {
   const r = { v: 2 };
@@ -30,6 +31,7 @@ export function summarizeRestrictions(phase) {
   for (const x of phase?.restrictions ?? []) {
     const { type, rangeType, targetVals = [], targetVals2 = [] } = x.restriction ?? {};
     const msg = (x.noticeMessage || x.dialogMessage || x.restriction?.name || '').replace(/\s+/g, ' ').trim();
+    if (type === 'uniqueSvtOnly') { r.uniqueSvtOnly=1; continue; }
     if (NO_EFFECT.has(type)) continue;
     if (type === 'individuality' && rangeType === 'equal') {
       const key = JSON.stringify(targetVals);

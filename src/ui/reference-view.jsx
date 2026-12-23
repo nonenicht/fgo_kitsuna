@@ -1,4 +1,4 @@
-import {MysticPicker} from './common.jsx';
+import {MysticPicker,CEChoice} from './common.jsx';
 import {useState} from 'preact/hooks';
 import {CEStatsField,mergeCEStats} from './team.jsx';
 import {isCE} from '../solver/ceStats.js';
@@ -9,18 +9,17 @@ const wave=()=>({skills:[],cards:[{any:true},{any:true},{any:true}]});
 const blank=i=>({kind:i===2?'support':'own',id:null,ces:['auto','auto']});
 const empty=()=>({enabled:false,cells:Array.from({length:6},(_,i)=>blank(i)),waves:[wave()]});
 const label=x=>x?(x.cn||x.jp||x.name)+' · '+(x.no??x.id):'';
-function Pick({list,catalog=list,value,set,placeholder,ce=false}){
+function Pick({list,value,set,placeholder}){
   const [q,query]=useState(null);
   const found=list.find(x=>x.id===value);
-  const title=found?label(found):ce&&value===null?'不带礼装':Number.isInteger(value)?(label(catalog.find(x=>x.id===value))||value)+'（请核对持有）':'';
+  const title=found?label(found):Number.isInteger(value)?value+'（请核对持有）':'';
   const choose=x=>{set(x);query(null);};
   return <div class="ref-pick">
     <input aria-label={placeholder} value={q??title} placeholder={placeholder} onFocus={()=>query('')}
       onInput={e=>query(e.currentTarget.value)} onKeyDown={e=>{if(e.key==='Escape')query(null);}}
       onBlur={e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))query(null);}}/>
     {q!=null&&<div class="ref-options" onMouseDown={e=>e.preventDefault()}>
-      <button type="button" onClick={()=>choose(ce?'auto':null)}>{ce?'自动选礼装':'清除从者'}</button>
-      {ce&&<button type="button" onClick={()=>choose(null)}>本次参考不带礼装</button>}
+      <button type="button" onClick={()=>choose(null)}>清除从者</button>
       {list.filter(x=>[x.cn,x.jp,x.id,x.no,x.mc].join(' ').toLowerCase().includes(q.trim().toLowerCase())).slice(0,60)
         .map(x=><button type="button" onClick={()=>choose(x.id)}>{label(x)}</button>)}
     </div>}
@@ -71,7 +70,7 @@ function Turn({w,index,set,party}){
 const ownBlank=()=>({kind:'own',id:null,ces:['auto','auto']});
 const emptySimple=()=>({enabled:false,cells:Array.from({length:6},ownBlank),waves:[wave()]});
 // 前排一位。定义在模块顶层：突破和等级框（CEStatsField）里输入到一半的数字不会因为重新渲染丢掉
-function FrontMember({i,c,data,account,mine,supports,put}){
+function FrontMember({i,c,data,account,mine,supports,put,eventId}){
   const sup=c.kind==='support';
   const ce=c.ces?.[0]===undefined?'auto':c.ces[0];
   const stats=c.ceStats?.[0]??null;
@@ -81,15 +80,15 @@ function FrontMember({i,c,data,account,mine,supports,put}){
     <select aria-label={'前排 '+(i+1)+' 己方或助战'} value={sup?'support':'own'} onChange={e=>put({kind:e.currentTarget.value,id:null})}>
       <option value="own">己方</option><option value="support">助战</option></select>
     <Pick list={sup?supports:mine} value={c.id} set={id=>put({id})} placeholder={sup?'借哪位助战':'己方从者'}/>
-    <Pick ce catalog={data.ces} list={data.ces} value={ce} placeholder="礼装（自动）"
-      set={v=>{const st=[null,c.ceStats?.[1]??null];put({ces:[v,c.ces?.[1]??null],ceStats:st.some(Boolean)?st:undefined});}}/>
+    <CEChoice eventId={eventId} data={data} id={ce} owned={account?.ces} title={'参考前排 '+(i+1)+' · 选择礼装'}
+      onPick={v=>{const st=[null,c.ceStats?.[1]??null];put({ces:[v,c.ces?.[1]??null],ceStats:st.some(Boolean)?st:undefined});}}/>
     {isCE(ce)&&<CEStatsField key={i+'-'+ce} data={data} id={ce} value={stats}
       copies={!sup&&account?account.ces?.[ce]?.copies??[]:null} own={!sup}
       onChange={p=>setStats(mergeCEStats(stats,p))}/>}
   </div>;
 }
 // problem：页面查出来的问题（referenceProblems，带上关卡、编队、可借助战）；不给就在这里按能查的查
-function SimpleEditor({data,account,value,onChange,disabled,supports,problem,live}){
+function SimpleEditor({data,account,value,onChange,disabled,supports,problem,live,eventId}){
   const r=value??emptySimple(),patch=x=>onChange({...r,...x});
   const cells=Array.from({length:6},(_,i)=>r.cells?.[i]??ownBlank());
   const mine=data.servants.filter(x=>account?.servants?.[x.id]);
@@ -107,7 +106,7 @@ function SimpleEditor({data,account,value,onChange,disabled,supports,problem,liv
       <label><input type="checkbox" checked={!!r.enabled} onChange={e=>patch({enabled:e.currentTarget.checked})}/>{live?'填写参考前排':'启用：以这套前排的羁绊为下限，只找比它高的'}</label>
       <p class="small muted">只选三名参战从者即可，最多一名助战。未指定的礼装和后排自动补齐。只算最高羁绊，不试打。若指定礼装，请填写突破和等级。榜上只列严格超过参考分数的结果。</p>
       {r.enabled&&<>
-        {[0,1,2].map(i=><FrontMember key={i} i={i} c={cells[i]} data={data} account={account} mine={mine} supports={supports} put={put(i)}/>)}
+        {[0,1,2].map(i=><FrontMember key={i} eventId={eventId} i={i} c={cells[i]} data={data} account={account} mine={mine} supports={supports} put={put(i)}/>)}
         {why&&<p class="small warn">{why}</p>}
         {live&&<button type="button" class="primary" disabled={!!why||disabled||live.pending}
           onClick={()=>live.apply(r)}>{live.pending?'正在计算最高羁绊…':'应用到本轮并剪枝'}</button>}
@@ -123,8 +122,8 @@ function SimpleEditor({data,account,value,onChange,disabled,supports,problem,liv
 }
 
 // simple：普通多面本（新实战计算）用简单版；冠位战、单面本（原来的搜索）照旧能填技能和出卡
-export function ReferenceEditor({data,account,grand,value,onChange,disabled,original,supports,simple=false,problem,live}){
-  if(simple)return <SimpleEditor {...{data,account,value,onChange,disabled,supports,problem,live}}/>;
+export function ReferenceEditor({data,account,grand,value,onChange,disabled,original,supports,simple=false,problem,live,eventId}){
+  if(simple)return <SimpleEditor {...{data,account,value,onChange,disabled,supports,problem,live,eventId}}/>;
   const r=value??empty(),patch=x=>onChange({...r,...x});
   const pos=r.cells.findIndex(c=>c.kind==='support');
   const party=three.map(i=>[i,(i+1)+' '+(data.servants.find(x=>x.id===r.cells[i].id)?.cn??'号位')]);
@@ -148,8 +147,8 @@ export function ReferenceEditor({data,account,grand,value,onChange,disabled,orig
           return <div class="ref-member"><b>{i+1} · {i===pos?'助战':i<3?'前排':'后排'}</b>
             <Pick list={i===pos?supports:mine} value={c.id} set={id=>put({id})} placeholder={'第 '+(i+1)+' 位从者'}/>
             {(grand&&(i===pos||account?.grands?.some(g=>g.svtId===c.id))?[0,1]:[0]).map(k=>
-              <Pick ce catalog={data.ces} list={i===pos?data.ces:ces} value={c.ces[k]} set={v=>put({ces:change(c.ces,k,v)})}
-                placeholder={k?'报酬位礼装（自动）':'普通礼装（自动）'}/>)}
+              <CEChoice key={k} eventId={eventId} data={i===pos?data:{...data,ces}} owned={account?.ces} id={c.ces[k]} onPick={v=>put({ces:change(c.ces,k,v)})}
+                title={'参考第 '+(i+1)+' 位 · '+(k?'报酬位礼装':'普通礼装')}/>)}
           </div>;
         })}
         <MysticPicker data={data} value={r.mc} onChange={id=>patch({mc:id||undefined})} empty="请选择"/>

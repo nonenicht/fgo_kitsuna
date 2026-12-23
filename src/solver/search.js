@@ -16,6 +16,7 @@ import { inventory } from './inventory.js';
 import { prepareSupport } from './supportLayouts.js';
 import { evaluateLayout } from '../core/bond.js';
 import { createHash } from 'node:crypto';
+import { supportFields } from '../core/support.js';
 import { DEFAULT_SETTINGS, buildInput, activeGrand, svtAllowed } from '../core/input.js';
 import { createSupportConfig, supportCeLocks } from './supportConfig.js';
 import { supportLayouts } from './supportLayouts.js';
@@ -37,50 +38,7 @@ import { aidTeam,bossSignal,experiencePages,priority,neighboursFor,trialScore,ca
 import {orderCodes,rearProofKey} from './resourceOrder.js';
 import { projectLayouts } from './projectLayouts.js';
 import { preferProof, proofWaitMs } from './adaptive.js';
-
-class Heap {
-  constructor(score) {
-    this.a = [];
-    this.score = score;
-  }
-  get size() {
-    return this.a.length;
-  }
-  peek() {
-    return this.a[0];
-  }
-  push(x) {
-    const a = this.a;
-    a.push(x);
-    let i = a.length - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (this.score(a[p]) >= this.score(a[i])) break;
-      [a[p], a[i]] = [a[i], a[p]];
-      i = p;
-    }
-  }
-  pop() {
-    const a = this.a;
-    const top = a[0];
-    const last = a.pop();
-    if (a.length) {
-      a[0] = last;
-      let i = 0;
-      for (;;) {
-        const l = 2 * i + 1;
-        const r = l + 1;
-        let m = i;
-        if (l < a.length && this.score(a[l]) > this.score(a[m])) m = l;
-        if (r < a.length && this.score(a[r]) > this.score(a[m])) m = r;
-        if (m === i) break;
-        [a[m], a[i]] = [a[i], a[m]];
-        i = m;
-      }
-    }
-    return top;
-  }
-}
+import {Heap} from '../core/heap.js';
 
 /**
  * @param {object} o
@@ -167,7 +125,16 @@ export async function jointSearch(o) {
     throw Error('当前战斗引擎按账号冠位读取技能盘。请选择账号实际冠位。');
   if (restr?.npcSupport || restr?.front?.length || restr?.grand?.length || (restr?.maxOwn != null && restr.maxOwn < 3))
     throw Error('此关含暂未支持的强制编成，不能可靠验证通关配队。');
-  const locks = bindCells(s.cells, o.locks ?? {}, {
+  const requestedLocks = { ...o.locks };
+  if (s.supportLock?.row) {
+    if (requestedLocks.supportRow && requestedLocks.supportRow !== s.supportLock.row) throw Error('助战位置冲突');
+    requestedLocks.supportRow = s.supportLock.row;
+  }
+  if (s.supportLock?.id != null) {
+    if (requestedLocks.supportIds && !requestedLocks.supportIds.includes(s.supportLock.id)) throw Error('助战身份冲突');
+    requestedLocks.supportIds = [s.supportLock.id];
+  }
+  const locks = bindCells(s.cells, requestedLocks, {
     pool, supports: candidates, account:inv.extra.length?{...account,ces:{...account.ces,...Object.fromEntries(inv.extra.map(c=>[c.id,{count:1}]))}}:account, data, grandId, forms: s.forms, supportSlots: base.inp.supportSlots,
   });
   const supports = locks.supports;
@@ -241,7 +208,7 @@ export async function jointSearch(o) {
   const includeRear=six||rankMode==='six'||relevant;
   const concrete=six||rankMode==='six';
   // 助战格锁定的礼装按格子里填的突破和等级（SPEC 第 10 节 2026-12-11），盖过助战预设
-  const config = createSupportConfig({ ...(o.locks ?? {}), ...supportCeLocks(s.cells, base.inp.supportSlots) }, {grandQuest, supports, data, supportSlots:base.inp.supportSlots});
+  const config = createSupportConfig({ ...(o.locks ?? {}), ...supportCeLocks(supportFields(s), base.inp.supportSlots) }, {grandQuest, supports, data, supportSlots:base.inp.supportSlots});
   const appearancesFor=o.engine.battleForms?appearances(data,account,s,config,shapeIndex):function*(){yield []};
   s.allowedGroups={};
   for(const [id,sv] of Object.entries(base.inp.servants)){

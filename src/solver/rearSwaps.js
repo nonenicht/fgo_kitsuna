@@ -1,15 +1,16 @@
 // 后排“可换成”（SPEC 第 10 节 2026-12-07）：一条实战结果的后排，每一格单独换成别的从者或礼装，
 // 羁绊完全不变的列出来。羁绊用搜索核对分数的同一套计算（searchSettings + prepareSupport + buildInput +
 // evaluateLayout），先确认能按原条件算回这条结果的羁绊，不对就报错，不列任何可换成。
-// 战斗：当前引擎不能排除后排对战斗的影响（rearCatalog 按保守上界返回），所以每一种换法都要用
-// 同一套打法重放核对（rearReplayRequest），界面上点了才核对。这里只算羁绊，不改变这条结果的结论。
+// 不换人的实战榜仅模拟前排，等分的后排替换不用重放。旧版六格模拟结果仍保留逐项核验。
 import { buildInput, svtAllowed } from '../core/input.js';
 import { evaluateLayout } from '../core/bond.js';
 import { phaseOf } from '../core/quest.js';
+import { supportFields } from '../core/support.js';
 import { prepareSupport, lockedSupportMlb } from './supportLayouts.js';
 import { searchSettings } from './search.js';
 import { createSupportConfig, supportCeLocks } from './supportConfig.js';
 import { replayRequest } from './substitutes.js';
+import { locksForParty } from './lockedFront.js';
 
 function context({ entry, quest, account, settings, data, restr }) {
   const q = data.quests.find((x) => x.id === quest.id);
@@ -21,7 +22,7 @@ function context({ entry, quest, account, settings, data, restr }) {
   // 编队锁定的格子用这次锁定的编号，其余按练度和突破找回同一种副本（inventory.js 的 internal）。
   const original = ctx.inv.internal(entry.layout);
   // 助战礼装满不满破：结果里存的；没存时按编队助战格锁定的礼装填的突破（SPEC 第 10 节 2026-12-11）
-  const supportMlb = entry.supportMlb ?? lockedSupportMlb(ctx.s.cells, q.kind === 'grand' ? 2 : 1);
+  const supportMlb = entry.supportMlb ?? lockedSupportMlb(supportFields(ctx.s), q.kind === 'grand' ? 2 : 1);
   const prepared = prepareSupport(ctx.data, { ...ctx.s, cells: original, supportMlb });
   const built = buildInput(prepared.data, prepared.settings, rq);
   if (built.error) throw Error(built.error);
@@ -39,6 +40,7 @@ function context({ entry, quest, account, settings, data, restr }) {
 
 /** 后排每一格单独换，羁绊不变的候选。返回 { slots: [{ index, kind, svt, svtAlts, ces: [{ k, id, alts }] }], cost, costLimit } */
 export function rearAlternatives({ entry, quest, account, settings, data, locks = {}, restr }) {
+  if (settings?.cells) settings={...settings,cells:locksForParty(settings.cells,entry.layout,settings.supportLock)};
   const { q, rq, ctx, inp, internal, evaluate } = context({ entry, quest, account, settings, data, restr });
   const base = evaluate(internal);
   // 结果里的 scoreDetails 是搜索核对过的完整分数（特定从者模式下 bond 只是显示用的本人羁绊）
@@ -53,7 +55,7 @@ export function rearAlternatives({ entry, quest, account, settings, data, locks 
   for (let i = 3; i < 6; i++) {
     const c = internal[i];
     if (!c || c.kind === 'npc') continue;
-    const lock = pinned[i];
+    const lock = pinned[i] ?? (c.kind === 'support' ? settings?.supportLock : null);
     const slot = { index: i, kind: c.kind, ces: [] };
     if (c.kind === 'own') {
       slot.svt = c.id;
@@ -71,7 +73,7 @@ export function rearAlternatives({ entry, quest, account, settings, data, locks 
       } else slot.svtAlts = [];
       (c.ces ?? []).forEach((ce, k) => {
         // “程序选从者 + 指定礼装”的格子：人可以换，第一个礼装位（包括“不带”）不能换
-        const locked = (lock?.kind === 'own' && lock.ces?.[k] != null && lock.ces[k] !== 'auto') || (lock?.kind === 'ownAny' && k === 0);
+        const locked = (lock?.kind === 'own' && lock.ces?.[k] !== undefined && lock.ces[k] !== 'auto') || (lock?.kind === 'ownAny' && k === 0);
         const usedCE = new Set(internal.flatMap((x, j) => (x?.kind === 'own' ? x.ces.filter((y, kk) => y != null && !(j === i && kk === k)) : [])));
         const pool = [null, ...inp.ownAuto].filter((v) => v !== ce && !usedCE.has(v));
         const alts = [];
@@ -91,13 +93,13 @@ export function rearAlternatives({ entry, quest, account, settings, data, locks 
       const allowed = data.servants.filter((sv) => svtAllowed(q, sv, rq) && (!locks.supportIds || locks.supportIds.includes(sv.id)));
       // 助战格锁定的礼装按填的突破，谁来借都一样（supportConfig.js 的 supportCeStats）
       const slots = grandQuest ? 2 : 1;
-      const cfg = createSupportConfig({ ...locks, ...supportCeLocks(ctx.s.cells, slots) }, { grandQuest, supports: allowed, data, supportSlots: slots });
+      const cfg = createSupportConfig({ ...locks, ...supportCeLocks(supportFields(ctx.s), slots) }, { grandQuest, supports: allowed, data, supportSlots: slots });
       // 新实战计算的结果后排助战不指定是哪一位（只看礼装，SPEC 第 10 节 2026-12-10）：这时不列“换成别的助战”
       const mlb = entry.support == null ? null : cfg.profile(entry.support).ceMlb;
-      slot.svtAlts = mlb == null || (lock?.kind === 'support' && locks.supportIds?.length === 1) ? [] : allowed.map((sv) => sv.id)
+      slot.svtAlts = mlb == null || (lock?.kind === 'support' && (lock.id != null || locks.supportIds?.length === 1)) ? [] : allowed.map((sv) => sv.id)
         .filter((id) => id !== entry.support && (c.ces ?? []).every((ce, k) => ce == null || cfg.profile(id).ceMlb[k] === mlb[k]));
       (c.ces ?? []).forEach((ce, k) => {
-        const locked = lock?.kind === 'support' && lock.ces?.[k] != null && lock.ces[k] !== 'auto';
+        const locked = lock?.kind === 'support' && lock.ces?.[k] !== undefined && lock.ces[k] !== 'auto';
         const alts = [];
         if (!locked) for (const v of inp.supAuto) {
           if (v === ce) continue;

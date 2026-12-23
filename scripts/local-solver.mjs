@@ -1,8 +1,12 @@
-// 仅挂到本机 Vite 开发服务器。每次调用启动独立进程，关闭页面即停止。
+// 本机开发服务器及桌面客户端。主搜索独立，交互核验可在同一版数据内短时复用引擎。
 // 浏览器只能传计算输入。可执行文件、缓存目录和游戏数据路径均由服务器决定。
+import {randomUUID} from 'node:crypto';
+import {manualSkills} from '../src/solver/manualSkills.js';
 import {routes} from './clear-routes.mjs';
 import {probeSession} from './probe-reuse.mjs';
 import {readHistory} from './search-history.mjs';
+import {interactiveSlot} from './interactive-slot.mjs';
+import {freemem} from 'node:os';
 import { fork } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -15,16 +19,28 @@ const maxBytes = 128 * 1024 * 1024;
 // 备选榜的手动核验（practicalRecheck）和精细降配共用一个位子：一次只跑一个，第二个回 409（用户 2026-12-11）。
 const SIDE = ['refine', 'practicalRefine', 'practicalRecheck', 'traceRequest', 'playbookRequest', 'rearRequest', 'rearCheck', 'ceRequest', 'inspectQuest'];
 export const isSideJob = (input) => SIDE.some((k) => input?.[k] != null);
-export function localSolver({ spawnWorker, onActive, onMain } = {}) {
+export function localSolver({ spawnWorker, solverDataKey, onActive, onMain } = {}) {
+  const idle=interactiveSlot();
   const slots = { main: null, side: null, refine:null, playbook:null,route:null };
   const probes=probeSession();
   let practicalMain=null; // 仅保留正在运行的那一轮的输入和可核验条目。
   const tokens = new Map(); // 停止凭据 → 子进程
+  // 待确认结果只留在本机服务。确认时只接收选择，不接收页面填写的分数或通关结论。
+  const decisions = new Map();
+  const syncScore=(origin,score)=>{
+    if(!origin?.connected || slots.main!==origin || !Number.isSafeInteger(score))return false;
+    if(practicalMain?.child===origin&&score<=practicalMain.referenceScore)return false;
+    origin.send({type:'verifiedManualBest',score},()=>{});
+    return true;
+  };
   return {
     name: 'kitsuna-local-solver',
     apply: 'serve',
     configureServer(server) {
-      server.httpServer?.on('close', () => { for (const c of Object.values(slots)) if (c?.connected) c.disconnect(); });
+      const newWorker=()=>spawnWorker?spawnWorker():fork(join(server.config.root,'scripts/local-solver-worker.mjs'),[],{
+        cwd:server.config.root,execArgv:[],windowsHide:true,stdio:['ignore','ignore','ignore','ipc'],
+      });
+      server.httpServer?.on('close', () => { idle.clear();for (const c of Object.values(slots)) if (c?.connected) c.disconnect(); });
       server.middlewares.use('/__kitsuna', async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         const reject = (status, msg) => {
@@ -35,7 +51,7 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
         if (!loopback.has(req.socket.remoteAddress) || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) ||
             req.headers.origin !== 'http://' + host) return reject(403, '只能在本机同源页面使用实战计算');
         if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return reject(415, '需要 JSON 请求');
-        if (req.url !== '/solve' && req.url !== '/stop' && req.url !== '/routes' && req.url !== '/history') return reject(404, '未知操作');
+        if (req.url !== '/solve' && req.url !== '/stop' && req.url !== '/routes' && req.url !== '/history' && req.url !== '/prepare' && req.url !== '/manual-choice' && req.url !== '/manual-skills') return reject(404, '未知操作');
         let input;
         try {
           const parts = [];
@@ -51,6 +67,43 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
         }
         if (res.destroyed) return;
         if (!input || typeof input!=='object' || Array.isArray(input))return reject(400,'计算输入需要对象');
+        // 预热只接受版本信息，不接收引擎指令或路径。忙或内存不足时直接略过。
+        delete input._interactive;
+        delete input._prepareEngine;
+        delete input._sideAlone;
+        const key=()=>solverDataKey&&input.version!=null ? JSON.stringify([solverDataKey(),input.version]) : null;
+        if(req.url==='/manual-skills'){
+          try{
+            const dirs=solverDataKey?.();
+            const dir=Array.isArray(dirs)?dirs[0]:process.env.KITSUNA_DATA??'D:/dev/chaldea-data/dist';
+            const table=manualSkills(dir);
+            res.setHeader('Content-Type','application/json; charset=utf-8');
+            return res.end(JSON.stringify(table));
+          }catch{return reject(503,'暂时无法读取本机技能资料，核验时会再检查。')}
+        }
+        if(req.url==='/manual-choice'){
+          const x=decisions.get(input.ticket);
+          if(!x||!input.runToken||x.run!==input.runToken||typeof input.accept!=='boolean')
+            return reject(409,'未找到本轮待确认的打法，请重新核验。');
+          decisions.delete(input.ticket);
+          if(input.accept&&x.stamp!==JSON.stringify(solverDataKey?.()))
+            return reject(409,'本机游戏数据已更新，请刷新后重新核验。');
+          // 待确认条目不持有旧轮的子进程和账号快照。即便重复使用同一个 runToken 也不能串轮。
+          const origin=x.identity&&x.identity===practicalMain?.identity?practicalMain.child:null;
+          const synced=input.accept&&syncScore(origin,x.proof.score);
+          res.setHeader('Content-Type','application/json; charset=utf-8');
+          return res.end(JSON.stringify(input.accept?{...x.proof,allowMainBest:true,synced}:{declined:true}));
+        }
+        if(req.url==='/prepare'){
+          const stamp=key();
+          const reserve=Math.max(2,Number(input.keepFreeGB)||0);
+          if(stamp&&!slots.main&&!slots.refine&&!idle.touch(stamp,reserve)&&freemem()>(reserve+0.8)*2**30){
+            const w=newWorker();
+            if(idle.park(w,stamp,reserve))w.send({_prepareEngine:true},err=>{if(err&&w.connected)w.disconnect()});
+            else if(w.connected)w.disconnect();
+          }
+          res.statusCode=204;res.end();return;
+        }
         if(req.url==='/routes'){
           try{const result=routes(input.id).api(input);res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(result))}
           catch(e){return reject(400,'清场记录暂不可用，请检查断点编号和本机存储。'+(e.code||''))}
@@ -115,6 +168,7 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
         // 使用主进程真正发过的条目及开算时的输入。独立核验仍可在原轮结束后进行。
         const manual=input.practicalRecheck;
         const source=practicalMain;
+        const reviewStamp=manual?.draft?JSON.stringify(solverDataKey?.()):null;
         let origin=null;
         if(kind==='refine' && source && source.token && manual?.sourceRunToken===source.token){
           const entry=source.backup.get(JSON.stringify([manual.entry?.ids,manual.entry?.mysticCode, manual.entry?.position??null,manual.entry?.formChoice??manual.entry?.route?.formChoice??null]));
@@ -128,14 +182,20 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
         // 只有本轮主搜索能收发试伤缓存。其他入口不能提供或读取它。
         delete input.localProbes;
         const saveProbes=kind==='main'&&spawnWorker?probes.begin(input):null;
-        const root = server.config.root;
-        const child = spawnWorker ? spawnWorker() : fork(join(root, 'scripts/local-solver-worker.mjs'), [], {
-          cwd: root, execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        });
+        if(kind==='main'){
+          idle.clear();
+          if(slots.refine?.hasAhead&&slots.refine.connected)slots.refine.send({type:'yieldAhead'},()=>{});
+        }
+        const stamp=kind==='refine'&&(input.practicalRecheck||input.practicalRefine)?key():null;
+        // 主搜索运行期间不提前启动。手动核验完成后只有仍空余两台引擎的空间才短暂保留。
+        if(stamp)input._interactive=true;
+        if(stamp&&!slots.main&&manual&&!manual.draft)input._sideAlone=true;
+        const child=(stamp&&idle.take(stamp))||newWorker();
+        if(kind==='refine')child.hasAhead=!!input._sideAlone;
         slots[kind] = child;
         if (kind === 'main') onMain?.(input, child);
         if(kind==='main' && input.practical && input.runToken)
-          practicalMain={child,token:input.runToken,input,backup:new Map(),single:input.practical.waves===1,serial:0};
+          practicalMain={child,token:input.runToken,input,identity:{},referenceScore:-Infinity,backup:new Map(),single:input.practical.waves===1,serial:0};
         onActive?.(true);
         const runToken = input?.runToken ?? null;
         if (runToken != null) tokens.set(runToken, child);
@@ -161,7 +221,7 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
           if(runToken!=null&&tokens.get(runToken)===child)tokens.delete(runToken);
           onActive?.(Object.values(slots).some(Boolean));
         };
-        child.on('message', (msg) => {
+        const receive = (msg) => {
           // 活动请求由桌面端的联动接口单独接收，结果不能进入实战输出流。
           if(msg.type==='linkedReply')return;
           if(msg.type==='localProbes'){
@@ -186,6 +246,7 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
               return pending.reply(msg.closed?409:400,{message:msg.message||'未能计算参考打法羁绊。'});
             // 同轮后续手动核验也按新的参考前排计算，保留它原有的队伍和关卡限制。
             const {settings,practical}=main.input;
+            main.referenceScore=msg.reference.score;
             main.input.settings={...settings,reference:pending.reference};
             main.input.practical={...practical,s:{...practical.s,reference:pending.reference}};
             return pending.reply(200,{ok:true,reference:msg.reference});
@@ -198,13 +259,37 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
               practicalMain.backup.set(JSON.stringify([row.ids,row.mysticCode, row.position??null,row.formChoice??row.route?.formChoice??null]),row);
           }
           const proof=msg.result?.practicalRecheck;
-          if(msg.type==='done' && proof?.ok===true && proof.allowMainBest!==false && Number.isSafeInteger(proof.score) &&
-             origin?.connected && slots.main===origin)
-            origin.send({type:'verifiedManualBest',score:proof.score},()=>{});
-          if(msg.type==='done'||msg.type==='error')release();
+          if(msg.type==='done' && proof?.ok===true && Number.isSafeInteger(proof.score)){
+            if(manual?.draft&&proof.review?.length&&proof.entry){
+              const ticket=randomUUID();
+              if(decisions.size>=32)decisions.delete(decisions.keys().next().value);
+              decisions.set(ticket,{run:manual.sourceRunToken,identity:origin?source.identity:null,proof,stamp:reviewStamp});
+              msg.result.practicalRecheck={ok:true,allowMainBest:false,review:proof.review,ticket,
+                bond:proof.entry.bond,simulationTurns:proof.entry.verification?.fixedPlan?.fixedTurns};
+            }else if(proof.allowMainBest!==false){
+              proof.synced=syncScore(origin,proof.score);
+            }
+          }
+          if(msg.type!=='done'&&msg.type!=='error'){send(msg);return;}
+          clearInterval(heartbeat);
+          const reusable=msg._interactive && stamp && !res.destroyed &&
+            msg.type==='done' && slots[kind]===child;
+          delete msg._interactive;
+          if(reusable){
+            const reserve=Math.max(1,Number(input.practicalRefine?.keepFreeGB??manual?.request?.practical?.s?.keepFreeGB??2)||0);
+            const memory=slots.main?Math.max(reserve,Number(practicalMain?.input?.practical?.s?.keepFreeGB??2)||0)+1.5:reserve;
+            if(idle.park(child,stamp,memory)){
+              res.off('close',disconnect);
+              child.off('message',receive);
+              child.off('error',finish);
+              child.off('exit',finish);
+            }
+          }
+          release();
           send(msg);
-          if (msg.type === 'done' || msg.type === 'error') res.end();
-        });
+          if(!res.writableEnded&&!res.destroyed)res.end();
+        };
+        child.on('message',receive);
         const finish = () => {
           clearInterval(heartbeat);
           release();
@@ -214,7 +299,7 @@ export function localSolver({ spawnWorker, onActive, onMain } = {}) {
         child.once('error', finish);
         child.once('exit', finish);
         send({ type: 'status', message: '正在读取本地游戏数据并启动 Laplace…' });
-        child.send(input);
+        child.send(input,err=>{if(err)finish()});
       });
     },
   };

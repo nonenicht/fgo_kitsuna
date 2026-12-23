@@ -11,6 +11,7 @@ import {mcName,svtName} from './common.jsx';
 import {RefinedPlan} from './refined-plan.jsx';
 import {localJob} from './refine-store.js';
 import {Help} from './help.jsx';
+import {prepareCheck} from './prepare-check.js';
 
 // 只把判断要用的几项送给本机服务
 // ceLocked 漏传的话，本机服务会把礼装都当锁定，礼装等级就不联动了
@@ -61,7 +62,7 @@ export function PracticalRefine({ codes, updateCodes, data, entry:original, runT
   }
 
 
-  async function call(req, label, planEntry) {
+  async function call(req, label, planEntry, onPreview) {
     const c = new AbortController();
     setCtrl(c); setBusy(label); setErr(''); setProg(null);
     let got = null;
@@ -70,6 +71,7 @@ export function PracticalRefine({ codes, updateCodes, data, entry:original, runT
         practicalRefine: { entry: slim(planEntry??entry), codes:codes??{mode:'auto'}, quest, ...(keepFreeGB != null && { keepFreeGB }), ...req } }, c.signal, (msg) => {
         const r = msg.result?.practicalRefine;
         if (!r) return;
+        if (r.preview) onPreview?.(r.preview);
         if (r.outfits) setOutfits(r.outfits);
         if (['compare','compareDeep'].includes(req.mode) && Array.isArray(r.rows)) {
           const allowed=new Set(r.outfits?.map(c=>c.id));
@@ -105,7 +107,8 @@ export function PracticalRefine({ codes, updateCodes, data, entry:original, runT
   const confirmed=result?.checkedStarts?.[mode];
   const seed=result?.actual??(confirmed?.ok?confirmed.actual:null);
   const free = !busy && !(blocked && !blocked.startsWith('本机服务'));
-  return <details class="refine" open={!!busy || !!res || compared || !!err || !!edited || !!summary}>
+  return <details class="refine" open={!!busy || !!res || compared || !!err || !!edited || !!summary}
+      onToggle={e=>{if(e.currentTarget.open&&!busy)prepareCheck(data.generatedAt,keepFreeGB);}}>
     <summary>{stages?'全程精细降配':'精细降配'} · 比较已验证的练法{busy ? ' · ' + busy : res ? ' · 已算好' : ''}</summary>
     {!stages&&entry.placement&&<>
       <PlacementEditor data={data} slots={original.placement} change={change} onChange={resetPlacement} busy={!!busy}/>
@@ -161,7 +164,7 @@ export function PracticalRefine({ codes, updateCodes, data, entry:original, runT
         <tbody>{outfits.map(c=><tr key={c.id}><td>{mcName(data,c)}{c.level?' Lv.'+c.level:''}</td><td>{c.status}{c.reason&&c[mode]?.attack!==0&&<div>{c.reason}</div>}</td><td>{c[mode]?.attack ?? '—'}</td><td>{c[mode]?.extra ?? '—'}</td></tr>)}</tbody></table></details>}
     </div>
     {displayed&&!adjust&&<button type="button" disabled={!!busy} onClick={()=>setAdjust(true)}>调整三人 ATK 和 Append</button>}
-    {result&&seed&&(!displayed||adjust)&&<LinkedPanel key={panel+'-'+(displayed?.mysticCode.id??'original')} data={data} entry={selected} model={recommended?.model??result.model} initialTable={recommended?.orders?undefined:result.linked} seed={seed} request={call} busy={!!busy}/>}
+    {result&&seed&&(!displayed||adjust)&&<LinkedPanel key={panel+'-'+(displayed?.mysticCode.id??'original')} data={data} entry={selected} model={recommended?.model??result.model} initialTable={recommended?.orders?undefined:result.linked} linkedSource={recommended?.orders?undefined:(result.linkedSource??confirmed?.linkedSource)} seed={seed} request={call} busy={!!busy}/>}
     {extra}
   </details>;
 }

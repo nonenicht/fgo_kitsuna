@@ -44,19 +44,23 @@ export function practicalEntry({ win, data, account, quest }) {
     const have = engineServant(account, c.id, data, { activeGrandIds: [] });
     const out = structuredClone(t);
     if (have) for (const k of TRAINED) if (have[k] !== undefined) out[k] = structuredClone(have[k]); else delete out[k];
+    if(win.manualDraft&&t.skillLvs?.includes(0)&&out.skillLvs)
+      out.skillLvs=out.skillLvs.map((v,j)=>t.skillLvs[j]===0?0:v);
     const copy = c.ceBuilds?.[0];
     if (ceLocked[i] === false && copy && !copy.locked && out.ce?.id === copy.id && Number.isInteger(copy.lv)) out.ce = { ...out.ce, lv: copy.lv };
     return out;
   }));
   const battleTeam = pad6(front.map((t) => structuredClone(t)));
   const ceName = (id) => { const x = data.ces?.find((e) => e.id === id); return x ? x.cn || x.jp : '#' + id; };
-  const training = trainingChanges(currentTeam, battleTeam, { ceName });
+  const training = trainingChanges(currentTeam, battleTeam, { ceName, onlyUp:win.manualDraft });
   const m = win.mysticCode;
   const mysticCode = m ? { id: m.id, name: data.mysticCodes?.[m.id]?.name ?? String(m.id), level: m.level ?? 10 } : null;
   const plan = win.hintPlan ?? [];
   return {
     key: [win.ids.join('/'), m?.id ?? 0, layout.slice(0, 3).map((c) => c?.ces?.[0] ?? '-').join(','),
-      front.map((m,i)=>m?.battleForm??layout[i]?.battleForm??m?.limitCount??'-').join(','),JSON.stringify(plan)].join('|'),
+      front.map((m,i)=>m?.battleForm??layout[i]?.battleForm??m?.limitCount??'-').join(','),JSON.stringify(plan),
+      ...(win.manualDraft?[JSON.stringify(front.map(m=>[m.lv,m.tdLv,m.limitCount,m.skillLvs,m.appendLvs,m.atkFou,m.cardStrengthens,m.ce]))]:[])].join('|'),
+    ...(win.manualExceptions?.length&&{manualExceptions:[...win.manualExceptions]}),
     // score：排名用的分数（特定从者模式下不一定等于 bond）。手动核验通过后，页面按它和榜上的比（用户 2026-12-11）
     bond: win.bond, ...(Number.isFinite(win.score) && { score: win.score }), layout, support: win.support ?? null,
     supFront: supAt >= 0, supportRole: supAt >= 0 ? 'verifiedFront' : 'rearEquipmentOnly',

@@ -4,7 +4,7 @@ import {alternateAsk} from './manualPriority.js';
 import {combinedRepairs,preserveLater} from './manualEffects.js';
 
 // 只在当前这次核验的最高分实际编成里做少量优先尝试。独立缓存，不更新原搜索的失败集合。
-export async function sprint({jobs,route,diagnosis,outfits,codeProfiles,data,atk,ask,expired,progress,proof,asFixed,maxSims,teamEffects,warn=()=>{}}) {
+export async function sprint({jobs,route,diagnosis,outfits,codeProfiles,data,atk,ask,forecast,expired,progress,proof,asFixed,maxSims,teamEffects,warn=()=>{}}) {
   const first=jobs[0];
   if(!first||expired())return;
   let passed=null,count=0;
@@ -161,12 +161,24 @@ export async function sprint({jobs,route,diagnosis,outfits,codeProfiles,data,atk
     t.waves[w].np.length===2&&original.waves[w].np.some(x=>t.waves[w].np.includes(x)));
   for(const p of relevant.slice(0,3))nominate(first,p,fail,'change-output');
   // 不固定技能。引擎先补足 NP，再按原计划使用仍可用的技能。短试仅能提名，必须换回真实编成做完整证明。
-  async function scout({job,plan,f},guided){
-    if(!plan.waves.every(t=>t.np.length))return;
+  function scoutPlan({plan,f},guided){
     const {critAll,critFocus,waves}=plan;
     const invest=plan.fixedTurns.map(t=>t.skills.map(m=>({...m,target:m.target??0})));
-    const r=await send(job,{waves,critAll,critFocus,proposalOnly:true,maxSims:guided?80:40,
-      ...(guided?{invest}:{hints:true,mcSpend:f?.failAt??w})},guided?'guided':'replan',f);
+    return {waves,critAll,critFocus,proposalOnly:true,maxSims:guided?80:40,
+      ...(guided?{invest}:{hints:true,mcSpend:f?.failAt??w})};
+  }
+  function* following(list,index,guided){
+    for(let i=index+1;i<list.length;i++){
+      const h=list[i];
+      if(!approved(h.job.req.mysticCode)||!h.plan.waves.every(t=>t.np.length))continue;
+      const req={...h.job.req,mode:'planCheck',plan:scoutPlan(h,guided)};
+      if(!used.has(JSON.stringify(req)))yield req;
+    }
+  }
+  async function scout({job,plan,f},guided){
+    if(!plan.waves.every(t=>t.np.length))return;
+    const {critFocus,waves}=plan;
+    const r=await send(job,scoutPlan({plan,f},guided),guided?'guided':'replan',f);
     if(r?.ok&&r.candidate&&!r.budget&&r.turns?.length===waves.length&&r.waves?.length===waves.length){
       const exact=asFixed(r);
       await fixed(job,{...exact,critFocus,repairMulti:true},'prove',f);
@@ -182,8 +194,9 @@ export async function sprint({jobs,route,diagnosis,outfits,codeProfiles,data,atk
   }
   const service=[...openings,...chosen.slice(0,3)];
   const retargeted=new Set();
-  for(const h of service){
+  for(const [i,h] of service.entries()){
     if(passed||expired())return passed;
+    if(service.length>=3)forecast?.(following(service,i,true));
     const next=await scout(h,true);
     // 换装后充能够用的面可能变了。双宝具中一人缺 NP 时优先试剩下的一人，不复用短试的结论。
     if(next?.kind==='np'&&retargeted.size<3){
@@ -203,9 +216,11 @@ export async function sprint({jobs,route,diagnosis,outfits,codeProfiles,data,atk
     chosen.push({job:{...first,req:{...first.req,mysticCode:m},result:{...first.result,mysticCode:m}},plan:original,f:fail});
   }
   // 每件御主礼装轻量试一次原分工，不把其他衣服的出手安排绑定到这次试探。
-  for(const h of chosen.slice(0,7)){
+  const picks=chosen.slice(0,7).map(h=>({...h,plan:original}));
+  for(const [i,h] of picks.entries()){
     if(passed||expired())return passed;
-    await scout({...h,plan:original},false);
+    if(picks.length>=3)forecast?.(following(picks,i,false));
+    await scout(h,false);
   }
   return passed;
 }

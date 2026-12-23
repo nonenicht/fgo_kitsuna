@@ -62,7 +62,7 @@ function BuildEditor({ draft, grand, save, inherit, showPreset = false }) {
   </div>;
 }
 
-// fixedCEs / fixedStats：编队里锁定的助战格的礼装，和填的突破、等级
+// fixedCEs / fixedStats：指定的助战礼装及其突破、等级
 // multiWave：普通多面本（新实战计算）。新算法只读助战练度，不读助战礼装的候选名单（助战礼装由羁绊计算按“助战礼装”A / B 挑），
 //   名单在这种关卡上不显示（用户 2026-12-11）；存着的名单照旧留给冠位战和单面本
 export function BorrowSettings({ profile, save, data, eligible, grand, fixedCEs, fixedStats, eventId = null, multiWave = false }) {
@@ -85,12 +85,12 @@ export function BorrowSettings({ profile, save, data, eligible, grand, fixedCEs,
     save({ ...profile, overrides: updated });
   }
   return <div class="borrow-settings">
-    {multiWave && <p class="small muted">助战礼装由羁绊计算按“3. 目标与选项”里的“助战礼装”挑；编队里锁定的按格子里填的算。</p>}
+    {multiWave && <p class="small muted">助战礼装由羁绊计算按“3. 目标与选项”里的“助战礼装”挑；手动指定的助战礼装按填写的突破和等级算。</p>}
     {!multiWave && Array.from({ length: grand ? 2 : 1 }, (_, i) => <div class="row gap wrap">
       <b>{i ? '助战报酬位' : '助战普通礼装'}</b>
       {/* 问号跟在第一行的名称后面（原来写在行外，单独掉到下一行，2026-12-11 排版） */}
       {i === 0 && <Help>每格可以选多件礼装；只选一件就固定用它。这里的名单代替通用的好友礼装清单，勾“显示全部礼装”可以加入战斗礼装。
-        六格编队里已锁定的礼装也要在这一格的名单里。不指定时沿用原设置。</Help>}
+        手动指定的助战礼装也要在这一格的名单里。不指定时沿用原设置。</Help>}
       {!pools[i]?.length && <span class="muted">沿用原设置</span>}
       {(pools[i] ?? []).map(id => <button class="borrow" title="移出本格候选" onClick={() => changePool(i, pools[i].filter(x => x !== id))}>{ceLabel(data, id)} ×</button>)}
       <button onClick={() => setCE(i)}>＋ 添加礼装</button>
@@ -104,7 +104,7 @@ export function BorrowSettings({ profile, save, data, eligible, grand, fixedCEs,
       <p class="small">统一设置：对所有候选助战生效，空着的项沿用预设。<Help>{grand ? '冠位战的预设：120 级、宝具 5、技能和 Append 全满、芙芙 3000/3000、技能盘全开、冠位统计最大。' :
         '普通本的预设：自然满级，五星宝具 1、其余宝具 5，技能 10，Append 不开，芙芙 1000/1000。'}
         助战礼装预设满破：普通位按 100 级，报酬位按礼装满级。没满破又没填等级时按 1 级。请填实际等级，程序不检查每次突破的等级上限。
-        编队里锁定的助战礼装按格子里填的突破和等级算，不看这里。
+        手动指定的助战礼装按填写的突破和等级算。
         普通本和冠位战分开保存。不限角色时也生效。</Help></p>
       <BuildEditor grand={grand} showPreset draft={profile.defaults ?? {}} inherit="用预设" save={defaults => save({ ...profile, defaults })} />
       <div class="row gap wrap">
