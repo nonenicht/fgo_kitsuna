@@ -1,3 +1,4 @@
+import {supportMoves} from '../core/support.js';
 // 普通多面本的参考打法（SPEC 第 10 节 2026-12-11，用户：“把参考打法做到最简单”）。
 // 只填前排三位（可以有一位助战）和可选的礼装。不验证打法，当作已知能过：
 // 前排就是这三人时的最大羁绊作为下限，搜索只找比它高的（practicalRun.js 的 referenceFloor）。
@@ -35,7 +36,16 @@ const free = (c) => !c || (c.kind === 'ownAny' && normCe(c.ces?.[0]) === 'auto')
  */
 export function referenceCells(reference, teCells = [], nameOf = (id) => '#' + id, supportLock = null) {
   const front = referenceFront(reference);
-  const te = locksForParty(Array.from({ length: 6 }, (_, i) => teCells?.[i] ?? null),front,supportLock);
+  const cells = Array.from({length:6},(_,i)=>teCells?.[i]??null);
+  const base = referenceAt(front,cells,nameOf,supportLock);
+  const row=front.some(m=>m.kind==='support')?'front':'back';
+  const variants=base.variants.slice();
+  for (const move of supportMoves(cells,supportLock,row,true))
+    variants.push(...referenceAt(front,move.cells,nameOf,supportLock).variants);
+  return variants.length?{variants,problem:null}:base;
+}
+function referenceAt(front,cells,nameOf,supportLock){
+  const te = locksForParty(cells,front,supportLock);
   const fail = (problem) => ({ variants: [], problem });
   const sup = front.findIndex((m) => m.kind === 'support');
   const teSup = te.findIndex((c) => c?.kind === 'support');

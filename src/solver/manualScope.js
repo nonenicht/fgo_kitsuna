@@ -1,5 +1,5 @@
 // 简易计算器的临时编成。复用普通羁绊求解器，只覆盖本条记录中确实差异的条件。
-import {supportOf} from '../core/support.js';
+import {supportOf,supportMoves} from '../core/support.js';
 import {svtAllowed} from '../core/input.js';
 import {lockedFront,locksForParty,SUPPORT_BASE} from './lockedFront.js';
 import {ceLevelCap,ceUseLevel,lockedCeBuild} from './ceStats.js';
@@ -36,6 +36,12 @@ function manualSeats(st,party,labels,review,restr,data){
   if(sup>=0)friend.id=party[sup].id;
   let cells=original.slice();
   if(fixed>=0)cells[fixed]=null;
+  else {
+    const moves=supportMoves(cells,friend,friend.row);
+    const move=moves.find(v=>sup>=0?v.at===sup:v.at>=3&&v.to<3&&
+      (!party[v.to]?.ce||same(party[v.to].ce,lockedCeBuild(cells[v.at],0))));
+    if(move&&(sup>=0||cells.slice(3).every(Boolean)))cells=move.cells;
+  }
   // 前排三人都锁了，借助战时让位者连同礼装一起退后。编辑时助战在第几格无关。
   if(sup>=0&&lockedFront(cells)) {
     const moved=locksForParty(cells,party,friend);
@@ -47,7 +53,8 @@ function manualSeats(st,party,labels,review,restr,data){
   }
   const own=new Set(party.filter(m=>!m.support).map(m=>m.id));
   if(sup<0){
-    let j=fixed>=3?fixed:cells.findIndex((c,k)=>k>=3&&!c);
+    let j=fixed>=3?fixed:cells.findIndex((c,k)=>k>=3&&fromGuest(c));
+    if(j<0)j=cells.findIndex((c,k)=>k>=3&&!c);
     if(j<0){
       // 原助战在前排，后排全锁。先用本次主动提到前排的己方成员腾位，其次才考虑替换锁格。
       j=cells.findIndex((c,k)=>k>=3&&c?.kind==='own'&&own.has(c.id));

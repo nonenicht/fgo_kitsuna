@@ -82,8 +82,8 @@ export function prioritySet(hints,ids,count=320,supports=null){
  let heads=[];
  for(const [k,v] of hints.cards){
    const t=k.split('/').map(Number);
-   if(v===hints.top&&heads.length<4)heads.push(t);
-   if(ordered.size<12)put(t);
+   if((v===hints.top||hints.separate&&!heads.length)&&heads.length<4)heads.push(t);
+   if(ordered.size<12||hints.separate)put(t);
    if(heads.length>=4||ordered.size>=12&&v<hints.top)break;
  }
  // 保留两人，轮换另一人。仅使用候选池。上场是否合法仍由原规则判定。
@@ -103,7 +103,24 @@ export function buildRankingPolicy(o,st,stats={}){
     (o.waves!=null&&o.waves!==3)||st.q?.kind==="grand"||o.restr?.npcSupport)return null;
   let hints,prefer;
   try{
-    hints=collectHints({q:st.q,st,data:o.data,o,account:o.account,stats});
+    const s=st.bondSettings, input={q:st.q,st,data:o.data,o,account:o.account,stats};
+    hints=collectHints(input);
+    // 助战可移动时，纯榜前列有可能全是两个己方加一个助战。
+    // 同时提名后排助战的前三人，避免其中一类挤占所有早期机会。
+    if(st.directEquipment&&st.scope==='global'&&s?.supportLock&&s.cells?.some(c=>c?.kind==='ownAny')){
+      const rows={};
+      for(const row of ['back','front']){
+        const scoped={...st,bondSettings:{...s,supportLock:{...s.supportLock,row}}};
+        rows[row]=collectHints({...input,st:scoped,stats:{},limit:100});
+      }
+      const {back,front}=rows;
+      if(back?.cards.size&&front?.pairs.size){
+        const top=Math.max(front.top,back.top);
+        const values=[...back.cards.values(),...front.pairs.values()];
+        hints={cards:back.cards,pairs:front.pairs,find:ids=>Math.max(front.find(ids),back.find(ids)),
+          top,mark:Math.min(...values),separate:true};
+      }
+    }
     prefer=prioritySet(hints,st.ids,320,st.supports);
   }catch{stats.fallback=true;}
   return {stats,hints,prefer,ceiling:o.verifiedPureScore,switch:true,cost:1,tailGap:.55,compareReady:true,

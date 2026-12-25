@@ -189,3 +189,81 @@ describe('旧结果没有 ceLocked', () => {
     expect(e.training).toEqual([]);
   });
 });
+
+describe('实际礼装直接搜索',()=>{
+  const locked=(id,lv,full=false,kind='ownAny')=>({kind,ces:[id,null],ceStats:[{lv,limitCount:full?4:0},null]});
+  const a=locked(41,60,true),b=locked(41,20),c=locked(42,1),helper=locked(42,20,false,'support');
+  const ids=[1,2,3],base=ids.map(id=>({...svt(id),ce:bench})),script={waves:[{np:[2]},{np:[1]},{np:[2]}]};
+  const makeRace=(cells,scope='global',supports={},extra={})=>bondRace({data,account,quest,options:{},settings:{cells,supportLock:helper,...extra},
+    scope,supports,build:svt,atk:(id,lv)=>lv});
+  it('相同礼装整体换位只搜一份；三张不同时区分穿法；等级和满破不得被抹掉',()=>{
+    for(const [front,count] of [[[a,a,a],1],[[a,a,b],3],[[a,b,c],6]]){
+      const race=makeRace([...front,b,c,null]);
+      const rows=race.searchTeams(ids,null,base,script);
+      expect(rows).toHaveLength(count);
+      expect(new Set(rows.map(r=>r.key)).size).toBe(count);
+      for(const r of rows){
+        expect(r.team.map(t=>[t.ce.id,t.ce.lv,t.ce.limitBreak])).toEqual(front.map(t=>
+          [t.ces[0],t.ceStats[0].lv,t.ceStats[0].limitCount===4]));
+        expect(r.team.map(t=>t.svtId)).toEqual(r.order);
+      }
+    }
+  });
+  it('借人只在允许范围里，助战编辑在后排也可出战，锁定的己方副本随让位者移到后排',()=>{
+    const fixed=[a,a,b,c,b,null],supports={2:{...svt(2),support:true,ce:'auto'}};
+    const rows=makeRace(fixed,'global',supports).searchTeams(ids,null,base,script);
+    expect(new Set(rows.map(r=>r.row.borrow))).toEqual(new Set([null,2]));
+    for(const {row,team} of rows.filter(r=>r.row.borrow!==null)){
+      const h=team.find(t=>t.support);
+      expect(h.svtId).toBe(2);
+      expect(h.ce).toEqual({id:42,limitBreak:false,lv:20});
+      const sums=row.layout.filter(c=>c.kind==='own').map(c=>c.ceBuilds[0].lv).sort((x,y)=>x-y);
+      expect(sums).toEqual([1,20,20,60,60]);
+    }
+    expect(makeRace(fixed,'front',{}).searchTeams(ids,null,base,script)).toEqual([]);
+    expect(makeRace(fixed,'back',supports).searchTeams(ids,null,base,script).every(v=>v.row.borrow==null)).toBe(true);
+  });
+  it('固定从者与礼装后直接复用同一份完整战斗证明，无实装的组不能进备选',async()=>{
+    const pins=[a,b,c].map((x,i)=>({...x,kind:'own',id:ids[i]}));
+    const race=makeRace([...pins,b,b,null]);
+    const [entry]=race.searchTeams(ids,null,base,script);
+    expect(entry.team.map(t=>t.ce.lv)).toEqual([60,20,1]);
+    const ask=async()=>{throw Error('重复打了相同的实装')};
+    expect(await race.acceptReal(ids,null,entry,null,route,ask,()=>false)).toBe(route);
+    expect(race.report().wins[0].team).toEqual(entry.team);
+    expect(race.report().stats.reused).toBe(1);
+    expect(race.report().backup).toEqual([]);
+    const no=makeRace([...pins,b,b,null],'global',{}, {costLimit:1});
+    expect(no.searchTeams(ids,null,base,script)).toEqual([]);
+    await no.accept(ids,route,null,ask,()=>false,base);
+    expect(no.report().backup).toEqual([]);
+  });
+  it('额外参战礼装不能让六格实装失效，满锁时不展开，自动位置只取未占用的副本',()=>{
+    const full=makeRace([a,a,b,c,b,null],'back',{}, {battleCEs:[41]});
+    expect(full.searchTeams(ids,null,base,script)).toHaveLength(3);
+    expect(full.extraEquipment).toBeNull();
+    const d={...data,ces:[...data.ces,{id:43,cn:'活动',cost:1,r:5}]};
+    const extra={count:2,lv:18,limitCount:0,copies:[{lv:18,limitCount:0},{lv:18,limitCount:0}]};
+    const race=bondRace({data:d,account:{...account,ces:{...account.ces,43:extra}},quest,options:{},
+      settings:{cells:[{...locked(43,20),kind:'own',id:1},null,null,null,null,null],supportLock:helper,battleCEs:[43]},
+      scope:'back',build:svt,atk:(id,lv)=>lv});
+    const picks=[...race.extraEquipment(ids,null)];
+    expect(picks).toHaveLength(2);
+    for(const choice of picks){
+      const [v]=race.searchTeams(ids,null,base,script,choice);
+      expect(v.team[0].ce).toEqual({id:43,lv:20,limitBreak:false});
+      expect(v.team[choice.picks[0][0]].ce).toEqual({id:43,lv:18,limitBreak:false});
+      expect(v.team.filter(t=>t.ce?.id===43)).toHaveLength(2);
+      expect(v.row.cells[choice.picks[0][0]].ces[0]).toBe('auto');
+    }
+  });
+  it('部分锁定时其他格从真实库存补齐，按实际等级战斗',()=>{
+    const race=makeRace([{...b,kind:'own',id:1},null,null,null,null,null],'back');
+    const rows=race.searchTeams(ids,null,base,script);
+    expect(rows.length).toBeGreaterThan(0);
+    for(const {team} of rows){
+      expect(team[0].ce).toEqual({id:41,limitBreak:false,lv:20});
+      expect(team.slice(1).every(t=>!t.ce||t.ce.lv===60)).toBe(true);
+    }
+  });
+});

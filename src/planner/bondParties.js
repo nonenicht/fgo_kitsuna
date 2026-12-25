@@ -1,3 +1,4 @@
+import {supportInputs} from '../core/support.js';
 import { optimize } from '../core/optimizer.js';
 import { joint } from './bondJoint.js';
 import { dropsFor, plus } from './bond.js';
@@ -58,7 +59,7 @@ export function bestParties(inp, event, set, friend) {
         data.get(c.id).every(f => JSON.stringify(f) === JSON.stringify(data.get(c.id)[0])))) mixed = false;
   }
   const rows = new Map();
-  for (const { b, use } of positions(inp,set.free,friend)) {
+  for (const v of supportInputs(inp)) for (const { b, use } of positions(v,set.free,friend)) {
     const results = mixed ? joint(b, data) : optimize(b).results;
     for (const item of results) {
       const cells = item.layout.cells;

@@ -10,7 +10,7 @@ import {searchSettings} from './search.js';
 import {buildInput} from '../core/input.js';
 import {optimize} from '../core/optimizer.js';
 import {evaluateLayout} from '../core/bond.js';
-import { supportOf } from '../core/support.js';
+import { supportOf, supportMoves } from '../core/support.js';
 import {prepareSupport,lockedSupportMlb} from './supportLayouts.js';
 import {ceUseLevel,lockedCeBuild} from './ceStats.js';
 
@@ -28,11 +28,17 @@ const branchKey=(ids,choice)=>choice==null?ids.join('/'):
   ids.map((id,i)=>id+':'+(choice[i]?.own??'-')+':'+(choice[i]?.support??'-')).join('/');
 
 // 单独编号只约束谁必须是助战。锁的是实际格子，技能和卡牌由 fixedPlan 按 order 映射。
-export function frontArrangements(ids,slots,scope,supports,friend=null){
+export function frontArrangements(ids,slots,scope,supports,friend=null,projected=false){
   // 只在实际落位时放入助战，未指定格子时不能拿编辑格限制前排排列。
   if(friend?.row){
     if(scope!=='global' && scope!==friend.row)return [];
     scope=friend.row;
+  }
+  const variants=projected?[]:supportMoves(slots,friend,scope,true);
+  if(variants.length){
+    const all=frontArrangements(ids,slots,scope,supports,friend,true);
+    for(const move of variants)all.push(...frontArrangements(ids,move.cells,scope,supports,friend,true));
+    return all;
   }
   const entity=ids.find(isSupportEntity);
   if(entity!=null&&(scope==='back'||ids.filter(isSupportEntity).length!==1))return [];
@@ -107,7 +113,7 @@ export function rankBoard(passed,failed,boardSize){
   const board=all.slice(0,boardSize);
   const backup=[
     ...all.slice(boardSize).map((x,i)=>({...x,kind:'below',rank:boardSize+i+1,reason:`羁绊排第 ${boardSize+i+1} 名，榜只列前 ${boardSize} 名`})),
-    ...[...failed].sort((a,b)=>(b.score??-Infinity)-(a.score??-Infinity)),
+    ...[...failed].filter(x=>x.kind!=='layoutsFailed'||x.jobs!==0).sort((a,b)=>(b.score??-Infinity)-(a.score??-Infinity)),
   ];
   return {board:board.map((x,i)=>({...x,rank:i+1})),backup};
 }
@@ -191,13 +197,13 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   const supSlots=q.kind==='grand'&&s.grandSupport2?2:1;
   const supportMlbOf=cells=>lockedSupportMlb(cells,supSlots);
   // 前排三格的礼装是不是编队里锁定的：己方格填了礼装或“不带”、“程序选人”格、助战格（精细降配和培养清单不动这些礼装）。
-  // 看编队设置（s.cells），不看 row.cells：照搬原礼装的那一份（L0）把没锁的格子也填上了礼装
+  // 按助战落位后的原始锁判断。照搬基准的临时匹配只写入 raw，不能变成用户锁。
   const ceLock=row=>[0,1,2].map(i=>{
-    const c=s.cells[i],pin=c?.ces?.[0];
-    return row.cells[i]?.kind==='support'||c?.kind==='support'||c?.kind==='ownAny'||c?.kind==='own'&&pin!==undefined&&pin!=='auto';
+    const c=row.cells[i],pin=c?.ces?.[0];
+    return c?.kind==='support'||(pin!==undefined&&pin!=='auto');
   });
   const supported=q.kind!=='grand'&&!restr?.npcSupport&&!restr?.notes?.length&&
-    (manualLayout||!s.battleCEs?.length&&!restr?.front?.length&&!restr?.grand?.length);
+    (manualLayout||!restr?.front?.length&&!restr?.grand?.length);
   if(!supported)warn('此类编成继续保留基准路线，不使用实验羁绊剪枝');
   const fixedPins=lockedFront(s.cells), simulated=new Set(settings.simulatedFront??[]);
   const rearOwn=new Set(s.cells.slice(3).filter(c=>c?.kind==='own').map(c=>c.id));
@@ -262,11 +268,30 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       return {...a,exact:!res.stats?.timedOut,bestForFront:i===0&&!res.stats?.timedOut,score:r.score,layout:restoreLayout(p.restore(r.layout.cells),a.looks,b.inp),raw:r.layout.cells,input:b.inp,unprep:p.restore};
     });
   }
-  function bounds(ids,formChoice){
+  // 保留“哪位从者实际使用哪一张礼装”，忽略携同礼装整体换位。
+  // 相同的锁定副本在库存里有不同内部编号，须先还原等级、满破和真实 ID。
+  // 固定打法的手动核验仍按用户指定的格子，不复用这里的搜索顺序。
+  function distinctSeats(ids,choice){
+    const seats=arrangements(ids,choice);
+    if(seats.length<2)return seats;
+    const used=new Set();
+    return seats.filter(({order,cells,borrow,looks})=>{
+      const sig=ids.map(id=>{
+        const i=order.indexOf(id),c=cells[i],pin=c.ces?.[0];
+        const b=c.kind==='support'?lockedCeBuild(c,0):ctx.inv.builds.get(pin);
+        return [id===borrow,looks[i],b?[b.id,useLv(b),b.limitBreak]:pin??(pin===null?'none':'auto')];
+      });
+      const key=JSON.stringify(sig);
+      if(used.has(key))return false;
+      used.add(key);return true;
+    });
+  }
+  function bounds(ids,formChoice,compact=false){
     const key=branchKey(ids,formChoice);
-    if(cache.has(key))return cache.get(key);
+    const cacheKey=compact?key+"|search":key;
+    if(cache.has(cacheKey))return cache.get(cacheKey);
     let certain=supported,top=[];
-    if(supported)for(const a of arrangements(ids,formChoice)){
+    if(supported)for(const a of compact?distinctSeats(ids,formChoice):arrangements(ids,formChoice)){
       try{
         stats.bounds++;
         const rows=solve(a);
@@ -282,13 +307,13 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     top.sort((a,b)=>b.score-a.score);
     const result={top,upper:certain?(top[0]?.score??-Infinity):Infinity};
     if(cache.size>=12)cache.delete(cache.keys().next().value);
-    cache.set(key,result);partialBounds.delete(key);ceilings.set(key,Math.min(ceilings.get(key)??Infinity,result.upper));return result;
+    cache.set(cacheKey,result);partialBounds.delete(key);ceilings.set(key,Math.min(ceilings.get(key)??Infinity,result.upper));return result;
   }
   // 固定这三名参战者。只在合法的己方／助战站位之间取最大值；后排和礼装仍按用户设置优化。
   // 后台只返回分数，不留存完整布局。任一合法站位未算清时，整组暂不能剪。
   function screenUpper(ids,line=Infinity,progress=null,formChoice){
     if(!supported)return Infinity;
-    const seats=arrangements(ids,formChoice);
+    const seats=distinctSeats(ids,formChoice);
     let upper=progress?.best??-Infinity;
     for(let i=progress?.next??0;i<seats.length;i++){
       const a=seats[i];
@@ -359,8 +384,9 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     if(hopeless.has(key))return true;
     // 上限还没算出来（后台在算）时不剪。
     const line=balance && boardSize>1 ? Math.max(fullLine,low+1,formChoice==null?-Infinity:(wins.get(trioKey(ids))?.score??-Infinity)+1) : required(ids,formChoice);
-    if(!Number.isFinite(line))return false;
     const u=ceilings.get(key);
+    if(u===-Infinity)return true;
+    if(!Number.isFinite(line))return false;
     if(u===undefined)return upperAsync?false:bounds(ids,formChoice).upper<line;
     return u<line;
   }
@@ -550,7 +576,11 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       (borrowers.has(who)?rest:first).push({job,part});
       borrowers.add(who);
     }
-    if(!positions.size&&!fixedPins)keep({kind:'layoutsFailed',score:null,bond:null,jobs:0,reason:'没有凑得出来的实际编成'});
+    if(!positions.size){
+      // 没有实际队伍，手动核验也没有输入。只缓存确知无编成的结论。
+      if(upper===-Infinity)hopeless.add(key);
+      return false;
+    }
     async function check({job,part},execute){
       if(!canImprove(job.result.score))return;
       let plan;
@@ -591,7 +621,9 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
           return t?.battleForm??t?.limitCount??null;
         });
         keep({kind:'layoutsFailed',placement:top.placement,position,score:top.score,bond:top.bond,opening,support:top.support,tried,jobs:eligible.length,...(failHint&&{failHint}),
-          left:eligible.length-done.length,done,reason:'实际编成待核验，显示本分组的候选羁绊'+(eligible.length>done.length?`，还有 ${eligible.length-done.length} 种未取得确定结论`:'')});
+          left:eligible.length-done.length,done,reason:eligible.length>done.length
+            ? `已组成 ${eligible.length} 种实际编成，还有 ${eligible.length-done.length} 种未取得确定结论`
+            : `已核完 ${eligible.length} 种实际编成，原打法均未通过`});
       }
     }
     // 剩余编成仍按原分数降序。分段核验可以换引擎，不保留已退役引擎的请求入口。
@@ -1006,6 +1038,87 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     const jobs=all.filter(j=>!(Number.isFinite(low)&&j.result.score<=low));
     return {jobs,upper,cut:all.length-jobs.length};
   }
+  // 额外参战礼装只占未锁定的己方前排。不预展开笛卡尔积，也不把整队留在重试队列。
+  // 同名同练度的副本按数量取，已被手填锁定占用的库存不能再用。
+  const spares=new Map();
+  for(const id of ctx.inv.auto){
+    const b=ctx.inv.builds.get(id);
+    if(!b||b.locked||s.ownedCE[id]===false)continue;
+    const key=JSON.stringify(battleCe(b));
+    if(!spares.has(key))spares.set(key,[]);
+    spares.get(key).push(id);
+  }
+  function* combinations(slots) {
+    function* choose(indices,n,start,chosen,used) {
+      if(!n){yield chosen;return}
+      for(let k=start;k<=indices.length-n;k++)for(const copies of spares.values()){
+        const id=copies.find(x=>!used.has(x));
+        if(id===undefined)continue;
+        used.add(id);
+        yield* choose(indices,n-1,k+1,[...chosen,[indices[k],id]],used);
+        used.delete(id);
+      }
+    }
+    for(let n=1;n<=3;n++)for(let i=0;i<slots.length;i++){
+      for(const picks of choose(slots[i],n,0,[],new Set()))yield {i,picks};
+    }
+  }
+  function extraEquipment(ids,choice){
+    if(!spares.size||!supported)return null;
+    const slots=bounds(ids,choice,true).top.map(a=>a.cells.slice(0,3).flatMap((c,i)=>
+      c.kind==='own'&&(c.ces[0]==='auto'||c.ces[0]===undefined)?[i]:[]));
+    return slots.some(x=>x.length)?combinations(slots):null;
+  }
+  function addEquipment(top,extra){
+    const a=top[extra.i];
+    if(!a)return [];
+    const cells=a.cells.slice();
+    for(const [i,id] of extra.picks)cells[i]={...cells[i],ces:[id,null]};
+    // 临时指定只用于挑这份实装，不能变成用户在降配时的硬锁。
+    return (solve({...a,cells})??[]).map(row=>({...row,original:a.cells}));
+  }
+  // 锁定任意礼装时，先选择合法实装，直接以这份战斗输入找打法。
+  // 各种分工共用完整上界。这里只为本次派发保留后排细节，队列只记装备指纹。
+  function searchTeams(ids,choice,baseline,script,extra=null){
+    if(!supported)return null;
+    const {top,upper}=bounds(ids,choice,true), unique=new Map();
+    const prev=wins.get(trioKey(ids))?.score??-Infinity;
+    for(const a of extra?addEquipment(top,extra):top){
+      if(a.score<=Math.max(low,prev))continue;
+      const waves=script.waves.map(w=>({...w,np:w.np.map(i=>a.order.indexOf(ids[i]))}));
+      const plan={waves,fixedTurns:waves.map(()=>({}))};
+      const roles=attackRoles(plan);
+      for(const row of dress(a,plan)){
+        const team=realTeam(row,ids,baseline);
+        if(!team)continue;
+        const key=JSON.stringify(ids.map(id=>{
+          const t=team[row.order.indexOf(id)];
+          return [!!t.support,t.battleForm,t.ce?.id,t.ce?.lv,t.ce?.limitBreak];
+        }));
+        if(unique.has(key)&&unique.get(key).score>=row.score)continue;
+        const power=team.reduce((sum,t,i)=>sum+(t.ce?(atk(t.ce.id,t.ce.lv)??0):0)*attackWeight(roles[i]),0);
+        unique.set(key,{key,team,order:row.order,score:row.score,power,row:extra?{...row,cells:a.original}:row,upper});
+      }
+    }
+    return [...unique.values()].sort((a,b)=>b.score-a.score||b.power-a.power);
+  }
+  // 使用引擎已经在实际前排上完成的全手牌证明。后排不进入引擎。
+  async function acceptReal(ids,choice,entry,mc,proof,ask,expired){
+    if(!verified(proof))return null;
+    const {team,upper}=entry,row=bestRear(entry.row);
+    const result={ids,scope,options,...(choice!=null&&{formChoice:choice}),score:row.score,bond:obj.primary(row.score),
+      upper:Number.isFinite(upper)?obj.primary(upper):null,layout:row.layout,
+      support:row.borrow!=null?realOf(row.borrow):supportOf(s)?.id??null,
+      placement:placementOf(row,team),team,mysticCode:mc,ceLocked:ceLock(row),supportMlb:supportMlbOf(row.cells),
+      scoreDetails:row.scoreDetails??evaluateLayout(row.input,{cells:row.raw})};
+    const req={mode:'planCheck',quest,team,mysticCode:mc,options,plan:{critFocus:options.critFocus??25}};
+    const checked=await simplifyCut({req},proof,ask,expired);
+    if(row.score<=Math.max(low,wins.get(trioKey(ids))?.score??-Infinity))return null;
+    stats.reused++;
+    if(row.score>=upper)completed.set(branchKey(ids,choice),{plan:checked,score:row.score});
+    publish(result,checked);
+    return checked;
+  }
   function publish(result,r){
     const k=trioKey(result.ids);
     if(Number.isFinite(low)&&result.score<=low)return; // 不高于参考打法的不进榜
@@ -1097,7 +1210,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     return Number.isFinite(u)&&u<leader()&&!beaten(ids,choice);
   };
   const atCeiling=()=>!!balance&&Number.isSafeInteger(balance.ceiling)&&best?.score===balance.ceiling;
-  return {balance,atCeiling,lags,leadScore:()=>Math.max(best?.score??-Infinity,manualBest?.()??-Infinity),filled:()=>wins.size>=boardSize,activityCandidates,layoutJobs,fixedUpper,manualPending:(ids,choice)=>['','|front','|back'].some(suffix=>side.get(branchKey(ids,choice)+suffix)?.kind==='layoutsFailed'),completedRoute:(ids,choice)=>completed.get(branchKey(ids,choice))?.plan,beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
+  return {balance,atCeiling,lags,leadScore:()=>Math.max(best?.score??-Infinity,manualBest?.()??-Infinity),filled:()=>wins.size>=boardSize,activityCandidates,layoutJobs,searchTeams,extraEquipment:spares.size?extraEquipment:null,acceptReal,fixedUpper,manualPending:(ids,choice)=>['','|front','|back'].some(suffix=>side.get(branchKey(ids,choice)+suffix)?.kind==='layoutsFailed'),completedRoute:(ids,choice)=>completed.get(branchKey(ids,choice))?.plan,beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
     cachedUpper:(ids,choice)=>{const score=ceilings.get(branchKey(ids,choice));return Number.isFinite(score)?score:null},
     // 有参考打法的下限时，从一开始就有“榜线”：没算出上限的组先等上限（practicalRace.js 的 step）
     raiseFloor,hasLine:()=>Number.isFinite(leader())||Number.isFinite(low),count:()=>wins.size,stats,background:upperAsync?backgroundWidth:0,

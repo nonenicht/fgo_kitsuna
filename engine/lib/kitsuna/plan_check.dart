@@ -8,6 +8,7 @@ import 'package:chaldea/app/battle/models/battle.dart';
 import 'package:chaldea/models/models.dart';
 import 'package:chaldea/app/battle/utils/battle_logger.dart';
 import 'skill_effects.dart';
+import 'pair_cover.dart';
 import 'verifier.dart' show PlanDeck, activateSelectedSkill;
 part 'plan_cards.dart';
 
@@ -640,6 +641,28 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return _Hit(level, cs, crit, hp, capNow, {...out, 'chain': <int>[ids[0], -nps.single - 1, ids[1]], 'target': t,
         'criticalIds': crit ? ids : <int>[]});
     }
+    // 最弱五张只是快速试探。两张单卡的伤害排序不能代表整条出卡，
+    // 尤其宝具与同一从者的两张卡能触发 EX。只补这五张中仍不同的出法。
+    Iterable<List<_Card>> remainingPairs(List<_Card> hand) sync* {
+      final group=<int,int>{};
+      for(final g in PlanDeck(battle,plan).groups) {
+        for(final i in g)group[i]=g.first;
+      }
+      int cls(_Card c) => group[5*c.svt+c.index]??(5*c.svt+c.index);
+      final seen=<int>{};
+      int key(_Card a,_Card b)=>cls(a)*16+cls(b);
+      final weak=all.take(2).toList(),best=hand.sublist(hand.length-2);
+      seen.add(key(weak.first,weak.last));
+      seen.add(key(best.first,best.last));
+      seen.add(key(best.last,best.first));
+      final pairs=<List<_Card>>[];
+      for(final a in hand.reversed)for(final b in hand.reversed){
+        if(!identical(a,b)&&seen.add(key(a,b)))pairs.add([a,b]);
+      }
+      bool extra(List<_Card> cs)=>cs.every((c)=>c.svt==nps.single);
+      yield* pairs.where(extra);
+      yield* pairs.where((cs)=>!extra(cs));
+    }
     if (twoLeft && !forceCrit) {
       final weak = all.take(2).toList();
       for (final t in aims) {
@@ -648,6 +671,12 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       final hand = all.take(5).toList(), best = hand.skip(hand.length - 2).toList();
       for (final t in aims) {
         for (final cs in [best, best.reversed.toList()]) if (await mid(cs, t)) return midHit('pick', cs, t);
+      }
+      if(hand.length==5)for(final cs in remainingPairs(hand)){
+        for(final t in aims) {
+          if(over())return _Hit(null,const [],crit,hp,capNow,out);
+          if(await mid(cs,t))return midHit('pick',cs,t);
+        }
       }
       out['weakest'] = [for (final c in weak) c.toJson()];
       out['pick'] = [for (final c in best) c.toJson()];
@@ -675,6 +704,12 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     if (await tryCards(best)) return _Hit('pick', best, crit, hp, capNow, out);
     if (r > 1 && await tryCards(best.reversed.toList())) {
       return _Hit('pick', best.reversed.toList(), crit, hp, capNow, out);
+    }
+    if (r == 2 && !forceCrit && hand.length == 5) {
+      for(final cs in remainingPairs(hand)){
+        if(over())return _Hit(null,const [],crit,hp,capNow,out);
+        if(await tryCards(cs))return _Hit('pick',cs,crit,hp,capNow,out);
+      }
     }
     // 不过：再看最强的几张行不行，区分“指令卡根本补不上”和“看手牌”
     out['bestHand'] = await tryCards(all.skip(all.length - r).toList());

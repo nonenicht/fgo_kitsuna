@@ -48,7 +48,10 @@ function cardProblem(proof,steps){
     const fail=why=>({failAt:i,reason:'第 '+(i+1)+' 面'+why});
     if(!lockRequested(t)){
       if(w.level==='pick' && !(selectPair(t) && !w.lockedIncome && !colors &&
-        w.pickRule?.except?.length && t.pattern[w.pickRule.at]===0 && same(w.pattern,t.pattern) &&
+        (w.pickRule?.except?.length && t.pattern[w.pickRule.at]===0 ||
+          Array.isArray(w.pickRule?.pairs) && w.pickRule.pairs.length>0 &&
+          w.pickRule.pairs.every(pair=>Array.isArray(pair)&&pair.length===2&&pair.every(x=>typeof x==='string' && /^[0-2]\/[123]$/.test(x)))) &&
+        same(w.pattern,t.pattern) &&
         same(turn.attack?.cards?.map(c=>c.np?-1-c.svt:0),t.pattern) && turn.attack.target===t.target))
         return fail('不能保证任意出卡均可清场。');
       continue;

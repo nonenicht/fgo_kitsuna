@@ -178,7 +178,7 @@ export function BenchExtraRows({ data, s, update, account }) {
           <input aria-label="统一宝具等级" type="number" min="1" max="5" value={x.tdLv} onChange={e=>set({tdLv:+e.currentTarget.value})}/></>}
       </div>
     </Field>
-    <Field label="礼装攻击力" help="找打法时每位前排从者假设带这么高攻击力的礼装（0–2400）。找到以后换成实际礼装照搬核对。">
+    <Field label="礼装攻击力" help="全队礼装都自动选时，用这个攻击力试算，再按实际礼装核验。指定礼装、明确选“不带”或勾选额外参战礼装后，按实际编成找打法，保留等级、满破和礼装效果。">
       <input type="range" min="0" max="2400" step="100" value={x.ceAtk} onInput={(e) => set({ ceAtk: +e.currentTarget.value })} />
       <input type="number" min="0" max="2400" value={x.ceAtk} onChange={(e) => set({ ceAtk: +e.currentTarget.value })} />
     </Field>

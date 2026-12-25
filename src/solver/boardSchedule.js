@@ -107,6 +107,21 @@ export function schedule({fresh,compare,bond,order,stats,now,policy}){
     if(at<0)return;
     const g=parked.splice(at,1)[0];g.parked=false;return g;
   }
+  // 两类提名都存在时，在最初几次试打中保留简单的三人分工。
+  // 可重复放宝具、锁卡、助战在前的候选均留在原队列。
+  let simpleOpened=false;
+  function simpleOpening(top){
+    if(!ranked?.separate||simpleOpened||top.seed||started>3)return;
+    let best,value=-Infinity;
+    for(let i=fresh.length-1;i>=0;i--){
+      const g=fresh[i],x=g.entries[0];
+      if(g.done||g.started||g.out||!x.members?.every(m=>m.np?.length===1)||x.gap>0)continue;
+      const score=ranked.cards.get(g.ids.join('/'))??ranked.cards.get([...g.ids].sort((a,b)=>a-b).join('/'));
+      if(!score||score<=value||bond.beaten(g.ids,g.shape))continue;
+      value=score;best=g;
+    }
+    if(best){simpleOpened=true;return remove(best);}
+  }
   function byRank(h){
     if(!ranked||!tips.size||h.seed||started===0||bond.filled()&&!ranked.bands)return;
     let best,v=-Infinity;
@@ -151,7 +166,7 @@ export function schedule({fresh,compare,bond,order,stats,now,policy}){
     release();
     const top=fresh.at(-1);
     if(!top)return;
-    const extra=help();if(extra)return extra;
+    const extra=simpleOpening(top)??help();if(extra)return extra;
     let best;
     const completing=fill&&!bond.filled();
     if(ranked&&(started+1)%(completing?(policy.pace??3):2)===0){

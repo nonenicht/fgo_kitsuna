@@ -18,7 +18,7 @@ import { readTeamEffects } from './manualTables.js';
 import { supportServant } from './tiers.js';
 import { parseBuild } from '../ui/support-options.js';
 import { svtAllowed, activeGrand } from '../core/input.js';
-import { supportOf, supportFields, supportRow } from '../core/support.js';
+import { supportOf, supportFields, supportRow, supportMoves } from '../core/support.js';
 import { cellsCEProblems, lockedCeBuild } from './ceStats.js';
 import { tierLists, normalizeRules, normalizeConfig } from './servantTiers.js';
 import { benchBuild, benchExtra, codeChoice, questCandidates, questParticipants, supportIds as supportIdsOf, supportRange, stopAndSpeed, memoryShort, memoryRoomy, engineLimits, moreEngines, KEEP_FREE_GB } from './practicalSettings.js';
@@ -46,6 +46,32 @@ export function ceForAtk(data, atk, want) {
     for (const c of data.ces) if (c.bond) { const a = atk(c.id, 100); if (a != null && (!best || a > best.atk)) best = { id: c.id, lv: 100, atk: a }; }
   }
   return best ? { ce: { id: best.id, lv: best.lv, limitBreak: true }, atk: best.atk } : { ce: undefined, atk: 0 };
+}
+
+// 不调用引擎即可排除身份上不可能的三人组。只看硬约束，不按伤害预估删人。
+export function allowedSeats(settings,scope,shapes) {
+  const cells=Array.from({length:6},(_,i)=>settings?.cells?.[i]??null);
+  const rear=new Set(cells.slice(3).filter(c=>c?.kind==='own').map(c=>c.id));
+  const fixed=cells.slice(0,3).filter(c=>c?.kind==='own').map(c=>c.id);
+  const openings=[cells,...supportMoves(cells,settings?.supportLock,scope,true).map(v=>v.cells)];
+  const fits=front=>openings.some(row=>{
+    const i=row.findIndex(c=>c?.kind==='support');
+    if(i>=0)return (i<3)===front;
+    return row.some((c,k)=>!c&&(k<3)===front);
+  });
+  const front=scope!=='back'&&fits(true), back=scope!=='front'&&fits(false);
+  if(!fixed.length&&!rear.size&&front&&back)return null;
+  return tokens=>{
+    let forced=0, canBorrow=false, present=0;
+    for(const token of tokens){
+      const p=shapes.get(token),id=shapes.identity(token);
+      const mine=p.mine&&!rear.has(id),locked=fixed.includes(id);
+      if(locked){if(!mine)return false;present++;continue}
+      if(p.friend&&front)canBorrow=true;
+      if(!mine&&(!front||!p.friend||++forced>1))return false;
+    }
+    return present===fixed.length && (forced===0&&back||canBorrow);
+  };
 }
 
 // 暴击主力那一档（只为取普通卡样本）：和实验一样
@@ -87,9 +113,15 @@ export function practicalSetup(o, tables) {
   const custom = questCandidates(s, q, o.waves ?? null).mode === 'custom';
   const tierOf = (id) => (pins || id >= SUPPORT_BASE ? 0 : custom ? 0 : layer.get(id) ?? 2);
 
-  // 己方练度：培养 / 计算基准（取高的）、逐人调整、账号里没有的用配置；找打法时礼装按设的攻击力
+  // 己方练度：培养 / 计算基准（取高的）、逐人调整、账号里没有的用配置。
   const atk = ceAtkTable(dataDir);
-  const X = benchExtra(s), bench = ceForAtk(data, atk, X.ceAtk);
+  // 指定“不带”也属于锁定。任意格有要求时，不再引入虚拟基准礼装。
+  const directEquipment = !!(s.battleCEs?.length || o.bondSettings?.battleCEs?.length) ||
+    supportFields(s).some(c => {
+      const ce = c?.ces?.[0];
+      return ce === null || Number.isInteger(ce);
+    });
+  const bench = directEquipment ? { direct: true } : ceForAtk(data, atk, benchExtra(s).ceAtk);
   const grands = new Set((account.grands ?? []).map((g) => g.svtId));
   function ownBuild(id) {
     if (owned(id)) {
@@ -140,11 +172,7 @@ export function practicalSetup(o, tables) {
   const lacking = () => (scope === 'front' && !Object.keys(supports).length
     ? Error('助战位置是“前排”，但没有能借的助战，请在“助战 · 可借助战”里选几位') : tooFew());
   if (!enough && !unsure && !o.draft) throw lacking();
-  // 编队里锁定的礼装，找打法时就用它（用户 2026-12-11：“如果锁定了就改用锁定礼装”）：
-  // 前排固定从者的格子（从者编号 → 礼装）、前排的助战格（给单独编号的助战）。锁了“不带”（null）就不带。
-  // 写法和实际编成复核的队伍一样（{ id, lv, limitBreak }），同一场战斗才认得出来、不用再打。
-  // 未指定人选时，只要所有可落位的己方格都固定了同一战斗配置，就已经知道
-  // 该用哪张礼装。不能丢掉它的开局充能、活动增伤等。不可把某一格的锁扩给全队。
+  // 读本先按可落位的真实单格采样。混合锁的样本只用于选分工，不能当作三人的实装。
   const pickCe = (cell) => {
     const x = cell?.ces?.[0];
     if (x === null) return null;
@@ -157,18 +185,29 @@ export function practicalSetup(o, tables) {
     if (c?.kind === 'own' && c.id != null) ownCe.set(c.id, pickCe(c));
     else if (c?.kind !== 'support') freeCe.push(pickCe(c));
   }
-  const firstCe = freeCe[0];
-  const sharedCe = firstCe !== undefined && freeCe.every(x =>
-    x === firstCe || (x && firstCe && x.id === firstCe.id && x.lv === firstCe.lv && x.limitBreak === firstCe.limitBreak))
-    ? firstCe : undefined;
+  if (directEquipment && !freeCe.length && !pins) {
+    for (const {cells} of supportMoves(s.cells,friend,scope,true)) {
+      const c = cells.slice(0,3).find(v=>v?.kind==='ownAny');
+      if (c) freeCe.push(pickCe(c));
+    }
+  }
+  const priority = ce => ce ? (ce.limitBreak ? 1e5 : 0) + (atk(ce.id,ce.lv)??0) : -1;
+  freeCe.sort((a,b)=>priority(b)-priority(a));
   const supportCe = scope === 'back' ? undefined : pickCe(friend);
-  const withCe = (b, ce) => (ce === undefined ? { ...b, ...(bench.ce && { ce: bench.ce }) } : ce ? { ...b, ce } : { ...b });
-  // 找打法时用的从者：自己的按基准，单独编号的助战按助战练度；没锁礼装的带按攻击力挑的那张礼装
-  const searchBuild = (token, crit = false) => {
+  const withCe = (build, ce) => {
+    const { ce:drop, ...b }=build;
+    const chosen = ce === undefined ? bench.ce : ce;
+    return chosen ? { ...b, ce:chosen } : b;
+  };
+  const searchBuild = (token, crit = false, seat = 0) => {
     const shape=shapes.get(token);
     if (!shape) throw Error('没有可用的战斗外观，请检查再临与灵衣设置。');
     if (!shape.mine) { const { ce, ceLv, ceMlb, ...b } = shape.friend; return withCe(b, supportCe); }
-    return withCe(crit ? critOf(shape.mine) : shape.mine, ownCe.has(shape.id) ? ownCe.get(shape.id) : sharedCe);
+    return withCe(crit ? critOf(shape.mine) : shape.mine, ownCe.has(shape.id) ? ownCe.get(shape.id) : freeCe[seat]);
+  };
+  const samplePair = (a,h) => {
+    const first=shapes.get(a);
+    return [searchBuild(a),searchBuild(h,false,first.mine&&!ownCe.has(first.id)?1:0)];
   };
 
   // 参考前排可以用账号里未参加本轮试伤的从者。只为这三人另算可用形态，
@@ -194,7 +233,7 @@ export function practicalSetup(o, tables) {
   const simulatedFront=ids.filter(id=>!owned(id));
   const bondSettings=simulatedFront.length?{...o.bondSettings,simulatedFront}:o.bondSettings;
   return { svt, q, pins, bondSettings, speed, stopAfter, boardSize, opts, ids, tierOf, atk, bench, supports, entities, scope, enough, lacking,
-    searchBuild, referenceRoster, ownBuild, supportBuild, borrowable, codes, refineCodes, shapes, costOfSkill };
+    searchBuild, samplePair, directEquipment, referenceRoster, ownBuild, supportBuild, borrowable, codes, refineCodes, shapes, costOfSkill };
 }
 
 /**
@@ -291,7 +330,7 @@ export async function runPractical(o, prepared=null) {
   const stopped = () => signal?.aborted === true;
   const stopResult = (plans = []) => ({ report: { board: [], backup: [], boardSize, ...(reference && { reference }) },
     stats: { tried: 0, found: 0, pruned: 0, stoppedBy: 'user' }, slow: [], plans, timing: stamps, seconds: elapsed(),
-    bench: { ce: bench.ce, atk: bench.atk }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
+    bench: { ...bench }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
     engines: engines.filter((e) => !e.retired).length, enginesAtStart: startCount, engineChanges: changes, engineNote: o.engineNote ?? null });
   // 参考打法只更换三个前排和它们的礼装。账号、参与范围、关卡和配队设置一律取开算时的快照。
   // 直接走羁绊计算，不等引擎空闲。若还在试伤，先发出参考编成，稍后建榜时沿用新下限。
@@ -390,7 +429,7 @@ export async function runPractical(o, prepared=null) {
     !(pins && isSupportEntity(person(a)) && isSupportEntity(person(h)))).map((h) => [a, h]));
   const pairs = {};
   await each(pairList, async (e, [a, h]) => {
-    const r = await askProbe(e,{ mode: 'probePair', npOnly: true, quest, team: [searchBuild(a), searchBuild(h)], mysticCode: null, options: opts });
+    const r = await askProbe(e,{ mode: 'probePair', npOnly: true, quest, team: st.samplePair(a,h), mysticCode: null, options: opts });
     if (r.ok && !r.probeErrors) pairs[a + '/' + h] = { damage: r.pair.damage };
   });
   if (stopped()) return stopResult();
@@ -418,10 +457,11 @@ export async function runPractical(o, prepared=null) {
     const settings = activityOnly && o.activityCells ? {...bondSettings,cells:o.activityCells} : bondSettings;
     const required=activityOnly?settings.cells?.slice(0,3).map(c=>c?.id).filter(Boolean):null;
     // 只有用户锁死的前排身份可以在生成前过滤。助战单独编号时仍按真实从者匹配。
+    const scopeAllows = pins || activityOnly ? null : allowedSeats(settings,scope,shapes);
     const allowTrio=pins ? t=>matchesFixedTrio(t.map(shapes.owner),pins)&&shapes.allowed(t,scope) :
       required?.length ?
       t=>required.every(id=>t.some(token=>shapes.identity(token)===id))&&shapes.allowed(t,scope) :
-      t=>shapes.allowed(t,scope);
+      t=>shapes.allowed(t,scope)&&(!scopeAllows||scopeAllows(t));
     const bond = bondRace({ balance:preference?{...preference,stats:preference.stats??{}}:null, data, account, quest, options: opts, settings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,
       backgroundWidth: pool.n + 2, build: (id) => searchBuild(id), atk, warn: log, floor: reference?.score ?? null, manualBest:activityOnly?null:o.manualBest,
       onBackup:()=>{backupsDirty=true;if(!sentBackup)sendBoard();},
@@ -439,14 +479,14 @@ export async function runPractical(o, prepared=null) {
       tierOf: token=>tierOf(shapes.owner(token)), maxTier: Infinity, planAllowed: (i) => plans[i]?.on !== false,
       // 外观可参与读本，但同一人不能同时占两个位置。送到羁绊计算前还原原始编号和身份。
       pins, scope, owner:shapes.owner, formChoice:shapes.choice,
-      costOfSkill:st.costOfSkill,
+      costOfSkill:st.costOfSkill, directEquipment:st.directEquipment,
       allowTrio,
     }, engines, quest, options: opts, build: (id) => searchBuild(id), bond, warn: log, signal, pause,
       seconds: { valueOf: () => Math.max(0, (o.seconds ?? 3600) - elapsed()) }, retryBounds: true, onActivity:o.onActivity, stopAfter:activityOnly?0:stopAfter, progressSeconds: o.progressSeconds ?? 60, hooks,
       onProgress: (x) => {if(backupsDirty)sendBoard();onProgress({ ...x, uppers: pool.count(), seconds: elapsed(), engines: engines.filter((e) => !e.retired).length, free: o.memory?.free?.() });}, onRoute, onReady: () => mark('组队算账完毕') });
     // slow：每个试过的三人组用了多少引擎时间（[秒, 三人, 安排数, 找到打法]），排查慢在哪类组上用
     return { report: report(), stats: { ...out.stats, pruned: bond.stats.skipped, uppers: pool.count(), ...(reused&&{reusedProbes:reused}) }, slow: out.slow, plans, timing: stamps, seconds: elapsed(),
-      bench: { ce: bench.ce, atk: bench.atk }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
+      bench: { ...bench }, codes: codes.map((c) => c.id), supports: Object.keys(supports).map((k) => realOf(+k)),
       engines: engines.filter((e) => !e.retired).length, enginesAtStart: startCount, engineChanges: changes, engineNote: o.engineNote ?? null };
   } finally { pool.close(); }
   }

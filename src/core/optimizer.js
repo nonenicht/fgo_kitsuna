@@ -1,3 +1,4 @@
+import {supportInputs} from './support.js';
 // 羁绊配队优化器（SPEC 第 7 节）。纯函数，可以在 Web Worker 和 Node 测试里跑。
 //
 // 输入 inp：
@@ -43,8 +44,8 @@ const SCORE_SCALE = 1e7;
 
 export function optimize(inp, opts = {}) {
   const t0 = Date.now();
-  const P = prepare(inp);
-  if (P.error) return { results: [], error: P.error, stats: { ms: Date.now() - t0 } };
+  const starts = supportInputs(inp).map(prepare);
+  if (starts.every(p=>p.error)) return { results: [], error: starts[0].error, stats: { ms: Date.now() - t0 } };
   const top = new TopN(inp.topN ?? 5);
   const stats = { ceConfigs: 0, leaves: 0, prunedCe: 0 };
   const deadline = opts.timeLimitMs ? t0 + opts.timeLimitMs : Infinity;
@@ -53,8 +54,8 @@ export function optimize(inp, opts = {}) {
   // 一骑在同一分支只出现一次。不同费用的形态共用排行榜、剪枝阈值和总时限。
   function visit(ctx, depth) {
     if (timedOut) return;
-    if (depth < P.costChoices.length) {
-      const [id, versions] = P.costChoices[depth];
+    if (depth < ctx.costChoices.length) {
+      const [id, versions] = ctx.costChoices[depth];
       for (const version of versions) visit({ ...ctx, svt: { ...ctx.svt, [id]: version } }, depth+1);
       return;
     }
@@ -69,8 +70,8 @@ export function optimize(inp, opts = {}) {
       });
     }
   }
-  visit(P, 0);
-  const results = top.list().map((r) => materialize(r.ctx, inp, r));
+  for(const p of starts)if(!p.error)visit(p,0);
+  const results = top.list().map((r) => materialize(r.ctx, r.ctx.inp, r));
   return { results, stats: { ...stats, ms: Date.now() - t0, timedOut } };
 }
 
@@ -78,8 +79,8 @@ export function optimize(inp, opts = {}) {
 // 每个待查分支都有一个可靠上界。只有不低于所有待查上界的分数，才可对外显示。
 // 同分取第一名次，未处理的并列不会改变这个名次。
 export function rankBondScores(inp, {timeLimitMs=10000, onFirst, onProgress, now=()=>performance.now()}={}) {
-  const begin=now(), P=prepare(inp);
-  if (P.error) return {scores:[],error:P.error};
+  const begin=now(), starts=supportInputs(inp).map(prepare);
+  if (starts.every(p=>p.error)) return {scores:[],error:starts[0].error};
   const n=Math.max(1,Math.min(1000,Math.trunc(inp.topN)||1000));
   const top=new TopN(n,!inp.showExamples);
   const queue=new Heap(node=>node.ub);
@@ -94,8 +95,8 @@ export function rankBondScores(inp, {timeLimitMs=10000, onFirst, onProgress, now
   }
   // 所有助战位置和不同费用的形态先入队，再开始认定名次。
   function visit(ctx,depth) {
-    if (depth<P.costChoices.length) {
-      const [id,versions]=P.costChoices[depth];
+    if (depth<ctx.costChoices.length) {
+      const [id,versions]=ctx.costChoices[depth];
       for (const v of versions) visit({...ctx,svt:{...ctx.svt,[id]:v}},depth+1);
       return;
     }
@@ -106,7 +107,7 @@ export function rankBondScores(inp, {timeLimitMs=10000, onFirst, onProgress, now
       if (search) enqueue({P:ctx,sup,supPick,ctx:search},st,[],0,0,0,Infinity);
     });
   }
-  visit(P,0);
+  for(const p of starts)if(!p.error)visit(p,0);
   let firstMs=null, nextReport=0, sent=0;
   while (queue.size) {
     const ub=queue.peek().ub;
@@ -149,7 +150,7 @@ export function rankBondScores(inp, {timeLimitMs=10000, onFirst, onProgress, now
   const pending=queue.peek()?.ub??-Infinity;
   const scores=top.items.filter(x=>x.score>=pending).map(x=>x.score);
   const ms=now()-begin;
-  const examples=inp.showExamples?top.items.slice(0,Math.min(scores.length,inp.showExamples)).map(x=>materialize(x.data.ctx,inp,x.data)):null;
+  const examples=inp.showExamples?top.items.slice(0,Math.min(scores.length,inp.showExamples)).map(x=>materialize(x.data.ctx,x.data.ctx.inp,x.data)):null;
   return {scores,...(examples?{examples}:{}),stats:{...stats,ms,firstMs:firstMs??(scores.length?ms:null),
     timedOut:queue.size>0&&scores.length<n}};
 }

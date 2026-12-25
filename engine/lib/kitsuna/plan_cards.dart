@@ -110,15 +110,7 @@ Iterable<List<int>> _patterns(List<int> np) sync* {
   }
 }
 
-// 看牌挑卡最多列六条「从者、颜色」规则。两张以上普通卡时，只看各规则
-// 的头两张。在九种标记的自然牌库里，这六对不可能覆盖每种五张手牌。
-// 九个顶点，异色或异人的一对连一条无向边。同标记的两张不能命中五张
-// 不同标记的手牌。若至多五条边，删四点便可去掉全部边（五条边必有共端点）。
-// 六条边时，有三度以上的点，或有两个不相邻的二度点，删它们再逐边删一点
-// 也最多删四点。剩下五点都能各取一张。唯一例外是三角形加三条独立的边，
-// 此时六条规则全用完。每个分量各取一点，其中一种有复数实体的标记取两张。
-// 这个结论只针对逐对列举。若能用“某一格避开几张、另一格任选”概括，
-// 一条规则可代表许多对，不能用一对失败排除这种规则。
+// 单宝具加两张自然牌使用独立的五张手牌覆盖判断。其他旧模板沿用短列表上限。
 const _pickLimit = 6;
 
 class _Outcome {
@@ -169,14 +161,14 @@ Future<_Hit> _checkCards(
   final info = <String, dynamic>{'stars': stars, 'crit': all};
   final details = plan['manualDetails'] == true;
   final anyOnly = fixed?['anyOnly'] == true;
-  // Keep forced-hand play and detailed diagnostic traversal in their original order.
+  // 强制出卡和详细诊断保留原先的遍历顺序。
   final ordinary = forced == null && !details;
   bool uncertainState() => b.unsupportedBattleFunction != null ||
       b.unobservedDecision || b.allyDeparted;
   var unsafePair = np.length == 2 && uncertainState();
   String label(int g) =>
       '${groups[g].first ~/ 5}/${types[groups[g].first]}';
-  // Identical to the pick buckets below. Only the immutable card identities are shared.
+  // 和下方挑卡分组使用同一标记。只共用不变的实体卡身份。
   Map<String, Set<int>> labels() {
     final out = <String, Set<int>>{};
     for (int k = 0; k < groups.length; k++) {
@@ -185,13 +177,32 @@ Future<_Hit> _checkCards(
     return out;
   }
   late final byLabel = labels();
-  final simplePairsImpossible = ordinary && fixed != null &&
+  final simplePairsImpossible = ordinary && fixed != null && np.isEmpty &&
       plan['interactiveProof'] == true && _pickLimit <= 6 &&
-      np.length <= 1 && ids.length == 15 && byLabel.length == 9 &&
+      ids.length == 15 && byLabel.length == 9 &&
       byLabel.values.any((cards) => cards.length > 1);
   final naturalPair = forced == null && !anyOnly && np.length == 1 &&
       ids.length >= 5 && !explicit;
-  final onlyUniversal = anyOnly || (simplePairsImpossible && !naturalPair);
+  final onlyUniversal = anyOnly || simplePairsImpossible;
+  final failedPairs = <int,({int hp, String left})>{};
+  void explainHand(int? mask) {
+    if (!details || !naturalPair) return;
+    if (mask == null) {
+      info['failureDetail'] = '有可清场的出法，但尚未找到每手都能按从者和颜色选择、且后续状态一致的方案。';
+      return;
+    }
+    final cards = <String>[];
+    for (final i in ids) {
+      if ((mask & (1 << i)) == 0) continue;
+      final color = switch(types[i]) { 1 => '蓝', 2 => '红', 3 => '绿', _ => '普通' };
+      cards.add('前排 ${i ~/ 5 + 1} 的${color}卡');
+    }
+    final examples = failedPairs.entries.where((e) => (mask & e.key) == e.key)
+        .map((e) => e.value).toList()..sort((a,b) => a.hp.compareTo(b.hp));
+    info['failureDetail'] = '有一手五张牌没有能保证通过的选法（${cards.join('、')}）。'
+        + (examples.isEmpty ? '' : '这手牌中已试出的最小剩余总血量对应的结果为${examples.first.left}。');
+    info['uncoveredHand'] = [for (final i in ids) if ((mask & (1 << i)) != 0) i];
+  }
   String survivors() => [
     for (final e in b.nonnullEnemies)
       if (e.hp > 0) '敌 ${e.fieldIndex + 1} 号（${e.lBattleName}）剩 ${e.hp} HP',
@@ -231,7 +242,14 @@ Future<_Hit> _checkCards(
         }
         if (np.length == 2 && uncertainState()) unsafePair = true;
         if (!_safeClear(b, w)) {
-          if (details && chain.length == 3 && b.waveCount == w + 1 &&
+          if (details && naturalPair && chain.length == 3 && b.waveCount == w + 1 && !b.clearedBeforeEnemyTurn) {
+            final key = chain.where((i) => i >= 0).fold<int>(0, (m,i) => m | (1 << i));
+            final left = b.nonnullEnemies.fold<int>(0, (s,e) => s + max(0, e.hp));
+            if (left > 0 && (failedPairs[key] == null || left < failedPairs[key]!.hp)) {
+              failedPairs[key] = (hp:left, left:survivors());
+            }
+          }
+          if (!naturalPair && details && chain.length == 3 && b.waveCount == w + 1 &&
               !b.clearedBeforeEnemyTurn && info['failureDetail'] == null) {
             final left = survivors();
             if (left.isNotEmpty) {
@@ -292,6 +310,7 @@ Future<_Hit> _checkCards(
   ]) {
     final first = results.first;
     info.remove('failureDetail');
+    info.remove('uncoveredHand');
     return _Hit(
       level,
       [
@@ -425,17 +444,20 @@ Future<_Hit> _checkCards(
       if(exhausted())return miss();
       // 每类保留实体数量。先试同人连打，整手没有可用出法即可放弃此排列。
       final records = <({List<int> picks, _Outcome? hit})>[];
-      // Both are scoped to this (shape, target), never transferable to another one.
+      // 失败记录只用于当前出牌位置和选敌。
       Set<int>? badCards;
-      List<Set<int>>? excluded;
+      if (details && naturalPair) failedPairs.clear();
       bool rejected = false;
       int? owner;
+      final testedCross=<int>{};
       Future<void> fill(List<int> chain, List<int> picks) async {
         if(exhausted() || rejected)return;
         if (chain.length == 3) {
           if (owner == null &&
               picks.map((i) => groups[i].first ~/ 5).toSet().length == 1)
             return;
+          if (testedCross.isNotEmpty && picks.length == 2 &&
+              testedCross.contains(picks.first * groups.length + picks.last)) return;
           final hit = await test(target, chain);
           records.add((picks: picks, hit: hit));
           if (exhausted()) return;
@@ -443,17 +465,10 @@ Future<_Hit> _checkCards(
             // 允许回收下限不同，跨面状态必须相同。
             rejected = hit == null ||
                 (ordinary && hit.state != records.first.hit?.state);
-          } else if (simplePairsImpossible && naturalPair && hit == null) {
-            // 两个位置各自已有五张不能随便配对的牌，则两个方向都不能用单格规则。
-            final blocked = excluded ??= [<int>{}, <int>{}];
-            for (int j = 0; j < 2; j++) {
-              blocked[j].addAll(byLabel[label(picks[j])]!);
-            }
-            rejected = blocked.every((cards) => cards.length >= 5);
           } else if (ordinary && np.length == 2 && picks.length == 1 &&
               hit == null && !unsafePair) {
-            // One face slot. A failed mark disqualifies its whole owner/color bucket.
-            // Five distinct disqualified cards form a possible hand with no accepted pick.
+            // 只有一个普通卡位。同人同色中有一张失败就不能承诺该标记。
+            // 已经排除五张不同的牌时，就存在一手无牌可选。
             final bad = badCards ??= <int>{};
             bad.addAll(byLabel[label(picks.single)]!);
             rejected = bad.length >= 5;
@@ -481,13 +496,81 @@ Future<_Hit> _checkCards(
         final start = records.length;
         await fill([], []);
         if (exhausted()) return miss();
-        if (rejected || records.skip(start).every((x) => x.hit == null)) {
+        final hand = ids.where((i) => i ~/ 5 == k);
+        if (rejected || ((!naturalPair || hand.length >= 5) && records.skip(start).every((x) => x.hit == null))) {
+          if (!rejected && details && naturalPair) {
+            explainHand(hand.take(5).fold<int>(0, (mask,i) => mask | (1 << i)));
+          }
           impossible = true;
           break;
         }
       }
       if (impossible) continue;
       owner = null;
+      // 已经有一种顺序不通过时，不能承诺“任意卡”，但仍能主动挑两张。
+      // 各人的五张牌已经分别核过。只补当前仍未覆盖的一手所缺的跨人组合。
+      // 任何一步未能证明时，沿用完整检查。相同实体组合不重复试打。
+      if (naturalPair && records.any((r)=>r.hit == null)) {
+        final cross = <String,List<int>>{};
+        for (int k=0;k<groups.length;k++) {
+          (cross[label(k)]??=[]).add(k);
+        }
+        final states = records.where((r)=>r.hit!=null).map((r)=>r.hit!.state).toSet();
+        for(final state in states) {
+          final cover=PairCover(ids);
+          final rules=<List<String>>[], accepted=<_Outcome>[];
+          final seen=<String>{};
+          void allow(String first,String second,List<_Outcome?> hits) {
+            seen.add('$first,$second');
+            if (hits.isEmpty || hits.any((h)=>h?.state!=state)) return;
+            if (!cover.link(byLabel[first]!,byLabel[second]!)) return;
+            rules.add([first,second]);
+            accepted.addAll(hits.cast<_Outcome>());
+          }
+          final checked=<String,List<_Outcome?>>{};
+          for(final r in records) {
+            (checked[r.picks.map(label).join(',')]??=[]).add(r.hit);
+          }
+          for(final entry in checked.entries) {
+            final pair=entry.key.split(',');
+            allow(pair.first,pair.last,entry.value);
+          }
+          while(!exhausted()) {
+            final mask=cover.uncovered();
+            if(mask==null && accepted.isNotEmpty) {
+              final result=pass('pick',target,accepted,shape);
+              result.info['pickRule']={'pairs':rules};
+              return result;
+            }
+            if(mask==null)break;
+            final hand=byLabel.keys.where((key)=>
+                byLabel[key]!.any((i)=>(mask & (1<<i))!=0)).toList();
+            bool added=false;
+            tryPair: for(final first in hand) {
+              for(final second in hand) {
+                if(first[0]==second[0] || seen.contains('$first,$second'))continue;
+                final hits=<_Outcome?>[];
+                for(final i in cross[first]!) {
+                  for(final j in cross[second]!) {
+                    if(exhausted())return miss();
+                    final picks=[i,j];
+                    var at=0;
+                    final chain=[for(final n in shape) n<0?n:groups[picks[at++]].first];
+                    final hit=await test(target,chain);
+                    testedCross.add(i*groups.length+j);
+                    records.add((picks:picks,hit:hit));
+                    hits.add(hit);
+                  }
+                }
+                allow(first,second,hits);
+                added=true;
+                break tryPair;
+              }
+            }
+            if(!added)break;
+          }
+        }
+      }
       await fill([], []);
       if(exhausted())return miss();
       if (rejected || records.isEmpty) continue;
@@ -575,7 +658,39 @@ Future<_Hit> _checkCards(
             return hit;
           }
         }
-        if (simplePairsImpossible) continue;
+        // 单格任选规则只是一种简写。写不下时，检查可操作的有序组合。
+        // 同人同色的不同刻印、伤害强化和可能暴击必须全能打过，才承诺该组合。
+        final pairs = <String, List<_Outcome?>>{};
+        for (final r in records) {
+          (pairs[r.picks.map(label).join(',')] ??= []).add(r.hit);
+        }
+        for (final state in good.map((x) => x.hit!.state).toSet()) {
+          final cover = PairCover(ids);
+          final rules = <List<String>>[];
+          final accepted = <_Outcome>[];
+          for (final entry in pairs.entries) {
+            if (entry.value.any((x) => x?.state != state)) continue;
+            final pair = entry.key.split(',');
+            final a = byLabel[pair.first]!, z = byLabel[pair.last]!;
+            // 反向已经覆盖时保留先核实的方向，避免展示相同的两种走法。
+            if (!cover.link(a,z)) continue;
+            rules.add(pair);
+            accepted.addAll(entry.value.cast<_Outcome>());
+          }
+          if (accepted.isEmpty || cover.uncovered() != null) continue;
+          final hit = pass('pick',target,accepted,shape);
+          hit.info['pickRule'] = {'pairs':rules};
+          return hit;
+        }
+        if (details) {
+          // 只有连全部成功实体配对的并集都覆盖不了，才报告具体的一手反例。
+          final cover = PairCover(ids);
+          for (final r in good) {
+            cover.link(groups[r.picks.first], groups[r.picks.last]);
+          }
+          explainHand(cover.uncovered());
+        }
+        continue;
       }
       // 只接受用户能按站位和颜色识别的出法。同色不同刻印必须全部通过。
       final buckets = <String, List<int>>{};

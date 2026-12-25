@@ -3,6 +3,19 @@ import { evaluateLayout } from '../src/core/bond.js';
 
 export function bruteForce(inp) {
   const cells0 = inp.cells;
+  // 独立枚举让位者，不能用求解器自己的站位推导当作对拍答案。
+  if(inp.supportPick && !inp.noMove && !cells0.some(c=>c?.kind==='support') && cells0.some(c=>c?.kind==='ownAny')){
+    let result=bruteForce({...inp,noMove:true});
+    for(let i=0;i<6;i++)if(cells0[i]?.kind==='ownAny'){
+      for(let j=0;j<6;j++)if(!cells0[j]&&(j<3)!==(i<3)){
+        const cells=cells0.slice();cells[j]=cells[i];cells[i]={...inp.supportPick,kind:'support'};
+        const next=bruteForce({...inp,cells,noMove:true});
+        const count=next.count+result.count;
+        result={...(next.best>result.best?next:result),count};
+      }
+    }
+    return result;
+  }
   const empties = [];
   cells0.forEach((c, i) => { if (!c) empties.push(i); });
   // 程序选从者、礼装指定的格子：只能由己方成员站，站的人普通礼装位就是指定的礼装

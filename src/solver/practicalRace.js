@@ -8,6 +8,24 @@ import {chargeHint} from './chargeHint.js';
 import {lockRoutes} from './lockRoutes.js';
 import {firstRelay,supportOpening} from './supportOpenings.js';
 
+// 候选分工用生成时的编号，实际出击按六格编号。敌方目标、技能编号和面数不变。
+export function matchOrder(job,ids,order) {
+  const positions=ids.map(id=>order.indexOf(id));
+  if(positions.every((j,i)=>i===j))return job;
+  const pos=i=>i==null||i<0?i:positions[i];
+  const p={...job.p,waves:job.p.waves.map(w=>({...w,np:w.np.map(pos)}))};
+  if(p.spend)p.spend=order.map(id=>p.spend[ids.indexOf(id)]);
+  if(!job.fixedTurns)return {...job,p};
+  const moved=new Map();
+  function move(m){
+    if(!moved.has(m))moved.set(m,{...m,...(m.svt!=null&&{svt:pos(m.svt)}),...(m.target!=null&&{target:pos(m.target)})});
+    return moved.get(m);
+  }
+  const fixedTurns=job.fixedTurns.map(t=>({...t,skills:t.skills.map(move),
+    pattern:t.pattern.map(n=>n<0?-1-pos(-1-n):n)}));
+  return {...job,p,fixedTurns,reserve:job.reserve?.map(list=>list?.map(move))};
+}
+
 // 辅助宝具能改变后续宝具时，在前一面留出一格先放变身宝具。
 // 不假定上一面一定有余量或充能；完整的动作序列仍由引擎逐面执行。
 export function openingScripts(script, party) {
@@ -199,7 +217,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     if(why==='bound')bond.stats.skipped++;
     if(why==='time'){if(g.started)stats.cut++;else stats.untouched=(stats.untouched??0)+1}
     if(!g.hit&&why==='exhausted')stats.none++;
-    if(g.hit&&why!=='verified')stats.unconfirmed++;
+    if(g.hit&&!g.realWin&&why!=='verified')stats.unconfirmed++;
   }
   // 有榜线后先给将派发的三人组算羁绊，同时预取排在前面的组。首解前不占用算力。
   const feeding=new Set(),running=new Set(),FEED=bond.background??0;
@@ -262,6 +280,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     if(sched?.postpone(g))return;
     let job;
     if(g.retry){job=g.retry;g.retry=null}
+    else if(g.nextReal){job=g.nextReal;g.nextReal=null}
     else if(g.deep)job=g.rescues.shift();
     else job=g.iter.next().value;
     if(!job){
@@ -269,9 +288,38 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       return finish(g,'exhausted');
     }
     if(!g.started){stats.tried++;g.started=true;sched?.start()}
-    const {x,p,m}=job,mc=m?{id:m.id,level:m.level??10}:null,team=tokens.map(id=>build(id));
-    const keys=p.waves.map((_,i)=>JSON.stringify([mc,p.waves.slice(0,i+1)]));
-    const sig=JSON.stringify([mc,p.waves]); // hints 关闭，spend 与 mcSpend 不参与战斗
+    const baseline=tokens.map(id=>build(id));
+    let entry=null;
+    if(rules.directEquipment&&bond.searchTeams){
+      const variants=bond.searchTeams(ids,g.shape,baseline,job.p,job.extra);
+      if(variants){
+        if((!job.extra&&!variants.length)||bond.beaten(ids,g.shape))return finish(g,g.hit?'verified':'bound');
+        if(job.equipment){
+          entry=variants.find(row=>row.key===job.equipment);
+          if(!entry)return;
+        }else{
+          entry=variants.find(row=>!job.attempted?.includes(row.key));
+          // 每次派发只算一个有区别的穿法。额外候选等常规实装试过后再按需取一份。
+          const attempted=entry?[...(job.attempted??[]),entry.key]:job.attempted;
+          if(entry&&variants.some(v=>!attempted.includes(v.key)))g.nextReal={...job,attempted};
+          else if(bond.extraEquipment){
+            const choices=job.choices??bond.extraEquipment(ids,g.shape);
+            const extra=choices?.next().value;
+            if(extra)g.nextReal={...job,extra,choices,attempted:null};
+          }
+          if(!entry)return;
+          job={...job,equipment:entry.key};
+        }
+      }
+    }
+    const original=job,actual=entry?.order??ids;
+    const activeTokens=entry?actual.map(id=>tokens[ids.indexOf(id)]):tokens;
+    const activeShape=entry&&g.shape?actual.map(id=>g.shape[ids.indexOf(id)]):g.shape;
+    job=matchOrder(job,ids,actual);
+    const {x,p,m}=job,mc=m?{id:m.id,level:m.level??10}:null,team=entry?.team??baseline;
+    const key=waves=>JSON.stringify([mc,waves,entry?.key]);
+    const keys=p.waves.map((_,i)=>key(p.waves.slice(0,i+1)));
+    const sig=key(p.waves);
     if(!job.original&&!g.deep&&g.seen.has(sig)){stats.same++;return}
     g.seen.add(sig);
     const base={quest,options,team,mysticCode:mc};
@@ -281,12 +329,21 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       if(onActivity){
         // 同一条试算路线生成可用的己方、助战和外观。实际礼装由活动排程给出，
         // 此处不跑普通榜核验，不把试算命中当作实战通过，也不参与普通榜剪枝。
-        const candidates=bond.activityCandidates(ids,r,mc,team,g.shape);
+        const candidates=bond.activityCandidates(actual,r,mc,team,activeShape);
         if(candidates.length&&!expired()){
           await onActivity(candidates);
           stats.proposed=(stats.proposed??0)+1;
         }
         finish(g,candidates.length?'activity':'unavailable');
+        return true;
+      }
+      if(entry){
+        const proof=await bond.acceptReal(ids,g.shape,entry,mc,r,ask,expired);
+        if(!proof)return false;
+        // 同一组若仍可提分，结束时也不能把已经入榜的打法计作未核验。
+        g.realWin=true;
+        record(proof);
+        if(bond.won(ids,g.shape))finish(g,'verified');
         return true;
       }
       function defer(task){
@@ -302,12 +359,12 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       // 只有本任务的实际证明才能与这里的礼装、技能分工配对。后续提分由 onWin 更新榜单。
       function record(route){
         if(g.hit)return;
-        g.hit=true;sched?.win(tokens,p.waves);
+        g.hit=true;sched?.win(tokens,original.p.waves);
         stats.found++;
         x.run={ok:true,level:route.level,mc,invest:r.invest,at:g.entries.indexOf(x)+1,
           of:g.entries.length,sec:(g.ms+now()-g.since)/1000,turns:route.turns};
         teams.push(g.shape?{...x,ids,formChoice:g.shape}:x);
-        onRoute({ids,...(g.shape&&{formChoice:g.shape}),mc,turns:route.turns,waves:route.waves,level:route.level,coverageModel:'cards-v2'});
+        onRoute({ids:actual,...(activeShape&&{formChoice:activeShape}),mc,turns:route.turns,waves:route.waves,level:route.level,coverageModel:'cards-v2'});
         if(stopAfter&&bond.count()>=stopAfter&&!aborted){stats.stoppedBy='count';aborted=true;wake();}
       }
       function after(ranked){
@@ -352,18 +409,18 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
         }
         turns=turns.map((t,k)=>k===prior?{...t,pattern:[0,t.pattern[0],0]}:t);
       }
-      return finish(g,'forecast');
+      return g.nextReal?undefined:finish(g,'forecast');
     }
     const scout=!job.original&&!g.deep&&!g.quick;
     let hint=null;
     if(scout){g.quick=true;stats.quick++}
     if(!job.original&&!g.deep){
-      try{hint=chargeHint(tokens.map(id=>profiles.get(id)),p.waves,m)}catch(err){warn(err.message)}
+      try{hint=chargeHint(activeTokens.map(id=>profiles.get(id)),p.waves,m)}catch(err){warn(err.message)}
     }
     if(bond.beaten(ids,g.shape))return finish(g,'bound');
     // 估算遗漏多开等联动时仍能补搜。关闭补搜时保留被延后的安排。
     function deferBound(){
-      if(retryBounds)g.rescues.push(job);
+      if(retryBounds)g.rescues.push(original);
       else stats.deferredBounds=(stats.deferredBounds??0)+1;
     }
     if(!g.deep&&keys.some(k=>g.known.get(k)===false)){stats.capped++;deferBound();return}
@@ -373,7 +430,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     // 运行中的参考打法可以在本次请求返回前使这组出局，不再把过线前的请求转交实际编成核验。
     if(referenceChanged&&bond.beaten(ids,g.shape))return finish(g,'bound');
     // cancelled：停止后宽限期到了被取消（engine.js 的 cancel），按“没试完”算，不算打不过，也不写警告
-    if(!q.ok){if(!q.cancelled)warn(q.error);if(scout||hint)g.retry={...job,original:true};return}
+    if(!q.ok){if(!q.cancelled)warn(q.error);if(scout||hint)g.retry={...original,original:true};return}
     const r=q.plan;
     stats.reused+=r.reused??0;stats.savedSims+=(r.savedSims??0)+(r.sharedSims??0);
     stats.runs+=r.runs??0;stats.sims+=(r.sims??0)+(r.scoutSims??0)-(r.savedSims??0)-(r.sharedSims??0);
@@ -381,8 +438,8 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     if(r.kind==='bound'){stats.bounded++;if(!g.deep)deferBound();return}
     if(await found(r))return;
     // 探路那次已经证明过的打法，重跑原顺序只会找回同一条（同样的开法、同样的证明），不再重跑
-    if(r.scouted&&!(scout&&verified(r))){g.retry={...job,original:true};return}
-    if(!g.deep&&(r.budget||r.kind==='np'))g.rescues.push(job);
+    if(r.scouted&&!(scout&&verified(r))){g.retry={...original,original:true};return}
+    if(!g.deep&&(r.budget||r.kind==='np'))g.rescues.push(original);
   }
   async function consume(e){
     // 复核和补搜也走同一个入口。在途请求照常完成，暂停期间保留返回值，恢复后才提交下一步。

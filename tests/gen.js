@@ -108,6 +108,8 @@ export function randomInstance(seed) {
     inp.supportPick = { kind: 'support', ces, ...(r() < 0.5 && {id: 88001}) };
     if (Number.isInteger(ces[0]) && r() < 0.5) inp.supPinnedEffects = {0: pick(effPool)()};
   }
+  if(inp.supportPick && cells.some(c=>c?.kind==='ownAny') && r()<.45)
+    inp.supportRow=pick(['front','back']);
   return inp;
 }
 

@@ -66,3 +66,36 @@ export function setSupportCE(cell, slot, id) {
   ces[slot] = id;
   return { ces, ceStats };
 }
+
+// 未固定助战格时，指定的己方礼装属于一个己方名额。助战可以让这个名额
+// 连同礼装副本、突破和等级移到空格，不能覆盖锁到具体人的格子或关卡 NPC。
+// 原布局继续由调用方处理，新增布局明确标出助战，不能再移动第二次。
+export function supportMoves(cells, friend, row = '', crossOnly = false) {
+  const moves=[];
+  if (!friend || !cells?.length || cells.some(isSupport)) return moves;
+  const openings=[];
+  for (let i=0; i<cells.length; i++) if(!cells[i]) openings.push(i);
+  if (!openings.length) return moves;
+  for (let at=0; at<cells.length; at++) {
+    if (cells[at]?.kind!=='ownAny' || (row && row!=='global' && row!==rowOfSlot(at)) ||
+        (friend.row && friend.row!==rowOfSlot(at))) continue;
+    const used=new Set();
+    for (const to of openings) {
+      if (crossOnly && rowOfSlot(to)===rowOfSlot(at)) continue;
+      // 搜索只需一份同行代表，手填与独立求值要能识别任意一个实际空格。
+      if (crossOnly && used.has(rowOfSlot(to))) continue;
+      used.add(rowOfSlot(to));
+      const next=cells.slice();
+      next[to]=cells[at];
+      next[at]={ces:['auto',null],...friend,kind:'support'};
+      moves.push({at,to,cells:next});
+    }
+  }
+  return moves;
+}
+
+export function supportInputs(inp){
+  if(!inp.supportPick || inp.cells.some(isSupport))return [inp];
+  return [inp,...supportMoves(inp.cells,inp.supportPick,inp.supportRow,true)
+    .map(({cells})=>({...inp,cells}))];
+}

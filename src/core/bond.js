@@ -1,3 +1,4 @@
+import {supportMoves} from './support.js';
 // 羁绊结算（SPEC 第 4 节）。全部用整数运算，百分比单位是千分之一（200 = 20%）。
 //
 //   单骑羁绊 = ( ⌊ ⌊ 基础羁绊 × (1 + 位置加成) ⌋ × (1 + Σ百分比加成) ⌋ + Σ固定值 ) × 茶壶倍率
@@ -70,7 +71,11 @@ export function evaluateLayout(inp, layout) {
     }
   }
   // 程序选从者、礼装指定的格子（inp.cells 里 kind 'ownAny'）：编队这一格必须是己方从者，普通礼装位是指定的礼装
-  (inp.cells ?? []).forEach((want, i) => {
+  const pos=cells.findIndex(c=>c?.kind==='support');
+  const moved=inp.cells?.[pos]?.kind==='ownAny' && supportMoves(inp.cells,inp.supportPick,inp.supportRow)
+    .find(v=>v.at===pos&&cells[v.to]?.kind==='own'&&
+      (cells[v.to].ces?.[0]??null)===(inp.cells[pos].ces?.[0]??null));
+  (moved?.cells??inp.cells??[]).forEach((want, i) => {
     if (want?.kind !== 'ownAny') return;
     const got = cells[i];
     if (got?.kind !== 'own' || (got.ces?.[0] ?? null) !== (want.ces?.[0] ?? null)) problems.push(`第 ${i + 1} 格要放己方从者并带指定礼装`);
