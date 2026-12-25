@@ -110,3 +110,13 @@ export function randomInstance(seed) {
   }
   return inp;
 }
+
+export function priorityInstance(seed){
+  const inp=randomInstance(seed),rand=rng(1017+seed*519);
+  const ids=Object.keys(inp.servants).map(Number);
+  // 独立抽取允许上前排的己方从者，后排仍可选择其余人。
+  const priorityFront=new Set(ids.filter(()=>rand()>.25));
+  if(seed%3===0)for(const id of ids)priorityFront.add(id);
+  return {...inp,priorityFront,mode:'team',topN:10,showExamples:10,
+    ownAuto:inp.ownAuto.slice(0,seed%9===1?2:1),supAuto:inp.supAuto.slice(0,1)};
+}

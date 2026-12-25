@@ -543,7 +543,7 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
         <select value={targetScope} onChange={e => update({ battleTargets: { ...s.battleTargets, [scope]: e.currentTarget.value } })}>
           {Object.entries(targets).map(([value, label]) => <option value={value}>{label}</option>)}
         </select></Field>}
-      <Field label="名次" help="单面本：证明前几名，数字越大越慢。多面本：只追第一名，这里只决定榜上留几个。可以和纯羁绊榜的长度不同。">
+      <Field label="名次" help="单面本按所选名次证明。普通三面本先找高羁绊队，再补足这里的名额。满榜后按末位分数剪枝，同分保留。达到时间上限或提前停止时只展示已核验的队伍。">
         <input type="number" min="1" step="1" value={s.battleTopN??s.topN} onChange={e=>update({battleTopN:e.currentTarget.value===''?null:+e.currentTarget.value})}/> 名
         <button class="ghost" onClick={()=>update({battleTopN:null})}>跟随纯羁绊榜</button></Field>
       <Field label="时间上限" help="到时间就停，返回已验证的方案和剩余差距。不限时可能算很久，有些名次也可能证明不了。任何时候都可以点停止，保留当前结果。">

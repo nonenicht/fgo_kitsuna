@@ -81,7 +81,7 @@ export function rankBondScores(inp, {timeLimitMs=10000, onFirst, onProgress, now
   const begin=now(), P=prepare(inp);
   if (P.error) return {scores:[],error:P.error};
   const n=Math.max(1,Math.min(1000,Math.trunc(inp.topN)||1000));
-  const top=new TopN(n,true);
+  const top=new TopN(n,!inp.showExamples);
   const queue=new Heap(node=>node.ub);
   const stats={ceConfigs:0, leaves:0, prunedCe:0};
   function enqueue(root,st,picks,i,cost,largest,parentUB) {
@@ -149,7 +149,8 @@ export function rankBondScores(inp, {timeLimitMs=10000, onFirst, onProgress, now
   const pending=queue.peek()?.ub??-Infinity;
   const scores=top.items.filter(x=>x.score>=pending).map(x=>x.score);
   const ms=now()-begin;
-  return {scores,stats:{...stats,ms,firstMs:firstMs??(scores.length?ms:null),
+  const examples=inp.showExamples?top.items.slice(0,Math.min(scores.length,inp.showExamples)).map(x=>materialize(x.data.ctx,inp,x.data)):null;
+  return {scores,...(examples?{examples}:{}),stats:{...stats,ms,firstMs:firstMs??(scores.length?ms:null),
     timedOut:queue.size>0&&scores.length<n}};
 }
 
@@ -306,8 +307,9 @@ function prepareAtoms(P) {
   const atoms = new Map();
   for (const id of P.allPool) {
     const s = P.svt[id];
-    const key = [s.cost, s.b15, s.eventParty, s.forms.map((f) => f.mask + ':' + f.eventSelf).sort().join(',')].join('|');
-    if (!atoms.has(key)) atoms.set(key, { cost: s.cost, b15: s.b15, eventParty: s.eventParty, forms: s.forms, ids: [] });
+    const eligible=P.inp.priorityFront?.has(id);
+    const key = (eligible==null?"":Number(eligible)+"|") + [s.cost, s.b15, s.eventParty, s.forms.map((f) => f.mask + ':' + f.eventSelf).sort().join(',')].join('|');
+    if (!atoms.has(key)) atoms.set(key, {eligible,cost: s.cost, b15: s.b15, eventParty: s.eventParty, forms: s.forms, ids: [] });
     atoms.get(key).ids.push(id);
   }
   P.atoms = reduceAtoms([...atoms.values()], 5);
@@ -321,7 +323,7 @@ function reduceAtoms(atoms, k) {
     (a.mask & b.mask) === b.mask && a.eventSelf >= b.eventSelf));
   const statusOk = (A, B) => A.b15 === B.b15 || (A.b15 === 2 && B.b15 === 0);
   const dominates = (A, B) => {
-    if (A === B || !statusOk(A, B) || A.cost > B.cost) return false;
+    if ((B.eligible&&!A.eligible)||A === B || !statusOk(A, B) || A.cost > B.cost) return false;
     // 自身和全队加成不能互相抵消。即使已封顶，全队加成也必须保留。
     if (A.eventParty < B.eventParty) return false;
     // 封顶从者都提供梦火加成。同 Cost 的不同组若互相支配，可能被同时删光。
@@ -720,8 +722,8 @@ function searchTeam(P, st, ctx, counts, nCE, ceCostSum, optCost, top, stats) {
     const b = bestForm(a.forms);
     const hit = b.mask & activeMask;
     const eventSelf = b.form.eventSelf, eventParty = a.eventParty;
-    const key = [a.b15, hit, eventSelf, eventParty].join(':');
-    if (!groups.has(key)) groups.set(key, { key, b15: a.b15, hit, eventSelf, eventParty, mask: b.mask, p: b.p, f: b.f, members: [] });
+    const key = (a.eligible==null?"":Number(a.eligible)+":") + [a.b15, hit, eventSelf, eventParty].join(':');
+    if (!groups.has(key)) groups.set(key, {eligible:a.eligible,key, b15: a.b15, hit, eventSelf, eventParty, mask: b.mask, p: b.p, f: b.f, members: [] });
     const g = groups.get(key);
     for (const id of a.ids) g.members.push([a.cost, id]);
     g.mask |= b.mask; // 组内各骑命中条件的并集：只用于判断“再加一张礼装是否一定有人受益”
@@ -802,6 +804,9 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
   for (let j = 0; j < G.length; j++) {
     for (let c = 0; c < pickCounts[j]; c++) members.push({ group: j, b15: G[j].b15, eventSelf: G[j].eventSelf, eventParty: G[j].eventParty, p: G[j].p, f: G[j].f, hit: G[j].hit, mask: G[j].mask, slot: true, slot2: false, fixedRow: false, row: null });
   }
+  const eligible=inp.priorityFront && members.map(m=>m.group==null?inp.priorityFront.has(m.id):G[m.group].eligible);
+  const need=st.sup.row==="front"?2:3;
+  if(eligible && eligible.filter(Boolean).length<need)return;
   // 站程序选从者格子的人，普通礼装位已经放了指定的礼装
   const normalSlots = members.filter((m) => m.slot).length - ctx.W;
   const grandIdx = members.findIndex((m) => m.slot2);
@@ -878,6 +883,7 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
         if (isTarget(m)) tgt += bond; else oth += bond;
         return { front, bond };
       });
+      if(eligible && (detail.some((d,i)=>d.front&&!eligible[i])||detail.filter(d=>d.front).length!==need))return;
       const score = inp.mode === 'target' ? tgt * SCORE_SCALE + oth : tgt + oth;
       if (!best || score > best.score) best = { score, tgt, oth, detail, R, cost, selfNormal: selfNormal.slice(), nNormalCE, wear: wear.slice() };
     });

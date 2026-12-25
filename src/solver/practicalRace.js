@@ -1,3 +1,4 @@
+import {schedule} from './boardSchedule.js';
 // 各组独享去重和上界记录。一次派发只跑一个分工和一件御主礼装。
 // 已验证榜与满配试伤名单分开。失败、超时和未尝试均不等于不可行。
 import {setImmediate as yieldLoop} from 'node:timers/promises';
@@ -67,14 +68,14 @@ export function dispatchOrder(fresh,compare,bond,stats){
     history.delete(pick);
     return pick===top?fresh.pop():fresh.splice(fresh.lastIndexOf(pick),1)[0];
   }
-  return {remember,take};
+  return {remember,take,forget:g=>history.delete(g)};
 }
 
 // stopAfter：确认打得过的结果（实际编成照搬通过）凑够这么多个就立刻停（用户 2026-12-10，验证别的关卡时用）。
 // onProgress：每隔 progressSeconds 秒报一次进度（生成了多少组、试了多少、剪了多少、还剩多少）。
 // signal：页面上点“停止”时中止（APP 里用）
 export async function race({reading,roster,pairs,codes,rules,engines,quest,options,build,bond,seconds,signal=null,pause=null,onReady,onRoute=()=>{},onActivity=null,retryBounds=true,onBound=()=>{},stopAfter=0,onProgress=null,progressSeconds=60,warn,hooks=null}){
-  const {groups,compare,count,later,remember,more,assessAll}=teamStream({reading,roster,pairs,codes,rules,viableOnly:true});
+  const {groups,compare,count,later,remember,more,assessAll}=teamStream({reading,roster,pairs,codes,rules:bond.balance?.prefer?{...rules,prefer:bond.balance.prefer}:rules,viableOnly:true});
   const profiles=new Map(roster.map(x=>[x.id,x])),codeBy=new Map(codes.map(x=>[x.id,x]));
   const stats={tried:0,found:0,none:0,cut:0,calls:0,runs:0,sims:0,bounded:0,capped:0,same:0,arrangements:0,quick:0,reused:0,savedSims:0,unconfirmed:0};
   // 只留得到结果要用的东西（用户 2026-12-10）：账面不通过的安排一概不留，也不为报告做统计。
@@ -131,9 +132,10 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       fresh.push({seed:j,entries:[j.x],ids:rules.owner?tokens.map(rules.owner):tokens,shape:rules.formChoice?.(tokens),
         iter:[j].values(),known:new Map(),seen:new Set(),ms:0,started:false,rescues:[]});
     }
+    if(sched){sched.register(fresh);feed()}
     function publish(){
       const prev=fresh.at(-1);
-      fresh.push(...batch);batch=[];
+      sched?.register(batch);fresh.push(...batch);batch=[];
       fresh.sort((a,b)=>a.seed||b.seed?(a.seed?.score??0)-(b.seed?.score??0):
         ((a.priority??0)-(b.priority??0))||compare(b.entries[0],a.entries[0]));
       order.remember(prev);feed();wake();
@@ -181,6 +183,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     publish();complete=true;
     onReady(count?.rows??rowCount,groupCount);wake();
   }
+  const sched=bond.balance&&!onActivity?schedule({fresh,compare,order,bond,stats,now,policy:bond.balance}):null;
   function finish(g,why){
     if(g.done)return;
     if(g.pending){
@@ -202,12 +205,23 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
   const feeding=new Set(),running=new Set(),FEED=bond.background??0;
   let referenceChanged=false,feedWaiting=false;
   function feed(current){
-    if(!FEED||expired()||!bond.hasLine())return;
+    if(!FEED||expired())return;
+    const ahead=sched?.enabled();
+    if(!ahead&&!bond.hasLine())return;
     if(paused()){
       if(!feedWaiting){
         feedWaiting=true;
         pause.wait().then(()=>{feedWaiting=false;feed()});
       }
+      return;
+    }
+    if(ahead&&!referenceChanged){
+      const free=()=>feeding.size<FEED;
+      sched.preload(free,g=>{
+        if(g.out||g.done||g.enqueued)return;
+        g.enqueued=true;feeding.add(g);
+        bond.ensure(g.ids,g.shape).finally(()=>{feeding.delete(g);if(!expired()){sched.priced(g);feed()}});
+      });
       return;
     }
     const take=g=>{
@@ -245,6 +259,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       if(expired())return finish(g,'time');
     }
     if(bond.beaten(ids,g.shape))return finish(g,'bound');
+    if(sched?.postpone(g))return;
     let job;
     if(g.retry){job=g.retry;g.retry=null}
     else if(g.deep)job=g.rescues.shift();
@@ -253,7 +268,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       if(g.rescues.length){g.deep=true;return}
       return finish(g,'exhausted');
     }
-    if(!g.started){stats.tried++;g.started=true}
+    if(!g.started){stats.tried++;g.started=true;sched?.start()}
     const {x,p,m}=job,mc=m?{id:m.id,level:m.level??10}:null,team=tokens.map(id=>build(id));
     const keys=p.waves.map((_,i)=>JSON.stringify([mc,p.waves.slice(0,i+1)]));
     const sig=JSON.stringify([mc,p.waves]); // hints 关闭，spend 与 mcSpend 不参与战斗
@@ -287,7 +302,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       // 只有本任务的实际证明才能与这里的礼装、技能分工配对。后续提分由 onWin 更新榜单。
       function record(route){
         if(g.hit)return;
-        g.hit=true;
+        g.hit=true;sched?.win(tokens,p.waves);
         stats.found++;
         x.run={ok:true,level:route.level,mc,invest:r.invest,at:g.entries.indexOf(x)+1,
           of:g.entries.length,sec:(g.ms+now()-g.since)/1000,turns:route.turns};
@@ -387,7 +402,8 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       const resume=pending.length&&(!fresh.length||sinceCheck>=2||pending.length>=pendingLimit());
       // 补充候选开始后，老队的未试打法也继续推进。
       const revisit=mixing&&again.length&&(!fresh.length||++share%2===0);
-      const g=resume?pending.shift():revisit?again.shift():order.take()||(complete&&(again.shift()||rescue.shift()));
+      const extra=(!resume&&sched&&!fresh.length&&(again.length||rescue.length))?sched.betweenRetries():null;
+      const g=extra||(resume?pending.shift():revisit?again.shift():(sched?sched.take():order.take())||(complete&&(again.shift()||rescue.shift()||sched?.drain())));
       if(!g){
         if(complete&&!busy)return;
         await new Promise(resolve=>waiting.add(resolve));continue;
@@ -396,12 +412,13 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       const start=now();g.since=start;
       busy++;running.add(g);try{await step(ask,g)}finally{running.delete(g);busy--;wake()}
       g.ms+=now()-start;
-      if(!g.done)(g.pending?pending:g.deep?rescue:again).push(g);
+      sched?.done(g,now()-start);
+      if(!g.done&&!g.parked)(g.pending?pending:g.deep?rescue:again).push(g);
       wake();await yieldLoop();
     }
   }
   const progress=()=>!paused()&&onProgress?.({generated:groupCount,complete,...(supplementing&&!complete&&{supplementing:true}),tried:stats.tried,found:stats.found,none:stats.none,...(onActivity&&{proposed:stats.proposed??0}),
-    pruned:bond.stats.skipped,waiting:fresh.length+pending.length+again.length+rescue.length,running:busy});
+    pruned:bond.stats.skipped,waiting:fresh.length+pending.length+again.length+rescue.length+(sched?.parked.length??0),running:busy});
   const timer=onProgress?setInterval(progress,progressSeconds*1000):null;
   // hooks.add(e)：算的过程中空闲内存多了，practicalRun 加开的引擎从这里接进来（用户 2026-12-10）。结束后再加不管用。
   // 和 Promise.all 一样：全部做完才算完，任何一个出错立刻结束；只是中途还能再加
@@ -414,7 +431,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
   if(hooks)hooks.add=e=>{if(over||expired())return false;track(consume(e));wake();return true};
   try{await finished;while(paused())await pause.wait()}
   finally{over=true;aborted=true;wake();if(timer)clearInterval(timer)}
-  for(const g of [...fresh,...pending,...again,...rescue])finish(g,'time');
+  for(const g of [...fresh,...pending,...again,...rescue,...(sched?.parked??[])])finish(g,'time');
   if(signal?.aborted&&!stats.stoppedBy)stats.stoppedBy='user';
   return {teams,stats,slow,groupCount};
 }

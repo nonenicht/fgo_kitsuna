@@ -56,6 +56,7 @@ export function evaluateLayout(inp, layout) {
     else if (c.kind === 'own') own.push({ ...c, row });
   });
   const problems = [];
+  if (inp.priorityFront && Array.from({length:3},(_,i)=>cells[i]).some(c=>!(c?.kind==='support'||c?.kind==='own'&&inp.priorityFront.has(c.id)))) problems.push('提名需要满足三人参战范围');
   if (supportRow == null) problems.push('没有助战');
   if (cells.filter((c) => c?.kind === 'support').length > 1) problems.push('助战多于 1 个');
   if (own.length > (inp.maxOwn ?? 5)) problems.push(`己方从者超过 ${inp.maxOwn} 骑`);

@@ -1,3 +1,4 @@
+import {buildRankingPolicy} from './rankNominees.js';
 import { lockedFront, benchSlot, matchesFixedTrio } from './lockedFront.js';
 import { formRoster } from './formRoster.js';
 import {codeLevels} from './refineSelection.js';
@@ -397,6 +398,8 @@ export async function runPractical(o, prepared=null) {
   mark(`实测 ${pairList.length} 对`+(reused?'（单人和搭档共复用 '+reused+' 次试伤）':''));
 
   // ③ 读本，打法方案（用户勾掉的不试）
+  const preference=!activityOnly && waves.length===3 && o.searchPolicy==='balanced'
+    ? buildRankingPolicy(o,st,o.schedulingStats) : null;
   const reading = readQuest({ waves, roster: rosterP, pairs, rules:readRules });
   const off = new Set(s.practicalPlansOff?.[quest.id] ?? []);
   const plans = reading.plans.map((p) => ({ key: planKey(p), label: planLabel(p), on: !off.has(planKey(p)) }));
@@ -419,7 +422,7 @@ export async function runPractical(o, prepared=null) {
       required?.length ?
       t=>required.every(id=>t.some(token=>shapes.identity(token)===id))&&shapes.allowed(t,scope) :
       t=>shapes.allowed(t,scope);
-    const bond = bondRace({ data, account, quest, options: opts, settings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,
+    const bond = bondRace({ balance:preference?{...preference,stats:preference.stats??{}}:null, data, account, quest, options: opts, settings, scope, boardSize, supports, refineCodes, codeProfiles:codes, upperAsync: pool.upper,
       backgroundWidth: pool.n + 2, build: (id) => searchBuild(id), atk, warn: log, floor: reference?.score ?? null, manualBest:activityOnly?null:o.manualBest,
       onBackup:()=>{backupsDirty=true;if(!sentBackup)sendBoard();},
       // onBoard(report)：每出一个结果把当前的羁绊榜和备选榜交出去（页面用原来的结果区显示，SPEC 第 10 节 2026-12-10）

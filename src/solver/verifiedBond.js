@@ -98,7 +98,7 @@ export function bondUpper({data,account,quest,settings={},scope='global',support
   return {upper:race.upperNow,screen:race.screenUpper};
 }
 // upperAsync(ids) 给了的话，剪枝用的上限交给它在后台算，没算出来之前不剪（见 ensure / beaten）。
-// 榜单（用户 2026-12-10）：剪枝只跟第 1 名比（targetRank，默认 1）；已经算完、确认打得过的结果都按羁绊排，
+// 普通三面榜用第一名安排先后，满榜后用末位分数剪枝。其余流程保留 targetRank。
 // 前 boardSize 名是羁绊榜，其余（被挤出的、本来就排不进的）进备选榜；找到打法但实际编成都没过的也进备选。
 // 备选榜每条带 kind（用户 2026-12-11，页面按它决定给不给“手动核验”）：
 //   below 打得过、羁绊排不进榜；layoutsFailed 基准队伍找到打法、实际编成没过；unsupported 这类编成不核对实际编成。
@@ -157,7 +157,7 @@ export function matchPrimaryHint(job,position,hint) {
 }
 // floor：参考打法的下限（排名分数，SPEC 第 10 节 2026-12-11）。给了就从一开始生效：只收分数严格高于它的结果，
 // 上限不超过它（≤）的三人组直接跳过，实际编成也只核对高于它的。上限照旧是真的上限，所以不会丢掉比它高的解。
-export function bondRace({data,account,quest,options,settings={},scope='global',targetRank=1,boardSize=5,supports={},refineCodes=null,codeProfiles=[],build,atk=()=>null,upperAsync=null,backgroundWidth=8,maxTries=Infinity,floor=null,manualBest=null,manualLayout=false,onBackup=()=>{},onWin=()=>{},warn=()=>{}}) {
+export function bondRace({data,account,quest,options,settings={},scope='global',balance=null,targetRank=1,boardSize=5,supports={},refineCodes=null,codeProfiles=[],build,atk=()=>null,upperAsync=null,backgroundWidth=8,maxTries=Infinity,floor=null,manualBest=null,manualLayout=false,onBackup=()=>{},onWin=()=>{},warn=()=>{}}) {
   if(!['global','front','back'].includes(scope))throw Error('scope 必须是 global、front 或 back');
   if(floor!=null&&typeof floor!=='number')throw Error('参考打法的下限必须是数');
   let low=Number.isFinite(floor)?floor:-Infinity;
@@ -167,7 +167,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   const stats={bounds:0,skipped:0,checks:0,unknown:0,improvements:0};
   if(!Number.isSafeInteger(targetRank)||targetRank<1)throw Error('目标名次必须为正整数');
   if(!Number.isSafeInteger(boardSize)||boardSize<1)throw Error('榜单名次数必须为正整数');
-  let best=null,threshold=-Infinity;
+  let best=null,threshold=-Infinity,fullLine=-Infinity;
   stats.reused=0;stats.fixedFailed=0;
   const partialBounds=new Map();
   const proofCache=new Map(),ceilings=new Map(),side=new Map(),inflight=new Map();
@@ -338,7 +338,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     if(!upperAsync){bounds(ids,formChoice);return Promise.resolve()}
     let p=inflight.get(key);
     if(!p){
-      p=Promise.resolve().then(()=>upperAsync(ids,required(ids,formChoice),partialBounds.get(key),...(formChoice==null?[]:[formChoice]))).then(u=>{
+      p=Promise.resolve().then(()=>upperAsync(ids,balance&&!balance.stats?.slow?Infinity:required(ids,formChoice),partialBounds.get(key),...(formChoice==null?[]:[formChoice]))).then(u=>{
         if(u&&typeof u==='object'){
           if(!ceilings.has(key))partialBounds.set(key,u);
         }else{
@@ -358,7 +358,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     const key=branchKey(ids,formChoice);
     if(hopeless.has(key))return true;
     // 上限还没算出来（后台在算）时不剪。
-    const line=required(ids,formChoice);
+    const line=balance && boardSize>1 ? Math.max(fullLine,low+1,formChoice==null?-Infinity:(wins.get(trioKey(ids))?.score??-Infinity)+1) : required(ids,formChoice);
     if(!Number.isFinite(line))return false;
     const u=ceilings.get(key);
     if(u===undefined)return upperAsync?false:bounds(ids,formChoice).upper<line;
@@ -511,6 +511,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     const order=[...wins.values()].sort((a,b)=>b.score-a.score);
     best=order[0]??null;
     threshold=order[targetRank-1]?.score??-Infinity;
+    fullLine=order[boardSize-1]?.score??-Infinity;
   }
   async function accept(ids,route,mc,ask,expired,baseline,formChoice,defer,onVerified){
     if(!verified(route) && !isCandidate(route))return false;
@@ -1021,7 +1022,8 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     }
     if(!best||win.score>best.score)best=win;
     const order=[...wins.values()].sort((a,b)=>b.score-a.score);
-    if(wins.size>=targetRank)threshold=order[targetRank-1].score; // 剪枝门槛：第 targetRank 名（默认第 1 名）
+    if(wins.size>=targetRank)threshold=order[targetRank-1].score; // 优先试探的分数，普通三面榜另存第 K 名。
+    fullLine=order[boardSize-1]?.score??-Infinity;
     onWin(win,best,order.indexOf(win)+1,boardSize);
   }
   // 把这份实际编成交给引擎照搬打一遍。返回引擎的结果（过没过用 verified 判）；引擎不支持时返回 null。
@@ -1090,7 +1092,12 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     }
     return result;
   }
-  return {activityCandidates,layoutJobs,fixedUpper,manualPending:(ids,choice)=>['','|front','|back'].some(suffix=>side.get(branchKey(ids,choice)+suffix)?.kind==='layoutsFailed'),completedRoute:(ids,choice)=>completed.get(branchKey(ids,choice))?.plan,beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
+  const lags=(ids,choice)=>{
+    const u=ceilings.get(branchKey(ids,choice));
+    return Number.isFinite(u)&&u<leader()&&!beaten(ids,choice);
+  };
+  const atCeiling=()=>!!balance&&Number.isSafeInteger(balance.ceiling)&&best?.score===balance.ceiling;
+  return {balance,atCeiling,lags,leadScore:()=>Math.max(best?.score??-Infinity,manualBest?.()??-Infinity),filled:()=>wins.size>=boardSize,activityCandidates,layoutJobs,fixedUpper,manualPending:(ids,choice)=>['','|front','|back'].some(suffix=>side.get(branchKey(ids,choice)+suffix)?.kind==='layoutsFailed'),completedRoute:(ids,choice)=>completed.get(branchKey(ids,choice))?.plan,beaten,accept,recheck,ensure,known,upperNow,screenUpper,bestFront,
     cachedUpper:(ids,choice)=>{const score=ceilings.get(branchKey(ids,choice));return Number.isFinite(score)?score:null},
     // 有参考打法的下限时，从一开始就有“榜线”：没算出上限的组先等上限（practicalRace.js 的 step）
     raiseFloor,hasLine:()=>Number.isFinite(leader())||Number.isFinite(low),count:()=>wins.size,stats,background:upperAsync?backgroundWidth:0,

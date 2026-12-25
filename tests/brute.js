@@ -18,6 +18,12 @@ export function bruteForce(inp) {
   const supSlots = inp.supportSlots ?? 1;
 
   const tryLayout = (cells) => {
+    if(inp.priorityFront){
+      for(let i=0;i<3;i++){
+        const member=cells[i];
+        if(!member || !(member.kind==='support'||member.kind==='own'&&inp.priorityFront.has(member.id)))return;
+      }
+    }
     // 形态 × 礼装
     const own = cells.map((c, i) => (c?.kind === 'own' ? i : -1)).filter((i) => i >= 0);
     const formChoices = own.map((i) => {

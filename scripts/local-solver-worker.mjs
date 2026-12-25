@@ -497,7 +497,7 @@ async function runPracticalJob({ localProbes,practical, account, settings, data,
         },save:book=>send({type:'localProbes',book})});
       }catch{return null}
     }
-    const out = await runPractical({ ...setup, ...activity, openProbes, engines,
+    const out = await runPractical({ ...setup, ...activity, openProbes, engines, searchPolicy: 'balanced',
       pause:control.pause, onMultiWave:control.onMultiWave,
       bindReference:fn=>control.bindReference(fn && (ref=>referenceRow(fn(ref)))),
       manualBest: () => verifiedManualBest,

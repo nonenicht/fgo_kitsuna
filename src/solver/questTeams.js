@@ -679,6 +679,20 @@ export function teamStream({reading,roster,pairs=null,codes=[],rules={},viableOn
       },null);
       for(const id of smallest??ids)anchors.add(id);
     });
+    // 只移动原本会生成的第一阶段完整组。未列入、其他形态、后续分工照旧。
+    let submitted;
+    if(stage!=="later"&&rules.prefer?.length){
+      const pool=new Set(ids);
+      submitted=new Set();
+      for(const pick of rules.prefer){
+        if(pick.length!==3||new Set(pick).size!==3||!pick.every(x=>pool.has(x))||!pick.some(x=>anchors.has(x)))continue;
+        const triple=pick.slice().sort((a,b)=>(rules.owner?.(a)??a)-(rules.owner?.(b)??b));
+        const key=triple.join("/");if(submitted.has(key)||!allow(triple))continue;
+        const tier=Math.max(...triple.map(tierOf));
+        const list=assessAll(triple,{viableOnly,count,stage}).map(t=>({...t,tier})).sort(compare);
+        submitted.add(key);yield list;
+      }
+    }
     const previous=[];
     for(let k=0;k<ids.length;k++){
       if(k>0&&anchors.has(ids[k-1]))previous.push(k-1);
@@ -690,6 +704,7 @@ export function teamStream({reading,roster,pairs=null,codes=[],rules={},viableOn
           if(j<=i)continue;
           const triple=[ids[i],ids[j],ids[k]].sort((a,b)=>(rules.owner?.(a)??a)-(rules.owner?.(b)??b));
           if(!allow(triple))continue;
+          if(submitted?.has(triple.join("/")))continue;
           const tier=tierOf(ids[k]);
           if(stage==='later'&&active.has(triple.join('/')))continue;
           yield assessAll(triple,{viableOnly,count,stage}).map(t=>({...t,tier})).sort(compare);
