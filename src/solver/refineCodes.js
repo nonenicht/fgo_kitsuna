@@ -1,4 +1,6 @@
 import {preferred} from './refinePreference.js';
+import {accountRoutes} from './accountRoutes.js';
+import {npCost,rosterModel} from './refineRoster.js';
 import {changedNpPlans} from './npChanges.js';
 // 只在用户点精细降配后运行。每个结果同时保存实际礼装、技能、选敌和牌位。
 import {linkedTable,checkRealTiers} from './refineTable.js';
@@ -23,10 +25,10 @@ export function rowCost(model,state,actual){
   });
   return {cost,extra,attack};
 }
-export function allowedCodes(dataDir,catalog,settings,snapshot){
+export function allowedCodes(dataDir,catalog,settings,snapshot,tables){
   const choice=settings.practicalCodes ?? (Array.isArray(snapshot)?{mode:'custom',ids:snapshot.map(c=>c.id)}:null);
   const levels=codeLevels(catalog,choice);
-  return mysticCodeOptions(dataDir,levels).all;
+  return mysticCodeOptions(dataDir,levels,tables).all;
 }
 
 // 技能再次使用时，优先把上一轮给该人的技能移到其最后一次开技能之后。
@@ -73,7 +75,8 @@ export function* variants(base,code,original){
   }
 }
 export function frontier(rows){
-  const dominates=(a,b)=>a.cost.every((v,i)=>v<=b.cost[i])&&a.cost.some((v,i)=>v<b.cost[i]);
+  const dominates=(a,b)=>(a.npExtra??0)<=(b.npExtra??0)&&a.cost.every((v,i)=>v<=b.cost[i])&&
+    ((a.npExtra??0)<(b.npExtra??0)||a.cost.some((v,i)=>v<b.cost[i]));
   return rows.filter(b=>!rows.some(a=>dominates(a,b))).sort((a,b)=>a.extra-b.extra||a.attack-b.attack);
 }
 // 只在礼装比较的短试中用。换装后某次重开因冷却不可用，可省去该次；
@@ -111,9 +114,12 @@ export async function quickProof(base,code,original,tryPlan){
   }
   return null;
 }
-export async function compareCodes({entry,model,codes,ask,width,signal,progress=()=>{},fixedCe=[],preference="atkFirst"}){
+export async function compareCodes({entry,model,codes,ask,meta,curves,ceCurves,width=1,signal,progress=()=>{},fixedCe=[],preference="atkFirst"}){
   const v=entry.verification,base=v.fixedPlan,original=v.request.mysticCode;
   const bench=entry.battleTeam.slice(0,3);
+  const roster=rosterModel(model);
+  const lowerNp=!!meta?.length&&npCost(model)>0;
+  const floor=roster.map(m=>m.own?{s:m.sMin,app:[...m.appMin]}:null);
   const rows=[],seen=new Set();let checks=0,done=0;
   const finished = new Set(), visited = new Set();
   function outfits() {
@@ -121,7 +127,7 @@ export async function compareCodes({entry,model,codes,ask,width,signal,progress=
       const choices = rows.filter(r=>r.mysticCode.id===id);
       const pair = mode => {
         const r=preferred(choices,mode);
-        return r ? {attack:r.attack,extra:r.extra} : null;
+        return r ? {attack:r.attack,extra:r.extra,...(r.npExtra&&{npExtra:r.npExtra})} : null;
       };
       const status = choices.length ? '已验证' : finished.has(id) ? (errors.some(e=>e.id===id) ? '检查遇到错误' : '此次未找到') : visited.has(id) ? '已开始比较' : '待比较';
       return {id,name,level,status,atkFirst:pair('atkFirst'),appendFirst:pair('appendFirst')};
@@ -142,6 +148,20 @@ export async function compareCodes({entry,model,codes,ask,width,signal,progress=
       [skills,target,skillTarget,pattern,lockedColors])]);
     if(seen.has(key))return;seen.add(key);
     const alt={...entry,verification:{fixedPlan:plan,request:{...v.request,mysticCode}}};
+    // 每种新打法在需要升宝时先按账号原宝具、原 ATK 重放。不能以高宝通过
+    // 假定低宝也过，也不能因为高宝的训练增量为零就停止寻找原宝具解。
+    if(lowerNp){
+      const actual=discreteState(roster,floor);
+      const team=teamOf({entry:alt,model:roster},actual);
+      const proof=(await request({...v.request,team,mysticCode,mode:'planCheck',plan})).plan;
+      if(verified(proof)&&!proof.budget){
+        rows.push({actual,model:roster,...rowCost(roster,floor,actual),mode:'atkFirst',npExtra:0,
+          starts:{atkFirst:floor,appendFirst:floor},mysticCode,plan:refinedPlan(proof,base),
+          hint:hintPlanOf(proof,slots,slots),checks});
+        progress({stage:code.name,found:true,checks,done,outfits:outfits(),rows:frontier(rows)});
+        return;
+      }
+    }
     const ctx={entry:alt,model,width,check:makeCheck({entry:alt,ask:rawRequest})};
     const result=await refineStart(ctx,{signal,initial,onStage:stage=>progress({stage:code.name+' · '+stage,checks,done,outfits:outfits(),rows:frontier(rows)})});
     for(const [mode,state] of Object.entries(result.starts)){
@@ -152,15 +172,21 @@ export async function compareCodes({entry,model,codes,ask,width,signal,progress=
       if(!verified(proof))continue;
       const {cost,extra,attack}=rowCost(model,state,actual);
       if(rows.some(x=>x.mysticCode.id===code.id&&String(x.cost)===String(cost)))continue;
-      rows.push({actual,model,...result,mode,cost,extra,attack,mysticCode,
+      rows.push({actual,model,...result,mode,cost,extra,attack,npExtra:npCost(model),mysticCode,
         plan:refinedPlan(proof,plan),hint:hintPlanOf(proof,slots,slots),checks});
       progress({stage:code.name,checks,done,outfits:outfits(),rows:frontier(rows)});
     }
   }
-  const floorReached=code=>rows.some(r=>r.extra===0&&r.attack===0&&r.mysticCode.id===code.id);
+  const floorReached=code=>rows.some(r=>r.extra===0&&r.attack===0&&(!lowerNp||!r.npExtra)&&r.mysticCode.id===code.id);
   const errors=[];
   const orderedCodes=[...codes].sort((a,b)=>Number(b.id===original?.id)-Number(a.id===original?.id));
   const quickSeeds=new Map();
+  await accountRoutes({entry,model,meta,codes,curves,ceCurves,width,signal,deep:true,ask:rawRequest,onRow:row=>{
+    const cost=rowCost(row.model,row.starts.atkFirst,row.actual);
+    rows.push({...row,...cost,npExtra:npCost(row.model),checks});
+    visited.add(row.mysticCode.id);
+    progress({stage:row.mysticCode.name,found:true,checks,done,outfits:outfits(),rows:frontier(rows)});
+  }});
   // 先给每件礼装机会。账号现状、本轮允许的中间练度、计算上限都是探针；
   // 低档未通过不会阻止后面的较高练度或原有的深入降配。
   const portions=preference==="atkFirst"?[[0,false],[0,true],[0.25,true],[0.5,true],[1,true]]:[[0,false],[0.5,false],[1,true]];
@@ -173,7 +199,7 @@ export async function compareCodes({entry,model,codes,ask,width,signal,progress=
       while(next<orderedCodes.length){
         stop();
         const code=orderedCodes[next++]; visited.add(code.id);
-        if(quickSeeds.has(code.id))continue;
+        if(floorReached(code)||quickSeeds.has(code.id))continue;
         const mysticCode={id:code.id,level:code.level,name:code.name};
         try{
           progress({stage:'按账号培养区间比较 '+code.name,checks,done,outfits:outfits(),rows:frontier(rows)});
@@ -186,7 +212,7 @@ export async function compareCodes({entry,model,codes,ask,width,signal,progress=
           if(!verified(replay.plan))continue;
           quickSeeds.set(code.id,{proof:replay.plan,state});
           const costs=rowCost(model,state,actual);
-          rows.push({...costs,actual,model,starts:{atkFirst:state,appendFirst:state},mode:'atkFirst',mysticCode,
+          rows.push({...costs,actual,model,npExtra:npCost(model),starts:{atkFirst:state,appendFirst:state},mode:'atkFirst',mysticCode,
             plan:refinedPlan(replay.plan,base),hint:hintPlanOf(replay.plan,slots,slots),checks});
           progress({stage:code.name,checks,done,outfits:outfits(),rows:frontier(rows)});
         }catch(error){if(signal?.aborted)throw error;errors.push({id:code.id,name:code.name,reason:error.message})}
@@ -325,6 +351,8 @@ export async function compareCodes({entry,model,codes,ask,width,signal,progress=
     const seeds=new Set(['atkFirst','appendFirst'].map(m=>preferred(choices,m)).filter(Boolean));
     for(const seed of seeds){
       stop();
+      // 已按账号档通过的行没有更低的培养量。需要滑杆时由界面按这条证明的宝具、礼装构造表。
+      if(seed.attack===0&&seed.extra===0&&seed.npExtra===0&&meta?.length)continue;
       try{
         const alt={...entry,verification:{fixedPlan:seed.plan,request:{...v.request,mysticCode:seed.mysticCode}}};
         const ctx={entry:alt,model,width,check:makeCheck({entry:alt,ask:rawRequest})};

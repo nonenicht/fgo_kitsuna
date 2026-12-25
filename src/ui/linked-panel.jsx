@@ -128,7 +128,7 @@ export function LinkedPanel({data,entry,model,seed,initialTable,linkedSource,req
           {!entry.activityStages&&m.ce&&<p>{ceLabel(data,m.ce.id)} · Lv.{x.ceLv??m.ce.lv}</p>}
           {ceAdjustable(m)&&part('概念礼装等级','ceLv',m.ceLvMin,m.ceLvMax,1)}
           {part('从者等级','lv',m.lvMin,m.lvMax,1)}
-          {part('ATK 芙芙','fou',m.fouMin,m.fouMax,20)}
+          {part('ATK 芙芙','fou',m.fouMin,m.fouMax,m.fouMin<1000?10:20)}
           {fixed&&<p>{entry.activityStages?'参考自身 ATK ':'参考总 ATK '}{(lock[i]+ceOffset).toLocaleString()} · 当前等级所需 ATK 芙芙 {requiredFouAtk(m,lock[i],x.lv,x.ceLv)}</p>}
         </>}
       </section>;

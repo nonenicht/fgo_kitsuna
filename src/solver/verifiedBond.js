@@ -1,6 +1,7 @@
 import {signature,moveEquipment,moveTeam,moveLayout} from './cePlacement.js';
 import {attackRoles,attackWeight,bestFrontOrder} from './frontCe.js';
 import {changedNpPlans} from './npChanges.js';
+import {alignedCode} from './alignedCode.js';
 import {sprint} from './manualSprint.js';
 import {createHash} from 'node:crypto';
 import {alternateAsk,nextRepair} from './manualPriority.js';
@@ -190,6 +191,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
   const battleCe=b=>({id:b.id,lv:useLv(b),limitBreak:b.limitBreak});
   // 相同攻击力的礼装也可能有不同效果。证明按完整配置复用。
   const bondIds=new Set(ctx.data.ces.filter(c=>c.bond).map(c=>c.id));
+  const eventIds=new Set(ctx.data.ces.filter(c=>c.ev).map(c=>c.id));
   const stock=[...ctx.inv.builds].filter(([id,b])=>bondIds.has(id)&&s.ownedCE[id]!==false&&!b.locked)
     .sort((a,b)=>(atk(b[1].id,useLv(b[1]))??0)-(atk(a[1].id,useLv(a[1]))??0));
   // 助战格锁定的礼装（SPEC 第 10 节 2026-12-11）：战斗按格子里填的等级和突破，羁绊按填的满不满破。
@@ -469,6 +471,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       const b=c?.ceBuilds?.[0];
       const ce=i<3?team[i]?.ce:b?battleCe(b):c?.ces?.[0]?{id:c.ces[0]}:null;
       return {kind:c?.kind,id:c?.id??team[i]?.svtId,ce:ce??null,
+        ...(ce&&eventIds.has(ce.id)&&{eventCe:true}),
         atk:ce?.lv?atk(ce.id,ce.lv):ce?null:0,
         free:c?.kind==='own'&&(pin===undefined||pin==='auto')&&!b?.locked&&row.input.ceEff[id]?.to!=='self'};
     });
@@ -599,7 +602,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
         if(job===part.group[0]&&!reorderedFailures.has(plan))part.failHint=compactFailure(job,part.position,plan);
         return;
       }
-      const proof=await simplifyCut(job,plan,execute,expired);
+      const proof=await simplifyMaster(job,plan,execute,expired);
       if(!canImprove(job.result.score))return;
       completed.set(key,{plan:proof,score:job.result.score});
       publish(job.result,proof);
@@ -649,21 +652,29 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     await resume(ask,Infinity);
     return completed.has(key);
   }
-  // 对已通过的真实编成最多额外核验一次。删除御主的纯减冷却操作后必须重新过同一手牌证明。
-  async function simplifyCut(job, proof, ask, expired) {
+  // 对已通过的真实编成最多额外核验一次。自动搜索允许修正错色，手动核验保持用户选定的御主礼装。
+  async function simplifyMaster(job, proof, ask, expired, automatic=true) {
     if (expired()) return proof;
     const code = codeProfiles.find(c => c.id === job.req.mysticCode?.id);
     const effects = code?.effects ?? [];
     const cuts = new Set(effects.filter(e => e.key.startsWith('shortenSkill|') &&
       effects.every(other => other.slot !== e.slot || other.key.startsWith('shortenSkill|'))).map(e => e.slot));
-    if (!cuts.size || !proof.turns.some(t => t.skills.some(a => a.mc != null && cuts.has(a.mc)))) return proof;
+    const cut=cuts.size&&proof.turns.some(t => t.skills.some(a => a.mc != null && cuts.has(a.mc)));
+    if(!cut&&(!automatic||!code||!proof.turns.some(t=>t.skills.some(a=>a.mc!=null))))return proof;
     const slots = [0,1,2];
     const plan = {...job.req.plan,...fixedPlan(proof,slots,slots,options.critAll??42)};
-    for (const t of plan.fixedTurns) t.skills = t.skills.filter(a => a.mc == null || !cuts.has(a.mc));
-    const req = {...job.req,plan};
+    const match=!cut&&alignedCode(codeProfiles,code,plan);
+    if(!cut&&!match)return proof;
+    if(cut)for (const t of plan.fixedTurns) t.skills = t.skills.filter(a => a.mc == null || !cuts.has(a.mc));
+    const req = match ? {...job.req,plan:match.plan,mysticCode:{id:match.code.id,level:match.code.level??10}} : {...job.req,plan};
     try {
       const q = await ask(req);
-      return q?.ok && q.plan?.fixedWeakHand && verified(q.plan) ? q.plan : proof;
+      if(!q?.ok||!q.plan?.fixedWeakHand||q.plan.budget||!verified(q.plan))return proof;
+      if(match){
+        job.result.mysticCode={...req.mysticCode,name:match.code.name};
+        return {...q.plan,mysticCode:job.result.mysticCode};
+      }
+      return q.plan;
     } catch { return proof; } // 可选化简失败时仍保留已经通过的打法。
   }
   // 备选榜的手动核验（用户 2026-12-11）：只给“基准队伍找到打法、实际编成都没过”的三人组，用户点了才跑，不限时，expired() 为真就停。
@@ -888,7 +899,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
     while(active.length&&!passed&&!expired())await round();
     if(passed){
       const {job}=passed;
-      const plan=await simplifyCut(job,passed.plan,ask,expired);
+      const plan=await simplifyMaster(job,passed.plan,ask,expired,false);
       side.delete(position?key+'|'+position:key);
       if(job.result.score>(wins.get(trio)?.score??-Infinity))completed.set(key,{plan,score:job.result.score});
       publish(job.result,plan);
@@ -1112,7 +1123,7 @@ export function bondRace({data,account,quest,options,settings={},scope='global',
       placement:placementOf(row,team),team,mysticCode:mc,ceLocked:ceLock(row),supportMlb:supportMlbOf(row.cells),
       scoreDetails:row.scoreDetails??evaluateLayout(row.input,{cells:row.raw})};
     const req={mode:'planCheck',quest,team,mysticCode:mc,options,plan:{critFocus:options.critFocus??25}};
-    const checked=await simplifyCut({req},proof,ask,expired);
+    const checked=await simplifyMaster({req,result},proof,ask,expired);
     if(row.score<=Math.max(low,wins.get(trioKey(ids))?.score??-Infinity))return null;
     stats.reused++;
     if(row.score>=upper)completed.set(branchKey(ids,choice),{plan:checked,score:row.score});

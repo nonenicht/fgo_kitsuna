@@ -5,16 +5,17 @@ import {allocate,sOf} from './refineAtk.js';
 import {rowCost} from './refineCodes.js';
 import {verified,hintPlanOf} from './proofPlan.js';
 import {refinedPlan} from './refineCards.js';
+import {applyTraining} from './refineRoster.js';
 
 const sum=a=>a.reduce((s,n)=>s+n,0);
 const changed=a=>a.some((v,i)=>i!==v);
 const max=(a,b)=>a.map((v,i)=>Math.max(v,b[i]));
 // 在已验证的练度上预测换装能省的攻击力。账号下限处可能有余量，但必须实际重放。
-// 同一阶段中有特殊效果的活动礼装留在已核验的位置，不把效果当成白值。
+// 特效和活动礼装交给独立的实装核验。这里不把效果当成白值。
 function variants(p,need,weights){
   const fixed={order:identityOrder(),need};
   if(!p?.length||p.some(s=>s.free&&!Number.isFinite(s.atk)))return [fixed];
-  const available=p.map(s=>({...s,free:s.free&&!s.effect}));
+  const available=p.map(s=>({...s,free:s.free&&!s.effect&&!s.eventCe}));
   const cost=(i,j)=>need[i]===0?0:Math.max(0,need[i]+p[i].atk-p[j].atk);
   const choices=[fixed],used=new Set(['012']);
   for(const w of weights){
@@ -57,7 +58,7 @@ export async function improvePlacement({entry,model,rows,curves,ceCurves,ask,sig
     const schedule=bestSchedule(placements,need);
     if(!schedule.moves||sum(schedule.need)>=sum(need))continue;
     const {orders}=schedule;
-    let next=stages?placeStages(entry,orders):moveEntry(entry,orders[0]);
+    let next=stages?placeStages(entry,orders):applyTraining(moveEntry(entry,orders[0]),row);
     if(row.stagePlans){
       const list=next.activityStages.map((s,i)=>({...s,verification:{fixedPlan:row.stagePlans[i].plan,
         request:{...s.verification.request,mysticCode:row.stagePlans[i].mysticCode}}}));

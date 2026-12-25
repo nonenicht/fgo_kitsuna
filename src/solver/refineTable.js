@@ -18,7 +18,7 @@ function lowerTiers(m, x) {
   }
   const ce=ceAdjustable(m)?m.ceAtk[m.ceLvMax-1]:0;
   for(let lv=m.lvMin;lv<=m.lvMax;lv++)add(ce+m.atk[lv-1]+m.fouMin);
-  for(let fou=fouUp(m.fouMin+1,m.fouMin);fou<m.fouMax;fou+=fou<2000?20:100){
+  for(let fou=fouUp(m.fouMin+1,m.fouMin);fou<m.fouMax;fou=fouUp(fou+1,m.fouMin)){
     add(ce+m.atk[m.lvMax-1]+fou);
   }
   return [...levels].sort((a,b)=>a-b);
@@ -81,7 +81,7 @@ export async function linkedTable(ctx, state, {signal, onProgress=()=>{}, exchan
     } else if (exchangeSlot===i) {
       // 固定参考 ATK。预先检验芙芙向上取档产生的实际总和；同总和的分解只需核对一次。
       for(let lv=m.lvMin;lv<=m.lvMax;lv++) add(allocate(m,goal,{lv,ceLv:x.ceLv}));
-      for(let fou=m.fouMin;fou<=m.fouMax;fou+=fou<2000?20:100) add(allocate(m,goal,{fou,ceLv:x.ceLv}));
+      for(let fou=m.fouMin;fou<=m.fouMax;fou=fouUp(fou+1,m.fouMin)) add(allocate(m,goal,{fou,ceLv:x.ceLv}));
       if(ceAdjustable(m)) for(let ceLv=m.ceLvMin;ceLv<=m.ceLvMax;ceLv++) add(allocate(m,goal,{ceLv}));
     }
     // 新增的点只补充原集合。外来数据只可指定试验的数值，不能提供通过证明。

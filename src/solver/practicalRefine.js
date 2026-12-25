@@ -1,5 +1,5 @@
 // 新实战计算的精细降配（SPEC 第 10 节 2026-12-10）。用户定的规则：
-//   只降两类：ATK（礼装等级 + 等级 + ATK 芙芙）和追加技能。普通技能 10、单卡强化、HP 芙芙、纹章都不动；ATK 芙芙最低 1000。
+//   只降两类：ATK（礼装等级 + 等级 + ATK 芙芙）和追加技能。普通技能、单卡强化、HP 芙芙、纹章都不动。ATK 芙芙按账号现有值起算。
 //   判断能不能过：技能、目标、宝具的先后照原打法；普通卡按最弱牌规则当场判断
 //   （只放宝具 / 宝具 + 最弱的几张 / 最差一手里挑最强几张，都算过），不重新找打法；过不了就算过不了。
 //   用户：“降了配以后……一发宝具以后，可能……哪怕是最弱的指令卡也能够清面也能够过……我需要避免……判断成过不了”。
@@ -85,10 +85,11 @@ export function refineModel({ entry, curves, ceCurves = {} }) {
     const atk = b && curves[b.svtId];
     if (!b || !a || c?.kind !== 'own' || !atk) return { slot: i, svtId: b?.svtId ?? null, own: false };
     const lvMin = a.lv, lvMax = Math.max(b.lv, a.lv);
-    const fouMin = Math.max(1000, a.atkFou ?? 0), fouMax = Math.max(b.atkFou ?? 0, fouMin);
+    const fouMin = Math.max(0, a.atkFou ?? 0), fouMax = Math.max(b.atkFou ?? 0, fouMin);
+    const tdLv = b.tdLv ?? 1, tdMin = Math.min(tdLv, a.tdLv ?? tdLv);
     const appMin = [0, 1, 2, 3, 4].map((j) => a.appendLvs?.[j] ?? 0);
     const appMax = appMin.map((v, j) => Math.max(b.appendLvs?.[j] ?? 0, v));
-    const m = { slot: i, svtId: b.svtId, own: true, atk, lvMin, lvMax, fouMin, fouMax, appMin, appMax, ...ceRange(entry, i, ceCurves) };
+    const m = { slot: i, svtId: b.svtId, own: true, atk, lvMin, lvMax, tdLv, tdMin, fouMin, fouMax, appMin, appMax, ...ceRange(entry, i, ceCurves) };
     return { ...m, sMin: atk[lvMin - 1] + fouMin + ceAtkAt(m, m.ceLvMin), sMax: atk[lvMax - 1] + fouMax + ceAtkAt(m, m.ceLvMax) };
   });
 }
@@ -114,6 +115,7 @@ export function teamOf({ entry, model }, state, i = -1, override = {}) {
       }else own=splitS(m,st.s);
     }
     const out = { ...b, lv: own.lv, atkFou: own.atkFou, appendLvs: st.app.map((v, j) => Math.max(v, m.appMin[j])) };
+    if (m.tdLv != null) out.tdLv = m.tdLv;
     if (ceAdjustable(m) && b.ce) out.ce = { ...b.ce, lv: clampCeLv(m, own.ceLv ?? m.ceLvMin) };
     return out;
   });

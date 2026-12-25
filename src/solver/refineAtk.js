@@ -6,10 +6,11 @@
 // 练的先后（用户 2026-12-11 同意）：先用礼装等级，再升从者等级，最后加芙芙。
 // m：practicalRefine.js 的 refineModel 给的一位（atk、lvMin/lvMax、fouMin/fouMax、ceFixed、ceLvMin/ceLvMax、ceAtk）。
 
-/** 芙芙往上取到能练出来的值：1000–2000 每档 20，2000 以上每档 100；不到现有的按现有 */
+/** 芙芙往上取到能练出来的值，1000 以下按 10，1000–2000 每档 20，2000 以上每档 100。 */
 export function fouUp(x, min = 1000) {
   const v = Math.max(min, Math.ceil(x));
   if (v <= min) return min;
+  if (v < 1000) return Math.ceil(v / 10) * 10;
   return v <= 2000 ? Math.ceil(v / 20) * 20 : 2000 + Math.ceil((v - 2000) / 100) * 100;
 }
 

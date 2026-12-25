@@ -16,6 +16,41 @@ const make=(o={})=>bondRace({account,data,quest,options:{},build:()=>null,boardS
 const route={proof:'cards-v2',ok:true,level:'np',turns:[{skills:[],attack:{target:0,cards:[{svt:0,np:true}]}}],waves:[{level:'np',cards:[]}]};
 const check=ok=>({ok:true,plan:{...route,ok,fixedWeakHand:true}});
 const accept=(b,group=ids)=>b.accept(group,route,null,async()=>check(true),()=>false,group.map(id=>({...svt(id),ce:{id:41,lv:100,limitBreak:true}})));
+describe('助战前排分高但只有后排能通过',()=>{
+ // 3 号既能自有上场也能借。两种选择只差借用身份，前排 6884，后排 6880。
+ const source={...data,quests:[{...data.quests[0],w:8}],wars:{8:{ev:42}},
+   eventBond:{42:{1:{self:500},2:{self:200},3:{self:200},4:{self:200}}},
+   ces:[{id:41,cost:1,r:5}]};
+ const lock={kind:'ownAny',ces:[41,null],ceStats:[{lv:20,limitCount:0},null]};
+ const fixed={cells:[lock,lock,lock,lock,lock,null],supportLock:{...lock,kind:'support'}};
+ const guest={3:{...svt(3),support:true,ce:'auto'}};
+ const baseline=id=>({...svt(id),ce:{id:41,lv:100,limitBreak:true}});
+ const noStock={...account,ces:{}};
+ const position=q=>q.team.some(t=>t.support)?'front':'back';
+ it.each([true,false])('相同三人分开派发，前排判不过不能拦截后排，实装直搜 %s',async directEquipment=>{
+   const cells=directEquipment?fixed:{cells:Array(6).fill(null)};
+   const b=make({data:source,settings:cells,supports:guest,account:noStock,build:baseline});
+   expect(b.upperNow(ids)).toBe(6884);
+   const seen=[];
+   const ask=async q=>{
+     if(!directEquipment&&q.mode==='planSearch')return {ok:true,plan:route};
+     const side=position(q);
+     seen.push(side);
+     if(side==='front')return {ok:true,plan:{ok:false,kind:'bound',bounds:[false]}};
+     expect(b.leadScore()).toBe(-Infinity);
+     expect(b.beaten(ids)).toBe(false);
+     return check(true);
+   };
+   await race({reading:{groups:[[{ids,ok:true,plan:0,rank:1}]]},roster:[],pairs:{},codes:[],rules:{directEquipment},
+     build:baseline,engines:[{ask}],quest,options:{},bond:b,seconds:5,onReady:()=>{},warn:msg=>{throw Error(msg)}});
+   expect(seen.slice(0,2)).toEqual(['front','back']);
+   const result=b.report();
+   expect(result.board.map(w=>w.score)).toEqual([6880]);
+   expect(result.board[0].layout.slice(3).some(c=>c?.kind==='support')).toBe(true);
+   expect(result.board[0].team.every(m=>!m.support)).toBe(true);
+   if(!directEquipment)expect(result.backup.some(x=>x.position==='front'&&x.score===6884)).toBe(true);
+ });
+});
 describe('优先追高和补足榜单的边界',()=>{
  it('未满榜时低于榜首只改变先后。满榜后保留并列，参考打法仍需严格超过',async()=>{
   const cap=make().upperNow(ids),low=[4,5,6],tie=[2,4,6];

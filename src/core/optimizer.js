@@ -912,12 +912,12 @@ function leaf(P, st, ctx, G, pickCounts, fixed, ceCounts, nCE, ceCostSum, picksC
     }
   }
 
-  // 方案身份：助战礼装类别 + 己方礼装类别 + 各组人数（不含站位、助战站位）
-  // 助战和己方之间互换了同一组效果的礼装，算同一套方案
+  // 助战前、后排分别排名。相同助战排内，等价从者、等效礼装和格号变化仍合并。
+  // 用实际排位，不能用六格里的编辑位置。完整榜和战斗页的纯羁绊对照榜共用此处。
   const effKeys = [];
   for (const [i, c] of st.supPick.classes) for (let k = 0; k < c; k++) effKeys.push(effKey(P.supClasses[i].eff));
   ceCounts.forEach((c, i) => { for (let k = 0; k < c; k++) effKeys.push(effKey(P.ownClasses[i].eff)); });
-  const id = effKeys.sort().join(',') + '/' +
+  const id = st.sup.row + '/' + effKeys.sort().join(',') + '/' +
     members.map((m) => (m.id != null ? 'F' + m.id : 'G' + G[m.group].key)).sort().join(',');
   top.offer(best.score, id, () => ({
     ctx: P,

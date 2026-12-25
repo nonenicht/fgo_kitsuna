@@ -10,7 +10,7 @@ export function assertOrder(p,order){
 }
 export function moveEquipment(p,order){
   assertOrder(p,order);
-  return p.map((s,i)=>({...s,ce:p[order[i]].ce,atk:p[order[i]].atk,effect:p[order[i]].effect}));
+  return p.map((s,i)=>({...s,ce:p[order[i]].ce,atk:p[order[i]].atk,effect:p[order[i]].effect,eventCe:p[order[i]].eventCe}));
 }
 export function moveLayout(cells,order){
   return cells.map((c,i)=>{

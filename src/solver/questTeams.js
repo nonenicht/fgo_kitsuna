@@ -7,7 +7,7 @@
 import { approxBoost, view } from './questRead.js';
 import {possibleCutTargets} from './cutScreen.js';
 import { vector, codeEffects } from './margins.js';
-import { npMultiplier } from './gearRules.js';
+import { npMultiplier, jointNpScale } from './gearRules.js';
 
 // 候选清单最多留几队（按分数从高到低）。只影响 pickTeams 返回多少，不影响哪些队被评。
 export const PICK = Object.freeze({ limit: 300 });
@@ -548,6 +548,15 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     const soloAt = (w) => firing[w].reduce((s, a) => s + (at[w].get(a)?.frac ?? 0), 0);
     const hard = npWaves.length ? npWaves.reduce((b, w) => (soloAt(w) < soloAt(b) ? w : b)) : null;
     const color = hard == null ? 2 : at[hard].get(firing[hard][0])?.color ?? 2;
+    const pair=hard!=null&&firing[hard].length>1;
+    const colors=pair&&firing[hard].map(a=>at[hard].get(a)?.color??0);
+    const weights=pair&&firing[hard].map(a=>{
+      let x=at[hard].get(a)?.frac??0;
+      for(const {id:h,spend} of t.members){
+        if(h!==a&&spend!=null&&hard>=spend)x*=1+(lift(a,h,hard).x-1)*kept(a,h,hard,hard-spend);
+      }
+      return x;
+    });
     const shortOf = (raw) => waves.map((_, w) => (npWaves.includes(w) ? Math.max(0, +(need(plan, w) - raw[w]).toFixed(3)) : 0));
     const chargeRows = [], damageRows = new Map();
     const rows = equipment.map((m,index) => {
@@ -557,7 +566,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
         chargeRows[slot] = {energy,gap:energy.reduce((s,e)=>s+e.gap,0)};
       }
       const {energy,gap} = chargeRows[slot];
-      const mul = m ? multiplier(m, color) : 1;
+      const mul = m ? pair ? jointNpScale(m,colors,weights) : multiplier(m, color) : 1;
       let dmg = damageRows.get(mul);
       if (!dmg) {
         const raw = t.raw.map((x,w)=>w===hard ? +(x*mul).toFixed(3) : x), short = shortOf(raw);

@@ -28,6 +28,41 @@ export function npMultiplier(m, color) {
   const b = 1000 + NEUTRAL;
   return (b + z.a) / b * (b + z.c) / b * (b + z.p + z.n) / b;
 }
+// 只用于排试算先后。一个技能的单体效果共用一个目标，全体效果只施放一次。
+// 同一件御主礼装和同一组卡色的可选加成向量只建一次，伤害权重随三人组变化。
+const jointCache=new WeakMap();
+function powerVectors(m,colors) {
+  let table=jointCache.get(m);
+  if(!table)jointCache.set(m,table=new Map());
+  const key=colors.join('/');
+  if(table.has(key))return table.get(key);
+  const powers=groups(fx(m).filter(e=>to(e)&&/^(upAtk|upDamage|upCommandall|upCommandatk|upNpdamage)$/.test(e.type)));
+  let combos=[colors.map(()=>blank())];
+  for(const skill of powers){
+    const targets=skill.some(e=>e.target==='ptOne')?colors.map((_,i)=>i):[0];
+    combos=combos.flatMap(vec=>targets.map(i=>vec.map((prev,j)=>{
+      const z={...prev};
+      for(const e of skill)if(e.target!=='ptOne'||i===j)add(z,e,colors[j]);
+      return z;
+    })));
+  }
+  const b=1000+NEUTRAL;
+  const ratios=combos.map(vec=>vec.map(z=>(b+z.a)/b*(b+z.c)/b*(b+z.p+z.n)/b));
+  table.set(key,ratios);
+  return ratios;
+}
+export function jointNpScale(m,colors,weights) {
+  if(colors.length<2)return npMultiplier(m,colors[0]);
+  const total=weights.reduce((a,b)=>a+b,0);
+  if(!total)return 1;
+  let best=0;
+  for(const v of powerVectors(m,colors)){
+    let sum=0;
+    for(let i=0;i<weights.length;i++)sum+=weights[i]*v[i];
+    if(sum>best)best=sum;
+  }
+  return best/total;
+}
 const colorOf = (team, actor, row) =>
   row?.hits?.find((h) => h.actor === actor && h.np)?.color ?? team[actor]?.matchup?.[(row?.wave ?? 1) - 1]?.[0]?.color ?? 2;
 

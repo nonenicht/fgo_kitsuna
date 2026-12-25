@@ -128,9 +128,11 @@ async function solve({ _sideAlone, localProbes,routeReview,inspectQuest,checkpoi
     const started=await ready;
     const engineStartMs=Date.now()-engineT0;
     if(practicalRefine){
-      // 新实战计算的精细降配（SPEC 第 10 节 2026-12-10）：只降 ATK 和追加技能；技能、宝具照原打法，普通卡按最弱牌规则当场判断。
+      // 原打法固定宝具和普通技能。比较御主礼装时另试账号的宝具等级、出手分工和技能时机。
       // mode：start 开始（找影响这关的追加技能、两个起点、谁和谁联动）；need 按页面上定下的值重算几位最少要的 ATK；check 核对整套
-      const {entry,mode,state,which}=practicalRefine;
+      const {entry:original,mode,state,which}=practicalRefine;
+      const comparing=(mode==='compare'||mode==='compareDeep')&&!original.activityStages;
+      const entry=comparing?(await import('../src/solver/refineRoster.js')).withRoster(original,account):original;
       const pr=await import('../src/solver/practicalRefine.js');
       const curves=pr.atkCurves(dataDir,entry.battleTeam.slice(0,3).filter(Boolean).map(t=>t.svtId));
       // 礼装等级和从者等级、芙芙联动（用户 2026-12-11）：只读没锁定的己方礼装的 ATK；锁定的不动，不用读
@@ -175,8 +177,13 @@ async function solve({ _sideAlone, localProbes,routeReview,inspectQuest,checkpoi
       if(mode==='compare'||mode==='compareDeep'){
         const {allowedCodes,compareCodes}=await import('../src/solver/refineCodes.js');
         const compare=activity?.compareActivity??(mode==='compare'?(await import('../src/solver/refineShort.js')).shortCompare:compareCodes);
-        const codes=allowedCodes(dataDir,data.mysticCodes,{practicalCodes:practicalRefine.codes},entry.refineCodes);
-        const result=await compare({entry,model,codes,deep:mode==='compareDeep',preference:practicalRefine.preference,fixedCe:fixedCeAtk(),ask:req=>engine.request(req),width:ctx.width,signal,
+        const tables=(await import('../src/solver/mystic.js')).combatTables(dataDir);
+        const codes=allowedCodes(dataDir,data.mysticCodes,{practicalCodes:practicalRefine.codes},entry.refineCodes,tables);
+        let meta;
+        if(comparing)try{
+          meta=(await import('../src/solver/manualTables.js')).readTeamEffects(dataDir,tables,entry.battleTeam.slice(0,3));
+        }catch(e){console.warn('未读到技能排序数据，沿用原有核验顺序。'+e.message);}
+        const result=await compare({entry,model,codes,meta,curves,ceCurves,deep:mode==='compareDeep',preference:practicalRefine.preference,fixedCe:fixedCeAtk(),ask:req=>engine.request(req),width:ctx.width,signal,
           progress:p=>{if(p.found||Date.now()-last>=500){last=Date.now();send({type:'progress',result:{practicalRefine:{...p,partial:true}}});}}});
         if(result.rows?.length){
           const {preferred}=await import('../src/solver/refinePreference.js');
@@ -185,7 +192,7 @@ async function solve({ _sideAlone, localProbes,routeReview,inspectQuest,checkpoi
             await improve(result.rows.filter(r=>r.attack>0&&r.extra<=best.extra));
             for(const row of result.rows.filter(r=>r.orders)){
               const info=result.outfits?.find(c=>c.id===row.mysticCode.id);
-              if(info)info[row.mode]={attack:row.attack,extra:row.extra};
+              if(info)info[row.mode]={attack:row.attack,extra:row.extra,npExtra:row.npExtra};
             }
           }
         }

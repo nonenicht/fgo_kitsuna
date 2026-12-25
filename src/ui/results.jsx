@@ -17,7 +17,7 @@ export function Results({ data, run }) {
         {res.stats.timedOut ? ' · 超时，结果可能不是最优' : ''}
       </div>
       {notes?.length > 0 && <div class="small restr">{notes.map((n) => <div>· {n}</div>)}</div>}
-      {res.results.map((r, k) => <Plan data={data} inp={inp} support={run.support} r={r} rank={k + 1} teapot={teapot} />)}
+      {res.results.map((r, k) => <Plan key={k+'|'+r.layout.cells.map(c=>c?.kind==='support'?'S':c?.id).join('/')} data={data} inp={inp} support={run.support} r={r} rank={k + 1} teapot={teapot} />)}
     </div>
   );
 }
@@ -47,6 +47,7 @@ function Plan({ data, inp, support, r, rank, teapot }) {
     <div class="card plan">
       <div class="plan-head">
         <span class="rank">第 {rank} 名</span>
+        <span class="chip info">{layout.cells.slice(0, 3).some(c => c?.kind === 'support') ? '助战前排' : '助战后排'}</span>
         {target ? (
           <span>目标 {svtName(target)}：<b class="big">{ev.target * mul}</b>　其余合计：<b>{ev.others * mul}</b>　全队：{ev.total * mul}</span>
         ) : (

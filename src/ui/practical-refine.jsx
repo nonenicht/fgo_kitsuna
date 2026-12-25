@@ -4,6 +4,7 @@ import {weakHandProgram} from '../solver/practicalEntries.js';
 import {trainingChanges} from '../solver/training.js';
 import {recordPlacement} from './refine-store.js';
 import {preferred} from '../solver/refinePreference.js';
+import {applyTraining} from '../solver/refineRoster.js';
 import {useRef,useState} from 'preact/hooks';
 import {LinkedPanel} from './linked-panel.jsx';
 import {CodesEditor} from './practical-options.jsx';
@@ -32,12 +33,13 @@ export function PracticalRefine({ codes, updateCodes, data, entry:original, runT
   const [compared,setCompared]=useState(false);
   const [outfits,setOutfits] = useState([]);
   const best=preferred(options,mode);
-  const ties=best?Array.from(new Map(options.filter(r=>r.attack===best.attack&&r.extra===best.extra)
+  const ties=best?Array.from(new Map(options.filter(r=>r.attack===best.attack&&r.extra===best.extra&&(r.npExtra??0)===(best.npExtra??0))
     .map(r=>[r.mysticCode.id,r])).values()):[];
   const displayed=ties.find(r=>r.mysticCode.id===chosen)??best;
   const stages=entry.activityStages;
   const recommended=displayed??res?.checkedStarts?.[mode];
-  const assigned=recommended?.orders?(stages?placeStages(entry,recommended.orders):moveEntry(entry,recommended.orders[0])):entry;
+  const placed=recommended?.orders?(stages?placeStages(entry,recommended.orders):moveEntry(entry,recommended.orders[0])):entry;
+  const assigned=stages?placed:applyTraining(placed,recommended);
   const changed=recommended?.stagePlans&&assigned.activityStages?.map((stage,i)=>{
     const choice=recommended.stagePlans[i];
     return {...stage,verification:{fixedPlan:choice.plan,request:{...stage.verification.request,mysticCode:choice.mysticCode}}};
@@ -118,7 +120,7 @@ export function PracticalRefine({ codes, updateCodes, data, entry:original, runT
       onChange={e=>{setAutomatic(e.currentTarget.checked);resetPlacement(null)}}/> 自动优化概念礼装位置</label>
       {edited?' · 本次按手动分配降配，恢复原分配后可自动优化。':stages?' · 手动调整请使用上方各段换位，再按全程核验结果降配。':''}</p>}
     {stages?<p class="small muted">保持 {entry.activityRuns} 局的周回安排和累计羁绊，共 {stages.length} 种实际战斗配置。全程使用同一套从者等级、ATK 芙芙和追加技能，保留各段概念礼装和助战。比较时也会尝试分段更换御主礼装。</p>:
-    <p class="small muted">只降 ATK（礼装等级 + 等级 + ATK 芙芙）和追加技能；普通技能 10、ATK 芙芙不低于 1000、单卡强化和 HP 芙芙不动。编队锁定的礼装、助战的礼装不动。
+    <p class="small muted">ATK 芙芙最低按账号现有值。比较御主礼装时优先试账号宝具等级，可以调整充能时机和跨面宝具分工。普通技能、单卡强化和 HP 芙芙沿用原解。编队锁定的礼装、助战的礼装不动。
       <Help>原打法降配固定技能、目标和宝具位置。比较御主礼装时还会尝试更换出手者、单宝具和双宝具。两种模式都重新核对发牌。
         礼装等级、等级和 ATK 芙芙在战斗里只加 ATK，所以每位只算“ATK 最少要多少”，换算按礼装和从者数据。
         练的先后：先升礼装等级，再升从者等级，最后加芙芙。
@@ -150,18 +152,21 @@ export function PracticalRefine({ codes, updateCodes, data, entry:original, runT
           {x.app.map((n,j)=>n>res.model[i].appMin[j]?' · 追加 '+(j+1)+' '+res.model[i].appMin[j]+'→'+n:'').join('')}</p>)}
         <RefinedPlan data={data} entry={selected} hint={confirmed.hint}/></details>}
       {displayed&&<><h3>{busy?'当前推荐':'推荐御主礼装'} · {mcName(data,displayed.mysticCode)}{!displayed.mixed&&' Lv.'+displayed.mysticCode.level}</h3>
-        <p>整队已验证 · 相对账号额外 ATK {displayed.attack}，追加共升 {displayed.extra} 级</p>
+        <p>整队已验证 · 相对账号额外 ATK {displayed.attack}，追加共升 {displayed.extra} 级{displayed.npExtra>0&&'，宝具共需提升 '+displayed.npExtra+' 级'}</p>
         {ties.length>1&&<div class="row gap wrap"><b>并列推荐</b>{ties.map(r=><button type="button" key={r.mysticCode.id}
           disabled={!!busy&&!['按缺口短试','深入比较御主礼装'].includes(busy)} aria-pressed={displayed.mysticCode.id===r.mysticCode.id} onClick={()=>{setChosen(r.mysticCode.id);setAdjust(false);}}>
           {mcName(data,r.mysticCode)}</button>)}</div>}
         {displayed.actual.map((x,i)=>x&&<p key={i}>{svtName(data.servants.find(s=>s.id===displayed.model[i].svtId))} · Lv.{x.lv} · ATK 芙芙 {x.fou}
+          {assigned.battleTeam[i]?.tdLv&&' · 宝具 '+assigned.battleTeam[i].tdLv+' · 技能 '+assigned.battleTeam[i].skillLvs?.join('/')}
+          {entry.currentTeam[i]?.skillLvs?.some((lv,j)=>lv<assigned.battleTeam[i]?.skillLvs?.[j])&&
+            <span class="chip warn">普通技能仍需培养，当前 {entry.currentTeam[i].skillLvs.join('/')}</span>}
           {x.app.map((n,j)=>n>displayed.model[i].appMin[j]?' · 追加 '+(j+1)+' '+displayed.model[i].appMin[j]+'→'+n:'').join('')}</p>)}
         <RefinedPlan data={data} entry={selected} hint={displayed.hint}/>
       </>}
       {summary && <p>{summary}</p>}
       {outfits.length > 0 && <details><summary>查看 {outfits.length} 件御主礼装的比较</summary>
-        <table><thead><tr><th>御主礼装</th><th>进度</th><th>额外 ATK</th><th>追加培养</th></tr></thead>
-        <tbody>{outfits.map(c=><tr key={c.id}><td>{mcName(data,c)}{c.level?' Lv.'+c.level:''}</td><td>{c.status}{c.reason&&c[mode]?.attack!==0&&<div>{c.reason}</div>}</td><td>{c[mode]?.attack ?? '—'}</td><td>{c[mode]?.extra ?? '—'}</td></tr>)}</tbody></table></details>}
+        <table><thead><tr><th>御主礼装</th><th>进度</th><th>额外 ATK</th><th>追加培养</th>{!stages&&<th>宝具提升</th>}</tr></thead>
+        <tbody>{outfits.map(c=><tr key={c.id}><td>{mcName(data,c)}{c.level?' Lv.'+c.level:''}</td><td>{c.status}{c.reason&&c[mode]?.attack!==0&&<div>{c.reason}</div>}</td><td>{c[mode]?.attack ?? '—'}</td><td>{c[mode]?.extra ?? '—'}</td>{!stages&&<td>{c[mode]?c[mode].npExtra??0:'—'}</td>}</tr>)}</tbody></table></details>}
     </div>
     {displayed&&!adjust&&<button type="button" disabled={!!busy} onClick={()=>setAdjust(true)}>调整三人 ATK 和 Append</button>}
     {result&&seed&&(!displayed||adjust)&&<LinkedPanel key={panel+'-'+(displayed?.mysticCode.id??'original')} data={data} entry={selected} model={recommended?.model??result.model} initialTable={recommended?.orders?undefined:result.linked} linkedSource={recommended?.orders?undefined:(result.linkedSource??confirmed?.linkedSource)} seed={seed} request={call} busy={!!busy}/>}

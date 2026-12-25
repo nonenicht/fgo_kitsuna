@@ -7,10 +7,10 @@ import { fouUp } from '../src/solver/refineAtk.js';
 // 等级 L 的 ATK = 10000 + 50 × L（假的成长曲线）
 const curve = Array.from({ length: 120 }, (_, k) => 10000 + 50 * (k + 1));
 const svt = (id, lv, fou, app) => ({ svtId: id, lv, atkFou: fou, appendLvs: app, skillLvs: [10, 10, 10] });
-// 三位：1、2 出手，3 辅助。账号现有 等级 100、芙芙 0、追加 0；计算基准 等级 120、芙芙 2000、追加 10
+// 三位：1、2 出手，3 辅助。账号现有等级 100、芙芙 1000、追加 0，计算基准等级 120、芙芙 2000、追加 10
 const entry = {
   layout: [{ kind: 'own', id: 1 }, { kind: 'own', id: 2 }, { kind: 'own', id: 3 }],
-  currentTeam: [svt(1, 100, 0, [0, 0, 0, 0, 0]), svt(2, 100, 0, [0, 0, 0, 0, 0]), svt(3, 100, 0, [0, 0, 0, 0, 0]), null, null, null],
+  currentTeam: [svt(1, 100, 1000, [0, 0, 0, 0, 0]), svt(2, 100, 1000, [0, 0, 0, 0, 0]), svt(3, 100, 1000, [0, 0, 0, 0, 0]), null, null, null],
   battleTeam: [svt(1, 120, 2000, [10, 10, 10, 10, 10]), svt(2, 120, 2000, [10, 10, 10, 10, 10]), svt(3, 120, 2000, [10, 10, 10, 10, 10]), null, null, null],
 };
 const S = (t) => curve[t.lv - 1] + t.atkFou;
@@ -21,7 +21,7 @@ function ctxWith(pass) {
 }
 
 describe('范围和换算', () => {
-  it('下限是账号现有（芙芙最低 1000），上限是计算基准', () => {
+  it('下限是账号现有，上限是计算基准', () => {
     const m = refineModel({ entry, curves: { 1: curve, 2: curve, 3: curve } })[0];
     expect(m).toMatchObject({ lvMin: 100, lvMax: 120, fouMin: 1000, fouMax: 2000, sMin: 15000 + 1000, sMax: 16000 + 2000 });
   });
@@ -96,7 +96,7 @@ const app0 = () => [0, 0, 0, 0, 0], app10 = () => [10, 10, 10, 10, 10];
 const entryCe = {
   layout: [{ kind: 'own', id: 1 }, { kind: 'own', id: 2 }, { kind: 'own', id: 3 }],
   ceLocked: [false, true, false],
-  currentTeam: [{ ...svt(1, 100, 0, app0()), ce: ce(900, 60) }, { ...svt(2, 100, 0, app0()), ce: ce(901, 100) }, { ...svt(3, 100, 0, app0()), ce: ce(902, 100) }, null, null, null],
+  currentTeam: [{ ...svt(1, 100, 1000, app0()), ce: ce(900, 60) }, { ...svt(2, 100, 1000, app0()), ce: ce(901, 100) }, { ...svt(3, 100, 1000, app0()), ce: ce(902, 100) }, null, null, null],
   battleTeam: [{ ...svt(1, 120, 2000, app10()), ce: ce(900, 100) }, { ...svt(2, 120, 2000, app10()), ce: ce(901, 100) }, { ...svt(3, 120, 2000, app10()), ce: ce(902, 100) }, null, null, null],
 };
 const curves3 = { 1: curve, 2: curve, 3: curve };

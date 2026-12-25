@@ -3,6 +3,9 @@ import {discreteState,teamOf} from './practicalRefine.js';
 import {hintPlanOf,verified} from './verifiedBond.js';
 import {checkWithColors,refinedPlan,hasLockIncome} from './refineCards.js';
 import {sOf} from './refineAtk.js';
+import {accountRoutes} from './accountRoutes.js';
+import {npCost,rosterModel} from './refineRoster.js';
+import {preferred} from './refinePreference.js';
 
 const slots=[0,1,2];
 const unique=xs=>[...new Set(xs)];
@@ -22,14 +25,31 @@ function useful(effect,kind) {
   return kind==='damage' && ((effect.offense && !/^gainNp/.test(effect.key)) || /gainStar|upCritical/i.test(effect.key));
 }
 
-// A short pass starts with the current roster, introducing training only for the reported gap.
-export async function shortCompare({entry,model,codes,ask,width=1,preference='atkFirst',signal,progress=()=>{}}) {
+// 先试账号原练度，按实际缺口加练。没有可调的分工时直接进原来的逐件短试。
+export async function shortCompare({entry,model,codes,ask,meta,curves,ceCurves,width=1,preference='atkFirst',signal,progress=()=>{}}) {
   const {fixedPlan:base,request}=entry.verification;
   const floor=model.map(m=>m.own?{lv:m.lvMin,fou:m.fouMin,ceLv:m.ceLvMin,app:[...m.appMin]}:null);
   const ceiling=discreteState(model,model.map(m=>m.own?{s:m.sMax,app:[...m.appMax]}:null));
   const rows=[],errors=[],outfits=codes.map(({id,name,level})=>({id,name,level,status:'待比较'}));
   let next=0,done=0,checks=0;
   const frame=(stage,found=false)=>progress({stage,found,checks,done,rows:[...rows],outfits:outfits.map(x=>({...x}))});
+  const complete=new Set();
+  const own=rosterModel(model);
+  const lowerNp=!!meta?.length&&npCost(model)>0;
+  // 需要降宝时，先用已经通过的原打法衡量缺口。后面每件仍独立核验。
+  if(lowerNp)codes=[...codes].sort((a,b)=>Number(b.id===request.mysticCode?.id)-Number(a.id===request.mysticCode?.id));
+  const atFloor=()=>rows.some(r=>!r.attack&&!r.extra&&!r.npExtra);
+  await accountRoutes({entry,model,meta,codes,curves,ceCurves,width,signal,ask:req=>{
+    checks++;return ask(req);
+  },onRow:row=>{
+    const info=outfits.find(x=>x.id===row.mysticCode.id);
+    const cost=rowCost(row.model,row.starts.atkFirst,row.actual);
+    rows.push({...row,...cost,npExtra:npCost(row.model)});
+    info.atkFirst=info.appendFirst={attack:cost.attack,extra:cost.extra};
+    info.status='已验证 · 账号 ATK、宝具和追加';
+    complete.add(info.id);done++;
+    frame(info.name,true);
+  }});
   async function examine(code,info) {
     const mysticCode={id:code.id,name:code.name,level:code.level};
     let furthest=-1;
@@ -51,21 +71,27 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
     }
     const seed=await quickProof(base,code,code.id===request.mysticCode?.id,
       async p=>replay(entry.battleTeam.slice(0,3),p));
-    // A failed ceiling probe does not rule out a working account-floor replay.
+    // 上限失败也要试账号原练度，避免多打伤害反而影响后续回收。
     const income=hasLockIncome(entry);
     const plan=seed?{...refinedPlan(seed,base),flexTarget:true}
       :{...base,flexTarget:true,fixedTurns:base.fixedTurns.map(t=>({...t,skills:t.skills.filter(a=>a.mc==null)}))};
     const low=teamOf({entry,model},floor);
-    const fail=note(await replay(low,plan));
-    function save(proof,actual) {
-      const state=actual.map((x,i)=>x&&({s:sOf(model[i],x),app:x.app}));
-      const cost=rowCost(model,state,actual);
-      rows.push({model,actual,...cost,mode:'atkFirst',starts:{atkFirst:state,appendFirst:state},mysticCode,
+    function save(proof,actual,used=model,baseline=false) {
+      const state=actual.map((x,i)=>x&&({s:sOf(used[i],x),app:x.app}));
+      const cost=rowCost(used,state,actual);
+      rows.push({model:used,actual,...cost,npExtra:npCost(used),mode:'atkFirst',starts:{atkFirst:state,appendFirst:state},mysticCode,
         plan:refinedPlan(proof,base),hint:hintPlanOf(proof,slots,slots)});
-      info.atkFirst=info.appendFirst={attack:cost.attack,extra:cost.extra};
-      info.status=cost.attack===0?'已验证 · 账号 ATK':'已验证 · 需提高 ATK';
+      info.atkFirst=info.appendFirst={attack:cost.attack,extra:cost.extra,npExtra:npCost(used)};
+      info.status=baseline?'基准可过 · 未细降':cost.attack===0?'已验证 · 账号 ATK':'已验证 · 需提高 ATK';
       frame(code.name,true);
     }
+    // 还有机会并列的礼装照试。已有零增量的结果时，其他礼装的额外培养
+    // 不能改善推荐；保留其经过重放的上限，深入比较仍可单独降低。
+    if(lowerNp){
+      const actual=await replay(teamOf({entry,model:own},floor),plan);
+      if(verified(actual)&&!actual.budget){save(actual,floor,own);return;}
+    }
+    const fail=note(await replay(low,plan));
     async function repair(p,q) {
       if(verified(q)){save(q,floor);return true;}
       const gap=gapOf(q),i=gap.actor,m=model[i];
@@ -102,6 +128,11 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
         if(verified(q)){save(q,floor);return;}
         pending.push([p,q]);
       }
+    }
+    if(meta?.length&&seed&&atFloor()&&!income&&preference==='atkFirst'){
+      const top=teamOf({entry,model},ceiling);
+      const proof=await replay(top,plan);
+      if(verified(proof)&&!proof.budget){save(proof,ceiling,model,true);return;}
     }
     if(preference==='appendFirst'){
       const actual=ceiling.map((x,k)=>x&&({...x,app:floor[k].app}));
@@ -154,7 +185,8 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
   async function worker(){
     while(next<codes.length){
       signal?.throwIfAborted();
-      const i=next++,code=codes[i],info=outfits[i];
+      const code=codes[next++],info=outfits.find(x=>x.id===code.id);
+      if(complete.has(code.id))continue;
       info.status='短试中';frame(code.name);
       try{await examine(code,info);}
       catch(error){if(signal?.aborted)throw error;info.status='检查遇到错误';info.reason=error.message;errors.push({id:code.id,name:code.name,reason:error.message});}
@@ -162,5 +194,27 @@ export async function shortCompare({entry,model,codes,ask,width=1,preference='at
     }
   }
   await Promise.all(Array.from({length:Math.min(codes.length,Math.max(1,width))},worker));
+  // 改动过技能、追加或 ATK 后，之前的低宝失败已不能说明问题。只为当前
+  // 推荐补一次低宝重放，失败时不改已验证过的结果，也不遍历每档宝具。
+  const best=lowerNp&&preferred(rows,preference);
+  if(best?.npExtra>0&&(best.attack||best.extra)){
+    const mc=best.mysticCode;
+    try{
+      const team=teamOf({entry,model:own},best.actual);
+      const proof=await checkWithColors(best.plan,async plan=>{
+        signal?.throwIfAborted();
+        checks++;
+        const q=await ask({...request,mode:'planCheck',mysticCode:mc,team,plan});
+        if(!q.ok)throw Error(q.error??q.reason??'战斗引擎失败');
+        return q.plan;
+      },base);
+      if(verified(proof)&&!proof.budget){
+        Object.assign(best,{model:own,npExtra:0,plan:refinedPlan(proof,base),hint:hintPlanOf(proof,slots,slots)});
+        const info=outfits.find(c=>c.id===mc.id);
+        info.atkFirst=info.appendFirst={...info.atkFirst,npExtra:0};
+        frame(mc.name,true);
+      }
+    }catch(e){if(signal?.aborted)throw e;errors.push({id:mc.id,name:mc.name,reason:e.message});}
+  }
   return {rows,outfits,errors,done,checks,short:true};
 }

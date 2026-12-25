@@ -359,12 +359,13 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
       // 只有本任务的实际证明才能与这里的礼装、技能分工配对。后续提分由 onWin 更新榜单。
       function record(route){
         if(g.hit)return;
+        const confirmed=route.mysticCode??mc;
         g.hit=true;sched?.win(tokens,original.p.waves);
         stats.found++;
-        x.run={ok:true,level:route.level,mc,invest:r.invest,at:g.entries.indexOf(x)+1,
+        x.run={ok:true,level:route.level,mc:confirmed,invest:r.invest,at:g.entries.indexOf(x)+1,
           of:g.entries.length,sec:(g.ms+now()-g.since)/1000,turns:route.turns};
         teams.push(g.shape?{...x,ids,formChoice:g.shape}:x);
-        onRoute({ids:actual,...(activeShape&&{formChoice:activeShape}),mc,turns:route.turns,waves:route.waves,level:route.level,coverageModel:'cards-v2'});
+        onRoute({ids:actual,...(activeShape&&{formChoice:activeShape}),mc:confirmed,turns:route.turns,waves:route.waves,level:route.level,coverageModel:'cards-v2'});
         if(stopAfter&&bond.count()>=stopAfter&&!aborted){stats.stoppedBy='count';aborted=true;wake();}
       }
       function after(ranked){

@@ -33,8 +33,11 @@ export function readTeamEffects(dir, {BS, BF}, team) {
         .sort((a,b)=>(b.priority??0)-(a.priority??0)||b.id-a.id)[0];
       return choice?effects(BS.get(choice.id)??choice,t.skillLvs?.[i]??10):[];
     });
-    const blocks=(s?.noblePhantasms??[]).some(n=>eligible(n)&&!rules.some(r=>r.tds?.includes(n.id))&&effects(tds.get(n.id)??n,t.tdLv??1)
+    const options=(s?.noblePhantasms??[]).filter(n=>eligible(n)&&!rules.some(r=>r.tds?.includes(n.id)));
+    const chosen=options.sort((a,b)=>(b.priority??0)-(a.priority??0)||b.id-a.id)[0];
+    const np=tds.get(chosen?.id)??chosen;
+    const blocks=options.some(n=>effects(tds.get(n.id)??n,t.tdLv??1)
       .some(e=>/^enemy/.test(e.range)&&['invincible','avoidance','specialInvincible'].includes(e.type)));
-    return {skills,blocks};
+    return {skills,blocks,color:Number(np?.card)||0,area:np?.effectFlags?.includes('attackEnemyAll')};
   });
 }

@@ -442,6 +442,27 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     return traitCache['${i.skill!.id}/${i.skillLv}'] ??= _traitsOf(anySkillFunctions(i.skill!, i.skillLv));
   }
   bool needsTarget(_Skill s) => needsAllyTarget(info(s)!.skill!, info(s)!.skillLv);
+
+  // 双宝具不能默认把御主的单体魔放给第二人。看施放前的实际宝具颜色，
+  // 变身或换色后不沿用开局资料。只改试算顺序，宝威、普通卡等仍可能有用。
+  int boostTarget(_Skill s, List<int> nps) {
+    if (s.svt != null || nps.length < 2 || !needsTarget(s)) return nps.last;
+    final colors = <int>{};
+    for (final f in effects(s)) {
+      if (f.funcTargetType != FuncTargetType.ptOne) continue;
+      for (final buff in f.buffs) {
+        if (buff.type.name != 'upCommandall' && buff.type.name != 'upCommandatk') continue;
+        colors.addAll(buff.ckSelfIndv);
+      }
+    }
+    if (colors.isNotEmpty) {
+      for (final i in nps.reversed) {
+        final np = ally(i)?.getNPCard();
+        if (np != null && colors.contains(CardType.getBaseTrait(np.cardType)?.value)) return i;
+      }
+    }
+    return nps.last;
+  }
   // 缓存仅存在于同一 planSearch 的固定战斗输入内。键为完整、按顺序的实际动作，
   // 不用 NP、HP 等不完整摘要。上界构造会直接改状态，因此完全绕开此缓存。
   final memoHits=plan['_hits'] as Map<String,(_Hit,int)>?;
@@ -786,8 +807,9 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     final criticalIds=(hit.info['criticalIds'] as List<int>?) ??
         (hit.crit ? chain.where((i)=>i>=0).toList() : <int>[]);
     final actions = _actions(battle,chain,criticalIds);
-    final npInfo = formTeam ? {for (final f in nps) f: {
-      'td':ally(f)?.getCurrentNP()?.id, 'color':ally(f)?.getCurrentNP()?.svt.card,
+    // 御主技能可能同时提供卡色和宝威。带回出手时的颜色，供已通过的编成判断实际受益者。
+    final npInfo = formTeam || used.any((s) => s['mc'] != null) ? {for (final f in nps) f: {
+      if (formTeam) 'td':ally(f)?.getCurrentNP()?.id, 'color':ally(f)?.getNPCard()?.cardType,
     }} : null;
     await _strictTurn(battle,actions,lockedIncome:hit.info['lockedIncome']==true);
     sims++;
@@ -869,6 +891,15 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     } else {
       ways.add([for (int i = 0; i < single.length; i++) nps.last]);
       ways.add([for (int i = 0; i < single.length; i++) nps.first]);
+    }
+    if (ways.length > 1 && single.any((s) => s.svt == null)) {
+      final order = [for (final s in single) boostTarget(s, nps)];
+      final index = ways.indexWhere((v) => v.asMap().entries.every((e) => order[e.key] == e.value));
+      if (index > 0) {
+        ways.insert(0, ways.removeAt(index));
+      } else if (index < 0) {
+        ways.insert(0, order);
+      }
     }
     for (final way in ways) {
       if (over()) break;
@@ -980,8 +1011,9 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     if (hints && hinted.isNotEmpty && !over()) {
       final ok = await branch(used, () async {
         for (final s in hinted) {
-          await fire(s, nps.last);
-          used.add({...s.move(nps.last), 'for': 'hint'});
+          final recipient = boostTarget(s, nps);
+          await fire(s, recipient);
+          used.add({...s.move(recipient), 'for': 'hint'});
         }
         if (!canFire(nps)) return false;
         final hit = await assess(w, nps);
@@ -1010,7 +1042,11 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       final t = traits(s);
       if (t.risky || !t.helps) continue;
       if (needsTarget(s)) {
-        for (final f in nps.reversed) items.add(_Item(s, f));
+        final first = boostTarget(s, nps);
+        items.add(_Item(s, first));
+        for (final f in nps.reversed) {
+          if (f != first) items.add(_Item(s, f));
+        }
       } else {
         items.add(_Item(s, nps.first));
       }
@@ -1192,7 +1228,26 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         list.add([mask, sum - need, cost, count]);
       }
       list.sort((a, b) => a[1] != b[1] ? a[1] - b[1] : a[2] != b[2] ? a[2] - b[2] : a[3] - b[3]);
-      return [for (final x in list.take(plan['extended']==true?8:2)) x[0]];
+      final masks = [for (final x in list.take(plan['extended']==true?8:2)) x[0]];
+      // 不扩大或缩小搜索宽度。若入选的两种方式都能补上缺口，先把
+      // 能覆盖后面的长效增伤群充开掉，给下一面留出御主技能。
+      if (w < last && masks.length > 1) {
+        int master = 0, lasting = 0;
+        for (int i = 0; i < cands.length; i++) {
+          if (cands[i].skill.svt == null) master |= 1 << i;
+        }
+        if (masks.first & master != 0) {
+          for (int i = 0; i < cands.length; i++) {
+            final skill = cands[i].skill;
+            if (skill.svt == null || !traits(skill).buffy || traits(skill).stars) continue;
+            final fs = effects(skill);
+            if (_partyCharge(fs) && _lasting(fs, info(skill)!.skillLv, last-w+1)) lasting |= 1 << i;
+          }
+          final pos = masks.indexWhere((x) => x & master == 0 && x & lasting != 0);
+          if (pos > 0) masks.insert(0, masks.removeAt(pos));
+        }
+      }
+      return masks;
     }
 
     var cands = await measure();
