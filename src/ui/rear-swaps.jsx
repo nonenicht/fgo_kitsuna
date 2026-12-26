@@ -6,10 +6,12 @@ import { useState } from 'preact/hooks';
 import { CEName, svtName } from './common.jsx';
 import { Help } from './help.jsx';
 import { localJob } from './refine-store.js';
+import { BondFilter, BondTag, useBondFilter } from './bond-filter.jsx';
 
 const SHOW = 12;
 
 export function RearSwaps({ data, e, run, runLocal, blocked, preview = null }) {
+  const bond=useBondFilter();
   // preview：开发预览用的现成结果（#preview-result），正式界面不传
   const [rear, setRear] = useState(preview), [error, setError] = useState(''), [loading, setLoading] = useState(false);
   const [checks, setChecks] = useState({}), [more, setMore] = useState({});
@@ -62,7 +64,7 @@ export function RearSwaps({ data, e, run, runLocal, blocked, preview = null }) {
   const list = (key, swaps, label) => {
     const shown = more[key] ? swaps : swaps.slice(0, SHOW);
     return <span class="swap-list">
-      {shown.map((s) => chip(s, label(s)))}
+      {shown.map((s) => <>{chip(s, label(s))}{s.svt&&<BondTag id={s.svt} name={label(s)} assist={e.layout[s.index]?.kind==='support'}/>}</>)}
       {swaps.length > SHOW && <button type="button" class="link" onClick={() => setMore((m) => ({ ...m, [key]: !m[key] }))}>{more[key] ? '收起' : '共 ' + swaps.length + ' 种，全部显示'}</button>}
       {!frontOnly && swaps.length > 1 && <button type="button" class="ghost" disabled={!!blocked} onClick={() => checkAll(swaps)}>这一行全部核对</button>}
     </span>;
@@ -80,14 +82,15 @@ export function RearSwaps({ data, e, run, runLocal, blocked, preview = null }) {
     {loading && <p class="small muted">正在计算……</p>}
     {error && <p class="warn">{error}</p>}
     {failed && <p class="small warn">有的核对出错了（✗），把鼠标移到上面看原因。</p>}
+    {rear&&<BondFilter state={bond}/>}
     {rear && rear.slots.map((slot) => {
       const who = sv(slot.svt);
-      const svtSwaps = (slot.svtAlts ?? []).map((id) => ({ index: slot.index, svt: id }));
+      const svtSwaps = (slot.svtAlts ?? []).filter(bond.includes).map((id) => ({ index: slot.index, svt: id }));
       return <div class="rear-slot">
         <div class="rear-who"><b>后排 {slot.index - 2}</b> · {who ? svtName(who) : slot.svt}{slot.kind === 'support' && '（助战）'}</div>
         <div class="pb-line"><span class="pb-tag">{slot.kind === 'support' ? '换助战' : '换从者'}</span>
           {svtSwaps.length ? list('s' + slot.index, svtSwaps, (s) => svtName(sv(s.svt)) || String(s.svt))
-            : <span class="muted small">没有羁绊不变的换法{slot.kind === 'own' ? '（或这一格在编队里锁定了）' : ''}</span>}</div>
+            : <span class="muted small">{bond.active?'筛选范围内没有等分换法':'没有羁绊不变的换法'}{slot.kind === 'own' ? '（或这一格在编队里锁定了）' : ''}</span>}</div>
         {slot.ces.map((c) => {
           const swaps = c.alts.map((a) => ({ index: slot.index, ce: { k: c.k, id: a.id, build: a.build ?? null } }));
           return <div class="pb-line"><span class="pb-tag">{c.k ? '报酬位礼装' : '礼装'}</span>

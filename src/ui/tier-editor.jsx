@@ -2,6 +2,7 @@
 // 逐层展开查看，批量勾选后可直接采用培养默认值，或单独调整。
 // 手动放的标“手动”，点 × 取消：账号里有的回到规则分的层，账号里没有的不在任何一层。
 import { useState } from 'preact/hooks';
+import { BondTag, BondFilter, useBondFilter } from './bond-filter.jsx';
 import { Modal, ServantPickerModal, svtName } from './common.jsx';
 import { Help } from './help.jsx';
 import { bonusCandidates } from '../solver/practicalSettings.js';
@@ -15,6 +16,7 @@ export function UnownedConfigModal({ data, id, title, initial, onSave, onClose, 
   const sv = data.servants.find((x) => x.id === id);
   const [c, setC] = useState(()=>normalizeConfig(initial ?? FULL_CONFIG));
   return <Modal title={title ?? '配置 · '+svtName(sv)} onClose={onClose}>
+    <BondTag id={id} name={svtName(sv)}/>
     <p class="small">{owned?'实际计算不会低于账号现有练度。':'未持有的从者只用于模拟，不会写入账号。'}单独保存后可随时恢复跟随。</p>
     <BuildInputs value={c} onChange={setC} showExtra/>
     <div class="row gap wrap"><button class="primary" onClick={()=>onSave(normalizeConfig(c))}>保存</button>
@@ -23,6 +25,7 @@ export function UnownedConfigModal({ data, id, title, initial, onSave, onClose, 
 }
 
 export function TierEditor({ data, s, update, account, quest }) {
+  const bond=useBondFilter();
   const bonus=bonusCandidates(data,quest,s);
   const rules = normalizeRules(s.tierRules);
   const manual = s.tierManual ?? {}, configs = s.tierConfigs ?? {};
@@ -40,6 +43,7 @@ export function TierEditor({ data, s, update, account, quest }) {
     const label = svtName(sv) + (x.owned ? '' : '（没有）');
     return <span class="tier-chip">
       <button class="link" title="逐人调整" onClick={() => setConfig({ id:x.id, tier })}>{label}</button>
+      <BondTag id={x.id} name={svtName(sv)}/>
       {x.manual && <><span class="muted small">手动</span>
         <button class="link" title={x.owned ? '取消手动，回到规则分的层' : '移出（不在任何一层）'} onClick={() => save(removeManual({ manual, configs }, x.id, x.owned))}>×</button></>}
     </span>;
@@ -50,14 +54,16 @@ export function TierEditor({ data, s, update, account, quest }) {
     <h3>分层 <Help>账号导入时按规则自动分层，账号里没有的从者不在任何一层。点“批量加入”可以勾选多位。账号里没有的会先列出来，能直接确认默认值、调整练度或移除。
       手动放的重新导入账号时保留。每关单独指定的名单不随分层变化。</Help></h3>
     <p class="small muted">当前关卡 · {quest?.cn??quest?.jp??'尚未选择'}　点击从者可调整练度。加入某层会改变全局分层，只想改本关请到配队计算页。</p>
+    <BondFilter state={bond}/>
+    {bond.active&&<p class="small muted">这里仅筛选已分层的从者。通过「批量加入」可筛选并勾选新成员。</p>}
     {[0, 1, 2].map((i) => <div class="tier-box">
       <div class="row gap wrap">
         <button class="link" onClick={() => setOpen(open === i ? -1 : i)}>{open === i ? '▾' : '▸'} {TIER_NAMES[i]}</button>
-        <span class="muted small">{lists[i].length} 位 · {ruleText(i)}</span>
+        <span class="muted small">{bond.active&&lists[i].filter(x=>bond.includes(x.id)).length+'/'}{lists[i].length} 位 · {ruleText(i)}</span>
         <button title={'把从者放进' + TIER_NAMES[i]} onClick={() => setPicking({tier:i})}>+ 批量加入</button>
         <button disabled={!bonus.some(id=>!lists[i].some(x=>x.id===id))} onClick={()=>setPicking({tier:i,event:true})}>加入活动羁绊加成从者</button>
       </div>
-      {open === i && <div class="tier-chips">{lists[i].length ? lists[i].map((x) => chip(x, i)) : <span class="muted small">这一层没有从者</span>}</div>}
+      {open === i && <div class="tier-chips">{lists[i].some(x=>bond.includes(x.id)) ? lists[i].filter(x=>bond.includes(x.id)).map((x) => chip(x, i)) : <span class="muted small">这一层没有符合条件的从者</span>}</div>}
     </div>)}
     <div class="row gap wrap">
       <button onClick={() => setEditRules(!editRules)}>{editRules ? '收起规则' : '改规则…'}</button>

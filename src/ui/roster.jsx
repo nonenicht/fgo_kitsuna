@@ -3,6 +3,8 @@ import {blankServant,copiesOf,edit,get} from '../account/profile.js';
 import catalog from '../account/catalog.js';
 import {ceLimits} from '../solver/trainingCatalog.js';
 import {Help} from './help.jsx';
+import {BondTag,BondFilter,useBondFilter} from './bond-filter.jsx';
+import {bondValue,rankOf} from '../account/bondRanks.js';
 
 const fields=[
   ['lv','等级',1,120],['limitCount','再临',0,4],['tdLv','宝具',1,5],['atkFou','ATK 芙芙',0,3000],['hpFou','HP 芙芙',0,3000],
@@ -22,12 +24,14 @@ function NumberBox({value,min=0,max=999,step=1,set,optional=false}){
     onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/>;
 }
 export function Roster({data,session,all,account:a,servantId=null}){
+  const filter=useBondFilter();
   const p=session.value,edits=all?p.allEdits:p.edits,training=all?p.allTraining:p.training;
   const [tab,T]=useState('sv'),[query,Q]=useState(''),[id,I]=useState(null),[owned,O]=useState(false);
   const [batch,B]=useState('tdLv'),[value,V]=useState(1);
   const list=tab==='sv'?data.servants:tab==='ce'?data.ces:tab==='code'?catalog.codes:catalog.uniforms;
   const inv=tab==='sv'?a.servants:tab==='ce'?a.ces:tab==='code'?a.commandCodes:a.mysticCodes;
-  const filtered=list.filter(x=>(!owned||inv?.[x.id])&&[label(x),x.jp,x.mc,x.clsName,...(x.nick??[])].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const filteringBond=tab==='sv'&&filter.active;
+  const filtered=list.filter(x=>(tab!=='sv'||filter.includes(x.id))&&(filteringBond||!owned||inv?.[x.id])&&[label(x),x.jp,x.mc,x.clsName,...(x.nick??[])].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const selected=servantId!=null?data.servants.find(x=>x.id===servantId):filtered.find(x=>x.id===id)??filtered[0],key=selected?.id;
   const save=changes=>session.edit(old=>edit(old,all,changes));
   const put=(path,v)=>save({[path]:v});
@@ -76,14 +80,15 @@ export function Roster({data,session,all,account:a,servantId=null}){
     <h2>{all?'全图鉴假设':'持有与练度'} · 单项修改和培养范围</h2>
     <p class="small">改了自动保存。<Help>“锁定”：实战计算的培养不能改这一项。
       “上限”：这一骑这一项最多练到多少；和实战计算里的培养上限一起用，取低的那个。留空就只看实战计算里的上限；那里没勾的项目不培养。
-      宝具、再临和礼装突破不会被培养改动。绊 15、形态和冠位在各自的页面改。</Help></p>
+      宝具、再临和礼装突破不会被培养改动。点名字旁的羁绊等级可直接修改。形态和冠位在各自的页面改。</Help></p>
     {servantId==null&&<><div class="row gap wrap">{Object.entries({sv:'从者',ce:'概念礼装',code:'账号纹章总数',mc:'御主礼装'}).map(([k,n])=><button class={tab===k?'primary':''} onClick={()=>{T(k);I(null);Q('');}}>{n}</button>)}</div>
     <div class="row gap wrap">
       <input type="search" placeholder="名字、编号或职阶" value={query} onInput={e=>Q(e.currentTarget.value)}/>
-      <label><input type="checkbox" checked={owned} onChange={e=>O(e.currentTarget.checked)}/> 仅持有</label>
+      {!filteringBond&&<label><input type="checkbox" checked={owned} onChange={e=>O(e.currentTarget.checked)}/> 仅持有</label>}
       <span>{filtered.length} 项</span>
-      <select value={key} onChange={e=>I(+e.currentTarget.value)}>{filtered.map(x=><option value={x.id}>{inv?.[x.id]?'✓ ':''}{label(x)}</option>)}</select>
+      <select value={key} onChange={e=>I(+e.currentTarget.value)}>{filtered.map(x=><option value={x.id}>{inv?.[x.id]?'✓ ':''}{label(x)}{tab==='sv'?' · 羁绊 '+(rankOf(a.bond,x.id)??'未记录'):''}</option>)}</select>
     </div>
+    {tab==='sv'&&<BondFilter state={filter}/>}
     {tab==='sv'&&<details><summary>批量修改筛选内所有持有从者</summary>
       <select value={batch} onChange={e=>{const k=e.currentTarget.value;B(k);V(batchFields.find(x=>x[0]===k)[2]);}}>{batchFields.map(([k,n])=><option value={k}>{n}</option>)}</select>
       <NumberBox key={batch} value={value} min={min} max={max} step={batch.startsWith('card')?20:1} set={V}/>
@@ -92,7 +97,7 @@ export function Roster({data,session,all,account:a,servantId=null}){
     </details>}
     </>}
     {selected&&<div key={tab+key}>
-      <h3>{label(selected)}</h3>
+      <h3>{label(selected)} {tab==='sv'&&<BondTag id={key} name={label(selected)}/>}</h3>
       {tab==='sv'?<>
         <label><input type="checkbox" checked={!!sv} onChange={e=>put(path+'owned',e.currentTarget.checked)}/> 计入持有池</label> {reset(path+'owned')}
         {sv&&<>
@@ -108,8 +113,10 @@ export function Roster({data,session,all,account:a,servantId=null}){
                 <td>{fixed?'固定':lock(k)}</td><td>{!fixed&&!code&&cap(k,min,max,step)}</td><td>{reset(path+k)}</td></tr>;
             })}
           </tbody></table>
-          <label>绊等级 <NumberBox value={a.bond[key]?.rank??0} max={20} set={rank=>put('bond.'+key,{max:a.bond[key]?.max??10,rank})}/></label>
-          <label>绊上限 <NumberBox value={a.bond[key]?.max??10} max={20} set={max=>put('bond.'+key,{rank:a.bond[key]?.rank??0,max})}/></label> {reset('bond.'+key)}
+          {!filter.active&&<><label>羁绊等级 <NumberBox value={rankOf(a.bond,key)} max={Math.max(20,a.bond[key]?.max??0)}
+            set={rank=>put('bond.'+key,bondValue(rank,a.bond[key]?.max))}/></label>
+          {rankOf(a.bond,key)!=null&&<label>羁绊上限 <NumberBox value={a.bond[key].max??10} min={a.bond[key].rank} max={Math.max(20,a.bond[key].max??0)}
+            set={max=>put('bond.'+key,bondValue(a.bond[key].rank,max))}/></label>} {reset('bond.'+key)}</>}
         </>}
       </>:tab==='ce'?<>
         {copies.map((c,i)=><div class="row gap wrap">

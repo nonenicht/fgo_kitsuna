@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { BondFilter, BondTag, useBondFilter } from './bond-filter.jsx';
 import { evaluateLayout, formCost } from '../core/bond.js';
 import { Face, svtName, CEName, pct } from './common.jsx';
 import { ceStatsText } from '../solver/ceStats.js';
@@ -23,6 +24,7 @@ export function Results({ data, run }) {
 }
 
 function Plan({ data, inp, support, r, rank, teapot }) {
+  const bond = useBondFilter();
   // 用户可以把等价从者换上去（cost 放得下就行）：swaps = { 格子: 从者 id }
   const [swaps, setSwaps] = useState({});
   // 展开状态放在这里（下面的小组件每次渲染都是新函数，自己的 state 会被重置）
@@ -57,6 +59,9 @@ function Plan({ data, inp, support, r, rank, teapot }) {
         {Object.keys(swaps).length > 0 && <button class="link" onClick={() => setSwaps({})}>还原</button>}
         {ev.problems.length > 0 && <span class="warn">⚠ {ev.problems.join('；')}</span>}
       </div>
+      {Object.values(r.alts??{}).some(a => a?.svtAlts?.length) && <div class="row gap wrap">
+        <span class="muted small">筛选等价从者</span><BondFilter state={bond}/>
+      </div>}
       <div class="grid6 result">
         <div class="row-label">前排</div>
         {layout.cells.slice(0, 3).map((c, i) => <ResultCell c={c} i={i} alt={r.alts[i]} row={c?.kind === 'own' ? rowOf.get(c.id) : null} />)}
@@ -73,7 +78,7 @@ function Plan({ data, inp, support, r, rank, teapot }) {
       return (
         <div class="cell support">
           <div class="muted small">助战</div>
-          {c.id != null && svById(c.id) && <div class="row gap"><Face sv={svById(c.id)} size={44} /><b>{svtName(svById(c.id))}</b></div>}
+          {c.id != null && svById(c.id) && <div class="row gap"><Face sv={svById(c.id)} size={44} /><b>{svtName(svById(c.id))}</b><BondTag id={c.id} name={svtName(svById(c.id))} assist/></div>}
           {c.ces.map((id, k) => <CELine id={id} alts={null} stats={Number.isInteger(id) && support?.ces?.[k] === id ? support.ceStats?.[k] : null} />)}
           {alt?.ceAlts?.some((a) => a?.length) && <AltCEs lists={alt.ceAlts} />}
         </div>
@@ -87,7 +92,7 @@ function Plan({ data, inp, support, r, rank, teapot }) {
         <div class="row gap">
           <Face sv={sv} size={44} />
           <div>
-            <b>{svtName(sv)}</b>
+            <b>{svtName(sv)}</b> <BondTag id={sv.id} name={svtName(sv)}/>
             <div class="muted small">cost {formCost(inp.servants[c.id], c.form ?? 0)}{inp.grandQuest && c.id === inp.grandId ? ' · 冠位' : ''}{inp.servants[c.id].b15 === 1 ? ' · 绊15（已到上限）' : inp.servants[c.id].b15 === 2 ? ' · 绊15' : ''}</div>
           </div>
         </div>
@@ -127,13 +132,14 @@ function Plan({ data, inp, support, r, rank, teapot }) {
   function AltSvts({ i, orig, ids, cur }) {
     const open = openAlts[i] ?? ids.length <= 6;
     const setOpen = (v) => setOpenAlts((o) => ({ ...o, [i]: v }));
-    const all = [orig, ...ids];
+    const all = [orig, ...ids].filter(bond.includes);
     const curCost = formCost(inp.servants[cur], layout.cells[i].form ?? 0);
     return (
       <div class="alts small">
-        <button class="link" onClick={() => setOpen(!open)}>等价从者 {ids.length} 骑{open ? '（收起）' : '（展开）'}</button>
+        <button class="link" onClick={() => setOpen(!open)}>等价从者 {bond.active?all.filter(id=>id!==cur).length+'/':''}{ids.length} 骑{open ? '（收起）' : '（展开）'}</button>
         {open && (
           <div class="alt-chips">
+            {!all.length&&<span class="muted">没有符合筛选条件的从者</span>}
             {all.map((id) => {
               const sv = svById(id);
               const isCur = id === cur;
@@ -143,11 +149,13 @@ function Plan({ data, inp, support, r, rank, teapot }) {
               const fits = ev.cost - curCost + cost <= inp.costLimit;
               const taken = !isCur && used.has(id);
               return (
+                <span class="row gap" key={id}>
                 <button class={'chip' + (isCur ? ' on' : '')} disabled={!isCur && (!fits || taken)}
                   title={taken ? '已在队里' : !fits ? 'cost 超出上限' : '换上这骑'}
                   onClick={() => setSwaps((o) => { const n = { ...o }; if (id === orig) delete n[i]; else n[i] = id; return n; })}>
                   {svtName(sv)} <span class="muted">{label && label + ' · '}c{cost}</span>
                 </button>
+                <BondTag id={id} name={svtName(sv)}/></span>
               );
             })}
           </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ProfilePanel } from './ui/profile.jsx';
+import { BondScope } from './ui/bond-filter.jsx';
 import { Planner } from './planner/Planner.jsx';
 import { effective, settingsPatch } from './account/profile.js';
 import './profile.css';
@@ -27,7 +28,7 @@ const TABS = [
   ['calc', '配队计算'],
   ['farm', '活动周回规划'],
   ['account', '账号'],
-  ['svt', '拥有从者 · 绊15'],
+  ['svt', '拥有从者 · 羁绊'],
   ['ce', '礼装'],
   ['grand', '冠位从者'],
   ['cand', '候选从者'],
@@ -111,7 +112,8 @@ export function App({ initialData }) {
         </>:<span>访客 · 仅羁绊工具沿用旧设置。请登录或注册本地账号后导入、手动建档或明确启用全图鉴。</span>}
         <button onClick={()=>setTab('account')}>管理账号</button>
       </div>
-      <main key={session?.entry.id??'guest'}>
+      <BondScope key={session?.entry.id??'guest'} {...{session,account,s,update,all,data}}>
+      <main>
         {data.unavailable&&<p class="warn">公共数据缺失，仍可登录、备份和读取个人资料。补齐 data/data.json 后重新打开。</p>}
         {data.unavailable&&session&&<details><summary>读取个人资料</summary><pre class="profile-scroll">{JSON.stringify(session.value,null,1)}</pre></details>}
         {(tab==='account'||tab==='backup')&&<ProfilePanel dataVersion={data.unavailable?null:data.generatedAt} {...{session,login,logout,notify,changed,status,resetView}}/>}
@@ -136,6 +138,7 @@ export function App({ initialData }) {
         {tab === 'cand' && <CandidateSettings data={data} s={s} update={update} quest={quest} account={account} />}
         {tab === 'backup' && !session && <BackupSettings s={s} update={update} />}
       </main>
+      </BondScope>
       <footer class="muted small">
         数据来源：Atlas Academy（游戏数据）、Chaldea / Mooncell（中文名）。羁绊公式与部分规则尚待实测，见 README。
       </footer>

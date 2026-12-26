@@ -1,4 +1,5 @@
 import {HandView} from './hand-view.jsx';
+import {BondFilter,BondTag,useBondFilter} from './bond-filter.jsx';
 import {useState,useEffect,useRef} from 'preact/hooks';
 import {skillLabel} from './hand-strategy.js';
 import {AUDIT_MODEL,canAuditPlaybook} from '../solver/playbook-verify.js';
@@ -68,6 +69,7 @@ export function ScoreDetails({entry:e}){
 
 
 export function AppearanceOptions({data,s,update,disabled}){
+  const bond=useBondFilter();
   const [query,setQuery]=useState(''),[open,show]=useState(false);
   const allowed=s.costumes??[],pins=s.battleForms??{};
   const pin=(key,value)=>{
@@ -81,9 +83,10 @@ export function AppearanceOptions({data,s,update,disabled}){
     <Help>默认按开战时的技能、宝具、属性、特性等区分已开放的形态，战斗和羁绊等价的外观合并计算。勾上后只用实际再临。战斗中的形态切换仍按技能效果结算。
       灵衣要手动勾选，表示允许己方或助战用它，持有情况请自己核对。己方还要符合上面的羁绊形态限制。锁定的外观只在这个角色入队时生效。</Help>
     <input placeholder="搜索从者名称或编号" value={query} onInput={e=>setQuery(e.currentTarget.value)}/>
-    {open&&<div style={{maxHeight:'18rem',overflow:'auto'}}>{data.servants.filter(v=>[v.id,v.no,v.jp,v.cn,v.mc].join(' ').toLowerCase().includes(query.toLowerCase())).map(v=>{
+    {open&&<BondFilter state={bond}/>}
+    {open&&<div style={{maxHeight:'18rem',overflow:'auto'}}>{data.servants.filter(v=>bond.includes(v.id)&&[v.id,v.no,v.jp,v.cn,v.mc].join(' ').toLowerCase().includes(query.toLowerCase())).map(v=>{
       const options=v.forms.flatMap(f=>(f.appearances??[]).map(x=>({...x,label:f.label,cost:f.cost??v.cost})));
-      return <section key={v.id}><b>{v.cn||v.jp}</b>
+      return <section key={v.id}><b>{v.cn||v.jp}</b> <BondTag id={v.id} name={v.cn||v.jp}/>
         {options.filter(x=>x.costume).map(x=><label><input type="checkbox" disabled={disabled} checked={allowed.includes(x.costume)} onChange={e=>{
           const add=e.currentTarget.checked;
           const battleForms=Object.fromEntries(Object.entries(pins).filter(([,id])=>add||id!==x.costume));

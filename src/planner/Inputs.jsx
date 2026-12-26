@@ -1,5 +1,6 @@
 import { supportOf, oldSupportRow, setDraftCell, supportDraftPosition } from '../core/support.js';
 import { SupportControls } from '../ui/team.jsx';
+import { BondTag } from '../ui/bond-filter.jsx';
 import { useState } from 'preact/hooks';
 import { isOwnedSvt, svtAllowed } from '../core/input.js';
 import { Face, svtName, ceLabel, CEName, ServantPickerModal, CEPickerModal, formCostText, formOption } from '../ui/common.jsx';
@@ -249,6 +250,7 @@ function Team({ event, data, settings, p, patch, quest, restr, account }) {
             {sv ? <><Face sv={sv} size={36} /><b>{svtName(sv)}</b>{kind === 'own' && <span class="small muted">Cost {formCostText(sv, c.form ?? settings.forms?.[sv.id])}</span>}</>
               : '指定助战从者（可选）'}
           </button>
+          {sv&&<BondTag id={sv.id} name={svtName(sv)} assist={kind==='support'}/>}
           {kind === 'support' && sv && <button type="button" class="ghost" aria-label="取消指定助战从者"
             onClick={() => setCell(i, { ...c, id: null, form: null })}>×</button>}
         </div>}

@@ -1,4 +1,6 @@
 import {lockedFront} from '../solver/lockedFront.js';
+import {batchRange} from '../account/bondRanks.js';
+import {BondTag} from './bond-filter.jsx';
 import {supportRow} from '../core/support.js';
 import {selectedCodeIds,defaultCodeIds} from '../solver/refineSelection.js';
 // 新实战计算（普通多面本）在“实战计算”里的设置块（SPEC 第 10 节 2026-12-10）。
@@ -58,6 +60,7 @@ export function QuestCandidates({ data, s, update, quest, account, waves = null 
           onChange={e=>{const on=e.currentTarget.checked;e.currentTarget.checked=!!cur.event;
             if(on)begin(bonus,true);else save({mode:'tiers',tiers:tiersNow})}}/> 活动羁绊加成 <span class="muted small">{bonus.length}</span></label>
         <label><input type="radio" checked={cur.mode === 'custom'} onChange={() => save({ mode: 'custom', ids: active })} /> 自己指定</label>
+        <button type="button" onClick={()=>setPick({byRank:true})}>按羁绊选人</button>
         <span class="muted small">{pins?'分层或名单中有 ':'共 '}{active.length} 位</span>
       </div>
       {pins&&<div class="rule-note"><b>已锁定三名己方前排</b>　{pins.map(id=>nameOf(data,id)).join('、')}。
@@ -70,7 +73,8 @@ export function QuestCandidates({ data, s, update, quest, account, waves = null 
         : <>默认{tiersText(def.tiers)}，{DEFAULT_WHY[def.why]}</>}</div>
       {cur.event&&<details><summary>查看活动羁绊名单（已排除 {cur.eventExclude.length} 位）</summary>
         <div class="tier-chips">{bonus.filter(id=>!cur.eventExclude.includes(id)).map(id=>
-          <button class="tier-chip" onClick={()=>setConfig(id)}>{nameOf(data,id)}{owned(id)?'':'（未持有）'}</button>)}</div>
+          <span class="tier-chip"><button class="link" onClick={()=>setConfig(id)}>{nameOf(data,id)}{owned(id)?'':'（未持有）'}</button>
+            <BondTag id={id} name={nameOf(data,id)}/></span>)}</div>
         <button onClick={()=>setPick({initial:bonus,event:true,review:true,revise:true})}>调整活动名单</button>
         <span class="small muted">排除仅作用于活动名单，其他已选层仍然有效。</span></details>}
       {cur.mode === 'custom' && <div>
@@ -78,13 +82,15 @@ export function QuestCandidates({ data, s, update, quest, account, waves = null 
           <button disabled={!bonus.some(id=>!ids.includes(id))} onClick={()=>begin(bonus)}>加入活动羁绊加成从者</button>
           <button onClick={() => setPick({})}>+ 选从者</button><button class="ghost" onClick={() => save({ mode: 'custom', ids: [] })}>清空</button></div>
         <div class="tier-chips">{ids.map(id=><span class="tier-chip">
-          <button class="link" title="逐人调整" onClick={()=>setConfig(id)}>{nameOf(data,id)}{owned(id)?'':'（未持有）'}</button>
+          <button class="link" title="逐人调整" onClick={()=>setConfig(id)}>{nameOf(data,id)}{owned(id)?'':'（未持有）'}</button><BondTag id={id} name={nameOf(data,id)}/>
           <button class="link" title="移出" onClick={() => save({ mode: 'custom', ids: ids.filter((x) => x !== id) })}>×</button></span>)}</div>
       </div>}
       {pick && <CandidateBatch title="加入候选从者（全部从者）" {...{data,s,account,quest}}
+        scope={pick.byRank?active:null}
         initial={pick.revise?bonus.filter(id=>!cur.eventExclude.includes(id)):pick.initial}
-        review={pick.review} existing={pick.revise?[]:active} onlyBonus={pick.event} onClose={()=>setPick(null)}
-        onApply={(more,patch)=>{
+        review={pick.review} existing={pick.revise||pick.byRank?[]:active} allowReplace={pick.byRank} onlyBonus={pick.event} onClose={()=>setPick(null)}
+        onApply={(more,patch,replace)=>{
+          if(pick.byRank)return save({mode:'custom',ids:replace?more:[...new Set([...active,...more])]},patch);
           if(!pick.event)return add(more,patch);
           const chosen=new Set(pick.revise?more:[...active,...more]);
           save({...cur,event:true,eventExclude:bonus.filter(id=>!chosen.has(id))},patch);
@@ -150,6 +156,7 @@ export function RearRangeField({ data, s, update, quest, restr, account, planner
         <button class="primary" onClick={() => setPick(false)}>完成</button>
       </div>
       <ServantList servants={layer < 0 ? legal : legal.filter((x) => layerOf.get(x.id) === layer)}
+        onBatch={(more,action)=>save(batchRange(r,more,action,owned))}
         focusSearch={planner} selectedForms={planner ? s.forms : undefined} isSelected={(id) => allowed.has(id)} onToggle={toggle} onPick={toggle} />
     </Modal>}
   </Field>;

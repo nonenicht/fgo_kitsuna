@@ -1,5 +1,6 @@
 import {useState,useMemo,useEffect,useRef} from 'preact/hooks';
 import {Face,svtName,CEName} from '../ui/common.jsx';
+import {BondTag} from '../ui/bond-filter.jsx';
 import {PlannerInputs} from './Inputs.jsx';
 import {accountStock,eligibleTrades} from './plan.js';
 import {activityOptions} from '../ui/quest-order.js';
@@ -19,7 +20,8 @@ function Team({data,o}){
     const form=sv?.forms?.[c?.form??0];
     return <div class={'farm-slot'+(aid?' borrowed':'')} key={i}>
       <div class="small muted">{i<3?'前排':'后排'} {i%3+1} {aid?'· 助战':sv?'· Cost '+(form?.cost??sv.cost):''}</div>
-      <div class="row gap">{sv&&<Face sv={sv} size={36}/>}<b>{sv?svtName(sv):aid?'助战':'空位'}</b></div>
+      <div class="row gap wrap">{sv&&<Face sv={sv} size={36}/>}<b>{sv?svtName(sv):aid?'助战':'空位'}</b>
+        {sv&&<BondTag id={sv.id} name={svtName(sv)} assist={aid}/>}</div>
       {form?.label&&sv.forms.length>1&&<div class="small">{form.label}</div>}
       {ce?<><CEName ce={ce}/> <span class="small muted">{c.ceBuilds?.[0]?.limitBreak?'满破':'未满破'}</span></>:<span class="small muted">未装备礼装</span>}
     </div>;

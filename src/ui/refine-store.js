@@ -2,6 +2,7 @@
 // 卡片收起、切换榜单后还在；“算完后自动做前 N 名”的排队也用它。
 // 这里只是界面状态：精细降配本身的算法在 src/solver/refineTraining.js，这里不改它。
 import { useEffect, useState } from 'preact/hooks';
+import { boardIdentity, handRosterEntry } from '../solver/refineBoard.js';
 
 const store = new WeakMap();
 const running = new Set(),pins=new WeakMap();
@@ -19,6 +20,21 @@ export function queueSummary(fn){
 }
 const listeners = new Set();
 const notify = () => listeners.forEach((f) => f());
+// 进度帧会重建对象。仅在这轮确实有降配结果时比对原卡，避免搜索时逐帧序列化整个榜。
+const currentWins = new Map();
+export function currentWin(run, original) {
+  if(original.verification?.kind==='byHand')return refineOf(original)?.accountEntry??original;
+  const rows=currentWins.get(run)?.get(original.key);
+  return rows?.get(boardIdentity(run,original))??original;
+}
+export function saveCurrentWin(run,original,next){
+  if(!run||!next||next.lowestTier!=='current'||original.key!==next.key||original.bond!==next.bond)return;
+  if(!currentWins.has(run))currentWins.set(run,new Map());
+  const wins=currentWins.get(run);
+  if(!wins.has(original.key))wins.set(original.key,new Map());
+  wins.get(original.key).set(boardIdentity(run,original),next);
+  notify();
+}
 // 同一策略的进度帧、最终榜和任务面板共用经核对的验证对象。
 const identity=k=>k?.verification??k;
 export const refineOf = key=>key?store.get(identity(key))??null:null;
@@ -90,7 +106,10 @@ async function refineNow(key, { account, data, entry, quest, training, locks, ce
       for (const line of lines) {
         const msg = JSON.parse(line);
         if (msg.type === 'error') throw Error(msg.message);
-        if (msg.result) set(key, { result: msg.result });
+        if (msg.result) {
+          const accountEntry=handRosterEntry(entry,msg.result);
+          set(key,{result:msg.result,...(accountEntry&&{accountEntry})});
+        }
         if (msg.type === 'done') return;
       }
     }
@@ -206,6 +225,7 @@ export async function stopRecheck(key) {
 
 /** 开始新的计算或关掉页面时：断开正在做的核验，清掉旧的核验状态 */
 export function clearRechecks() {
+  currentWins.clear();
   const job = checking != null ? checks.get(checking)?.job : null;
   checks.clear();
   checking = null;

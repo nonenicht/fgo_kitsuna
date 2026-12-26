@@ -1,5 +1,6 @@
 import { supportOf, editSupport, setDraftCell, setSupportCE, supportDraftPosition, oldSupportRow, isSupport } from '../core/support.js';
 import { grandLabel } from '../core/input.js';
+import { BondTag } from './bond-filter.jsx';
 import { useState } from 'preact/hooks';
 import { Face, svtName, ceLabel, CEPickerModal, ServantPickerModal, className, questEvent, formCostText, formOption } from './common.jsx';
 import { isOwnedSvt, svtAllowed, activeGrand, isExGrand } from '../core/input.js';
@@ -176,6 +177,7 @@ export function SupportControls({ data, s, update, quest, restr, slots = 1, plan
         {at >= 0 && <option value="fixed">固定在第 {at + 1} 格</option>}
       </select></label>
       <button type="button" onClick={() => show('svt')}>助战从者 · {sv ? svtName(sv) : c?.id ? '#' + c.id : '程序选'}</button>
+      {sv&&<BondTag id={sv.id} name={svtName(sv)} assist/>}
       {c?.id && <button type="button" class="link" onClick={() => save({id:null, form:null})}>取消指定从者</button>}
       {planner && at < 0 && sv?.forms?.length > 1 &&
         <select aria-label="助战形态" value={c.form ?? ''} onChange={e => save({form:e.currentTarget.value === '' ? null : +e.currentTarget.value})}>
@@ -286,7 +288,7 @@ export function TeamGrid({ data, s, update, quest, restr, account }) {
           <div class="cell-body">
             <div class="row gap clickable" onClick={() => setPicker({ type: 'svt', cell: i })} title="更换从者">
               <Face sv={sv} size={44} />
-              <div><b>{svtName(sv)}</b><div class="muted small">{className(sv.cls)} · cost {formCostText(sv, c.form ?? s.forms?.[sv.id])}{sv.id === grandId ? ' · 冠位' : ''}</div></div>
+              <div><b>{svtName(sv)}</b> <BondTag id={sv.id} name={svtName(sv)}/><div class="muted small">{className(sv.cls)} · cost {formCostText(sv, c.form ?? s.forms?.[sv.id])}{sv.id === grandId ? ' · 冠位' : ''}</div></div>
             </div>
             {sv.forms.length > 1 && (
               <label class="small">形态

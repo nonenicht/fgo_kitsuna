@@ -19,6 +19,7 @@
 //     classStats: { 职阶id: { 1..5: 数值 } },   // 冠位统计值（userClassStatistics；旧的抓取文件里没有时按账号估算，classStatsEstimated 为 true）
 //     unknown: { servants: [id] }, tableNames: [...], warnings: [...] }
 
+import {readRank} from './bondRanks.js';
 export const ACCOUNT_VERSION = 1;
 export const MASH_ID = 800100;
 
@@ -255,7 +256,8 @@ export function buildAccount(raw, data, importedAt = new Date().toISOString()) {
   for (const e of T.userSvtCollection ?? []) {
     const svtId = num(e.svtId);
     if (!svtIds.has(svtId)) continue;
-    const rank = num(e.friendshipRank);
+    const rank = readRank(e.friendshipRank);
+    if(rank==null)continue;
     const max = (svtId === MASH_ID ? 5 : 10) + num(e.friendshipExceedCount);
     bond[svtId] = { rank, max };
     if (servants[svtId] && rank < 15 && rank >= max) capped.push(svtId);

@@ -92,3 +92,17 @@ export function allocate(m, need, pin = {}) {
   const fou = fouPin ?? Math.min(m.fouMax, fouUp(goal - ce - m.atk[lv - 1], m.fouMin));
   return adj ? { ceLv, lv, fou } : { lv, fou };
 }
+
+// 滑杆用真实芙芙值。朝下移动时往下取档，避免从 1020 向左拨一步又回到 1020。
+export function fouInput(m, previous, raw) {
+  const v = Math.max(m.fouMin, Math.min(m.fouMax, raw));
+  const step = v < 1000 ? 10 : v < 2000 ? 20 : 100;
+  return v < previous ? Math.max(m.fouMin, Math.floor(v / step) * step)
+    : Math.min(m.fouMax, fouUp(v, m.fouMin));
+}
+
+// 门槛由总 ATK 档位指定。拖动分项时保留该项和已有礼装等级，取整溢出不改变原门槛。
+export function swapAtkParts(m, x, goal, key, value) {
+  const v = key === 'fou' ? fouInput(m, x.fou, value) : value;
+  return { ...x, ...allocate(m, goal, { ceLv: x.ceLv, [key]: v }) };
+}

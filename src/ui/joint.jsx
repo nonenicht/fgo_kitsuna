@@ -1,4 +1,5 @@
 import {ClearRoutes} from './clear-routes.jsx';
+import {BondTag} from './bond-filter.jsx';
 import { useLinked } from '../planner/useLinked.js';
 import { LinkedBoard, LinkedControls, LinkedTabs } from '../planner/LinkedBoard.jsx';
 import {SearchHistory} from './search-history.jsx';
@@ -24,8 +25,9 @@ import { createPortal } from 'preact/compat';
 import { TIER_NAMES, TIERS } from '../solver/tiers.js';
 import { AutoRefineOptions,TrainingOptions,TrainingRefine,CeFloors,refineChip } from './training.jsx';
 import { Field,Help } from './help.jsx';
-import { pinned,canRefine,refineOf,refineRunning,startRefine,stopRefine,useRefine,recheckRunning,rechecksOf,clearRechecks,useRechecks } from './refine-store.js';
+import { pinned,canRefine,refineOf,refineRunning,startRefine,stopRefine,useRefine,recheckRunning,rechecksOf,clearRechecks,useRechecks,currentWin } from './refine-store.js';
 import { onlyCodes } from '../solver/training.js';
+import { batchRange } from '../account/bondRanks.js';
 import { RearSwaps } from './rear-swaps.jsx';
 import { SimplePlan } from './simple-plan.jsx';
 import { PracticalRefine } from './practical-refine.jsx';
@@ -741,7 +743,8 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
         {LAYER_NAMES.map((n, i) => <button onClick={() => addLayer(i)}>整层加入{n}</button>)}
         <button class="primary" onClick={() => setPicker(false)}>完成</button>
       </div>
-      <ServantList servants={pickerLayer < 0 ? legal : legal.filter(x => layerOf.get(x.id) === pickerLayer)} isSelected={id => (restricted ? allowed.has(id) : true)} onToggle={toggle} onPick={toggle} />
+      <ServantList servants={pickerLayer < 0 ? legal : legal.filter(x => layerOf.get(x.id) === pickerLayer)} isSelected={id => (restricted ? allowed.has(id) : true)}
+        assist onBatch={(more,action)=>saveRoster(batchRange(range,more,action,ownedSvt))} onToggle={toggle} onPick={toggle} />
     </Modal>}
   </section>;
 }
@@ -1120,10 +1123,11 @@ function PracticalBoard({ ranks,onManual,data, p, busy, onFavorite, liveCodes, u
 function Plan({ranks,onManual,liveCodes,updateCodes,data,e:best,index,params,run,busy,onFavorite,archived=false,bound,queued=false,autoBusy=false,attached=false,label=null,open=null}){
   const [pick,setPick]=useState(0);
   const choices=[best,...(best.alternatives??[])];
-  const e=choices[pick]??best;
+  const raw=choices[pick]??best;
+  const e=currentWin(run.runToken,raw);
   const {alternatives,...entry}=e;
   const support = e.support || e.layout.find(c => c?.kind === 'support')?.id;
-  const st=useRefine(e);
+  const st=useRefine(raw);
   const chip=refineChip(st,queued);
   const byHand=e.verification.kind==='byHand';
   // 新实战计算的结果：打法按最弱牌规则写成简明打法（SPEC 第 10 节 2026-12-10）。最弱的牌都能打过，就是覆盖 100%
@@ -1155,7 +1159,7 @@ function Plan({ranks,onManual,liveCodes,updateCodes,data,e:best,index,params,run
       <ul>{e.manualExceptions.map(text=><li key={text}>{text}</li>)}</ul></details>}
     {choices.length>1&&<Field label="已验证配置" help="同一套队伍还有别的魔术礼装或配置也验证通过，可以切换查看。">
       <select value={pick} onChange={x=>{setPick(+x.currentTarget.value)}}>
-        {choices.map((v,j)=><option value={j}>{j?'替代 '+j:'组内最佳'} · {v.bond} · {mcName(data,v.mysticCode)||'无礼装'}</option>)}
+        {choices.map((v,j)=><option value={j}>{j?'替代 '+j:'组内最佳'} · {v.bond} · {mcName(data,currentWin(run.runToken,v).mysticCode)||'无礼装'}</option>)}
       </select></Field>}
     <section class="plan-sec">
       <h4>队伍</h4>
@@ -1183,9 +1187,9 @@ function Plan({ranks,onManual,liveCodes,updateCodes,data,e:best,index,params,run
       {e.training.map(t => <div class="row gap wrap small"><b>{name(data, t.svtId)}</b>{t.changes.map(c=><span class="chip up">{c}</span>)}</div>)}
       {run.account&&(weakHand
         // 新实战计算的结果：新的精细降配（只降 ATK 和追加技能，SPEC 第 10 节 2026-12-10）
-        ? <PracticalRefine runToken={run.runToken} updateCodes={updateCodes} codes={liveCodes??run.settings?.practicalCodes} key={e.key} data={data} entry={entry} quest={run.result.quest} account={run.account} runLocal={runLocal} blocked={blocked} keepFreeGB={run.settings?.keepFreeGB}
+        ? <PracticalRefine runToken={run.runToken} updateCodes={updateCodes} codes={liveCodes??run.settings?.practicalCodes} key={run.runToken+'|'+raw.key} data={data} entry={raw} quest={run.result.quest} account={run.account} runLocal={runLocal} blocked={blocked} keepFreeGB={run.settings?.keepFreeGB}
             extra={<CeFloors data={data} entry={entry} quest={run.result.quest} locks={run.locks} account={run.account} runLocal={runLocal} blocked={blocked} searchSettings={run.searchSettings} restr={run.restr}/>}/>
-        : <TrainingRefine refineKey={e} runLocal={runLocal} onFavorite={onFavorite} key={e.archiveId??pick} data={data} account={run.account} entry={entry} quest={run.result.quest} training={run.settings.training} locks={run.locks} blocked={blocked} searchSettings={run.searchSettings} restr={run.restr}/>)}
+        : <TrainingRefine refineKey={raw} runLocal={runLocal} onFavorite={onFavorite} key={e.archiveId??pick} data={data} account={run.account} entry={entry} quest={run.result.quest} training={run.settings.training} locks={run.locks} blocked={blocked} searchSettings={run.searchSettings} restr={run.restr}/>)}
     </section>
     <div class="plan-folds">
       <ScoreDetails entry={entry}/>
@@ -1213,7 +1217,7 @@ export function BattleTeam({ data, e, support, params }) {
       <div class="row gap">
         <Face sv={sv} size={44} />
         <div>
-          <b>{sv ? svtName(sv) : isSup ? '助战' : '—'}</b>
+          <b>{sv ? svtName(sv) : isSup ? '助战' : '—'}</b> {sv&&<BondTag id={sv.id} name={svtName(sv)} assist={isSup}/>}
           <div class="muted small">{isSup ? '助战' : 'cost ' + (row?.cost ?? shape?.cost ?? sv?.cost ?? '?')}
             {!isSup&&row?.formLabel&&' · '+row.formLabel}
             {c.battleForm!=null && ' · '+(c.battleForm<=4?'再临 ':'灵衣 ')+c.battleForm}</div>

@@ -1,4 +1,5 @@
 import catalog from './catalog.js';
+import {readRank,bondValue} from './bondRanks.js';
 import {blankServant,ceStack,copiesOf,emptyAccount,normalLevel} from './profile.js';
 import {buildAccount,readLoginFile} from './toplogin.js';
 
@@ -31,7 +32,7 @@ function snapshot(data,x){
     const v=x.servants[s.id],bd=x.bond?.[s.id];
     if(!v)continue;
     a.servants[s.id]=normalizeSv(s,v);
-    if(bd)a.bond[s.id]={rank:int(bd.rank,0,99),max:int(bd.max,0,99)};
+    if(readRank(bd?.rank)!=null)a.bond[s.id]=bondValue(bd.rank,bd.max);
     if(!v.lv||!v.tdLv||!v.skillLvs?.length||!v.appendLvs||!bd)a.warnings.push('#'+s.no+' 缺练度或绊资料，缺失等级按 1，其余按未强化');
     if(v.copies>1)a.warnings.push('#'+s.no+' 有多份，仅采用导入器选中的一骑');
   }
@@ -70,7 +71,7 @@ export function fromChaldea(data,user){
     const missing=['npLv','skills','appendSkills','ascension','fouAtk3','fouHp3'].filter(k=>cur[k]==null);
     for(const k of ['bond','cmdCardStrengthen','equipCmdCodes'])if(v[k]==null)missing.push(k);
     if(missing.length)a.warnings.push('#'+s.no+' 缺 '+missing.join('、'));
-    a.bond[s.id]={rank:int(v.bond,0,99),max:int(cur.bondLimit,0,99,10)};
+    if(readRank(v.bond)!=null)a.bond[s.id]=bondValue(v.bond,cur.bondLimit);
     if(v.grandSvt)grands.add(s.id);
   }
   for(const id of grands)grand(a,data,id);

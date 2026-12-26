@@ -1,4 +1,5 @@
 import {useState,useEffect} from 'preact/hooks';
+import {BondTag} from './bond-filter.jsx';
 import {prepareCheck} from './prepare-check.js';
 import {moveEquipment,signature} from '../solver/cePlacement.js';
 import {WavePicker} from './manual-wave.jsx';
@@ -171,6 +172,7 @@ export function ManualEditor({data,p,source,runLocal,onClose,placed}){
     {draft.party.map((m,i)=><details key={i} class="fold" open={!m.id}><summary>{team[i]&&<SvtIcon sv={team[i]} size={28}/>}<span>前排 {i+1} · {svt(m.id)}{m.id?<> · {m.ce===undefined?'跟随实际编成':m.ce?<CEName ce={data.ces.find(x=>x.id===m.ce.id)}/>:'不带礼装'}</>:null}</span></summary>
       <div class="row gap wrap"><label><input type="checkbox" checked={m.support} onChange={e=>changeParty(i,{id:0,support:e.currentTarget.checked})}/>助战</label>
       <button type="button" onClick={()=>setPickSlot(i)}>{m.id?'更换从者':'选择从者'}</button>
+      {!!m.id&&<BondTag id={m.id} name={svt(m.id)} assist={m.support}/>}
       {appearance(m,i)}
       {!!m.id&&!m.support&&!account.servants[m.id]&&<span class="chip warn-chip">账号未持有</span>}
       {!!m.id&&!m.support&&account.servants[m.id]&&<button type="button"

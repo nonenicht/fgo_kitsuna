@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { formCost } from '../core/bond.js';
+import { BondFilter, BondTag, useBondFilter } from './bond-filter.jsx';
 
 // ---------------------------------------------------------------- 名字与分类
 
@@ -160,7 +161,8 @@ function Chips({ options, value, onChange }) {
 //   isSelected(id) / onToggle(id)   多选
 //   onPick(id)                      单选（点击即选）
 //   extra(sv)                       每行右侧附加控件
-export function ServantList({ servants, isSelected, isDisabled, onToggle, onPick, extra, initialSort = 'no', focusSearch = false, selectedForms, freeSupport = false }) {
+export function ServantList({ servants, isSelected, isDisabled, onToggle, onPick, extra, initialSort = 'no', focusSearch = false, selectedForms, freeSupport = false, assist = freeSupport, onBatch }) {
+  const bond=useBondFilter();
   const search = useRef(null);
   const composing = useRef(false);
   useEffect(() => { if (focusSearch) search.current?.focus(); }, [focusSearch]);
@@ -175,6 +177,7 @@ export function ServantList({ servants, isSelected, isDisabled, onToggle, onPick
   const list = useMemo(() => {
     const kw = q.trim().toLowerCase();
     let l = servants.filter((s) =>
+      bond.includes(s.id) &&
       (!cls.length || cls.includes(s.cls)) &&
       (!rar.length || rar.includes(s.r)) &&
       (!attr.length || attr.includes(s.attr)) &&
@@ -186,10 +189,15 @@ export function ServantList({ servants, isSelected, isDisabled, onToggle, onPick
       r: (s) => (6 - s.r) * 10000 + CLASS_ORDER.indexOf(s.cls) * 1000 + s.no / 1000,
       cost: (s) => formCosts(s, selectedForms?.[s.id])[0] * 10000 + s.no / 1000,
     }[sort];
+    if(sort==='bond'){
+      const rank=x=>bond.rank(x.id)??(desc?-1:Infinity);
+      return l.slice().sort((x,y)=>(desc?rank(y)-rank(x):rank(x)-rank(y))||x.no-y.no);
+    }
     l = l.slice().sort((a, b) => key(a) - key(b));
     if (desc) l.reverse();
     return l;
-  }, [servants, q, cls, rar, attr, align, sort, desc, selectedForms]);
+  }, [servants, q, cls, rar, attr, align, sort, desc, selectedForms,bond]);
+  const ids=onBatch?list.filter(s=>!isDisabled?.(s.id)).map(s=>s.id):[];
   return (
     <div class="svt-list">
       <div class="filters">
@@ -198,17 +206,24 @@ export function ServantList({ servants, isSelected, isDisabled, onToggle, onPick
           onCompositionEnd={(e) => { composing.current = false; setQ(e.currentTarget.value); }}
           onInput={(e) => { if (!composing.current && !e.isComposing) setQ(e.currentTarget.value); }} />
         <Chips options={classesPresent.map((c) => [c, className(c)])} value={cls} onChange={setCls} />
+        <BondFilter state={bond} assist={assist}/>
         <Chips options={[5, 4, 3, 2, 1, 0].map((r) => [r, r ? `${r}★` : '0★'])} value={rar} onChange={setRar} />
         <Chips options={Object.entries(ATTR_CN).map(([k, v]) => [k, v])} value={attr} onChange={setAttr} />
         <Chips options={[...Object.entries(ALIGN_A), ...Object.entries(ALIGN_B)].map(([k, v]) => [+k, v])} value={align} onChange={setAlign} />
-        <div class="row gap">
+        <div class="row gap wrap">
           <label>排序
             <select value={sort} onChange={(e) => setSort(e.currentTarget.value)}>
               <option value="no">图鉴号</option><option value="cls">职阶</option><option value="r">稀有度</option>{!freeSupport && <option value="cost">Cost</option>}
+              {bond.view&&<option value="bond">羁绊等级</option>}
             </select>
           </label>
           <label><input type="checkbox" checked={desc} onChange={(e) => setDesc(e.currentTarget.checked)} /> 倒序</label>
           <span class="muted">{list.length} 骑</span>
+          {onBatch&&<div class="row gap wrap rank-batch">
+            <button type="button" disabled={!ids.some(id=>!isSelected(id))} onClick={()=>onBatch(ids,'add')}>追加筛选结果</button>
+            <button type="button" disabled={!ids.length} onClick={()=>onBatch(ids,'only')}>只选筛选结果</button>
+            <button type="button" class="ghost" disabled={!ids.some(id=>isSelected(id))} onClick={()=>onBatch(ids,'remove')}>取消筛选内勾选</button>
+          </div>}
         </div>
       </div>
       <div class="svt-rows">
@@ -218,7 +233,7 @@ export function ServantList({ servants, isSelected, isDisabled, onToggle, onPick
             {onToggle && <input type="checkbox" disabled={isDisabled?.(s.id)} checked={isSelected(s.id)} onClick={(e) => e.stopPropagation()} onChange={() => onToggle(s.id)} aria-label="选择" />}
             <Face sv={s} size={36} />
             <span class="no">No.{s.no}</span>
-            <span class="name"><b>{svtName(s)}</b><small>{s.jp}</small></span>
+            <span class="name"><span class="row gap wrap"><b>{svtName(s)}</b><BondTag id={s.id} name={svtName(s)} assist={assist}/></span><small>{s.jp}</small></span>
             <span class="cls">{className(s.cls)}</span>
             <span class="rar">{stars(s.r)}</span>
             <span class="cost" title={freeSupport ? '助战不计 Cost' : '多种 Cost 按形态区分，按最低值排序'}>cost {freeSupport ? 0 : formCostText(s, selectedForms?.[s.id])}</span>

@@ -165,7 +165,7 @@ async function solve({ _sideAlone, localProbes,routeReview,inspectQuest,checkpoi
         const {verified,hintPlanOf}=await import('../src/solver/proofPlan.js');
         const {refinedPlan}=await import('../src/solver/refineCards.js');
         const ok=verified(proof)&&!proof.budget;
-        const wave=Number.isInteger(proof.failAt)?'第 '+(proof.failAt+1)+' 面 · ':'';
+        const wave=Number.isInteger(proof.failAt)&&!/^第\s*\d+\s*面/.test(proof.reason)?'第 '+(proof.failAt+1)+' 面 · ':'';
         return {practicalRefine:{ok,reason:ok?'':wave+(proof.reason||'换位后未通过'),checks,
           ...(ok&&{hint:hintPlanOf(proof,[0,1,2],[0,1,2]),level:proof.level,plan:refinedPlan(proof,entry.verification.fixedPlan)})}};
       }
@@ -222,12 +222,15 @@ async function solve({ _sideAlone, localProbes,routeReview,inspectQuest,checkpoi
         const r=await pr.refineStart(ctx,{signal,onStage:x=>{stage=x;last=0;tell();}});
         const {verified,hintPlanOf}=await import('../src/solver/verifiedBond.js');
         const {checkRealTiers}=await import('../src/solver/refineTable.js');
+        const {refinedPlan}=await import('../src/solver/refineCards.js');
         const checkedStarts={};
         for(const [key,start] of Object.entries(r.starts)){
           const anchor=pr.discreteState(model,start);
           const {actual,proof,extra}=await checkRealTiers(ctx,anchor,signal);
-          checkedStarts[key]={actual,...(extra&&{linkedSource:{anchor,extraTiers:extra}}),ok:verified(proof),reason:proof.reason,
-            hint:verified(proof)?(ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2])):null};
+          const ok=verified(proof)&&!proof.budget;
+          checkedStarts[key]={actual,...(extra&&{linkedSource:{anchor,extraTiers:extra}}),ok,reason:proof.reason,
+            ...(ok&&!activity&&{plan:refinedPlan(proof,entry.verification.fixedPlan),level:proof.level,mysticCode:entry.verification.request.mysticCode}),
+            hint:ok?(ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2])):null};
         }
         const first=checkedStarts[practicalRefine.preference??'atkFirst'];
         await improve([first]);
@@ -242,8 +245,12 @@ async function solve({ _sideAlone, localProbes,routeReview,inspectQuest,checkpoi
       if(mode==='check'){
         const proof=await ctx.check.detail(pr.teamOf(ctx,state));
         const {verified,hintPlanOf}=await import('../src/solver/verifiedBond.js');
-        const ok=verified(proof);
-        return {practicalRefine:{ok,reason:proof.reason,hint:ok?(ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2])):null,checks}};
+        const {refinedPlan}=await import('../src/solver/refineCards.js');
+        const ok=verified(proof)&&!proof.budget;
+        const wave=Number.isInteger(proof.failAt)&&!/^第\s*\d+\s*面/.test(proof.reason)?'第 '+(proof.failAt+1)+' 面 · ':'';
+        return {practicalRefine:{ok,reason:ok?'':wave+(proof.reason||'未完成整队核验'),
+          ...(ok&&!activity&&{plan:refinedPlan(proof,entry.verification.fixedPlan),level:proof.level}),
+          hint:ok?(ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2])):null,checks}};
       }
       throw Error('精细降配的请求不对');
     }

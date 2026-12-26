@@ -1,5 +1,7 @@
 // 确认前所有选择、移除和练度编辑只留在窗口里。
 import {useState} from 'preact/hooks';
+import {batchIds} from '../account/bondRanks.js';
+import {BondTag} from './bond-filter.jsx';
 import {Modal, ServantList, svtName} from './common.jsx';
 import {benchBuild, bonusCandidates, candidateDefault, naturalLevel} from '../solver/practicalSettings.js';
 import {normalizeConfig} from '../solver/servantTiers.js';
@@ -49,11 +51,16 @@ export function BuildInputs({value,onChange,showExtra=false,disabled=false}) {
   </div>;
 }
 
-export function CandidateBatch({title,data,s,account,quest,existing=[],initial=[],review=false,onlyBonus=false,onClose,onApply}) {
+export function CandidateBatch({title,data,s,account,quest,existing=[],initial=[],review=false,onlyBonus=false,onClose,onApply,allowReplace=false,scope=null}) {
+  const [replace,setReplace]=useState(false);
+  const [scoped,setScoped]=useState(false);
+  const [eventOnly,setEventOnly]=useState(false);
   const owned=id=>!!account?.servants?.[id], known=new Set(existing);
   const lookup=new Map(data.servants.map(x=>[x.id,x]));
   const eligible=ids=>ids.filter(id=>!known.has(id)&&lookup.has(id));
-  const bonus=eligible(bonusCandidates(data,quest,s));
+  const activity=bonusCandidates(data,quest,s);
+  const bonus=eligible(activity);
+  const pool=data.servants.filter(sv=>(!scoped||scope?.includes(sv.id))&&(!(onlyBonus||eventOnly)||activity.includes(sv.id)));
   const [selected,setSelected]=useState(()=>new Set(eligible(initial)));
   const [edits,setEdits]=useState({});
   const [checking,setChecking]=useState(review);
@@ -70,7 +77,7 @@ export function CandidateBatch({title,data,s,account,quest,existing=[],initial=[
   const change=(list,v)=>setEdits(old=>({...old,...Object.fromEntries(list.map(id=>[id,v]))}));
   const apply=()=>{
     const changes=Object.fromEntries(ids.filter(id=>Object.hasOwn(edits,id)).map(id=>[id,edits[id]]));
-    onApply(ids,candidateEdits(s,changes,owned));
+    onApply(ids,candidateEdits(s,changes,owned),replace);
     onClose();
   };
   const current=id=>Object.hasOwn(edits,id)
@@ -82,7 +89,7 @@ export function CandidateBatch({title,data,s,account,quest,existing=[],initial=[
     const v=current(id);
     return <div class="batch-build" key={id}>
       <div class="row gap wrap">
-        <b>{svtName(sv)}</b><span>{sv.r}★</span>
+        <b>{svtName(sv)}</b><BondTag id={sv.id} name={svtName(sv)}/><span>{sv.r}★</span>
         <span class="small muted">{manual?'单独配置':'跟随培养设置'}</span>
         {manual&&<button class="link" onClick={()=>change([id],null)}>恢复跟随</button>}
         <button class="ghost batch-remove" aria-label={'移除'+svtName(sv)} title="本次不加入" onClick={()=>toggle(id)}>移除 ×</button>
@@ -102,14 +109,21 @@ export function CandidateBatch({title,data,s,account,quest,existing=[],initial=[
     <div class="candidate-batch">
       <div class="row gap wrap batch-actions">
         <b>已选 {ids.length} 位</b><span>未持有 {missing.length} 位</span>
+        {scope&&!checking&&<label><input type="checkbox" checked={scoped} onChange={e=>setScoped(e.currentTarget.checked)}/> 只看本关现有候选（{scope.length}）</label>}
+        {!checking&&!onlyBonus&&activity.length>0&&<label><input type="checkbox" checked={eventOnly} onChange={e=>setEventOnly(e.currentTarget.checked)}/> 只看活动羁绊加成</label>}
+        {allowReplace&&<label><input type="checkbox" checked={replace} onChange={e=>setReplace(e.currentTarget.checked)}/> 只用本次勾选，替换本关名单</label>}
         {!checking&&<><button disabled={!bonus.length} onClick={()=>setSelected(new Set([...selected,...bonus]))}>加入活动羁绊加成从者（{bonus.length}）</button>
           <button class="ghost" disabled={!ids.length} onClick={()=>setSelected(new Set())}>清空勾选</button></>}
         {checking&&<button onClick={()=>setChecking(false)}>返回勾选</button>}
         <button class="ghost" onClick={onClose}>取消</button>
         <button class="primary" disabled={!ids.length} onClick={()=>checking||!missing.length?apply():setChecking(true)}>
-          {!checking&&missing.length?'下一步 · 设置未持有从者':'确定加入（'+ids.length+'）'}</button>
+          {!checking&&missing.length?'下一步 · 设置未持有从者':(replace?'确定替换':'确定加入')+'（'+ids.length+'）'}</button>
       </div>
-      {!checking?<ServantList servants={onlyBonus?data.servants.filter(sv=>bonus.includes(sv.id)):data.servants} focusSearch onToggle={toggle} onPick={toggle}
+      {!checking?<ServantList servants={pool} focusSearch onToggle={toggle} onPick={toggle}
+        onBatch={(list,action)=>{
+          setSelected(new Set(batchIds(ids,list,action)));
+          if(allowReplace&&action==='only')setReplace(true);
+        }}
         isSelected={id=>known.has(id)||selected.has(id)} isDisabled={id=>known.has(id)}
         extra={sv=>known.has(sv.id)?'已在名单':owned(sv.id)?'':'未持有'}/>:
       <div>

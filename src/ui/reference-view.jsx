@@ -1,4 +1,5 @@
-import {MysticPicker,CEChoice} from './common.jsx';
+import {MysticPicker,CEChoice,ServantPickerModal} from './common.jsx';
+import {BondTag} from './bond-filter.jsx';
 import {useState} from 'preact/hooks';
 import {CEStatsField,mergeCEStats} from './team.jsx';
 import {isCE} from '../solver/ceStats.js';
@@ -9,12 +10,13 @@ const wave=()=>({skills:[],cards:[{any:true},{any:true},{any:true}]});
 const blank=i=>({kind:i===2?'support':'own',id:null,ces:['auto','auto']});
 const empty=()=>({enabled:false,cells:Array.from({length:6},(_,i)=>blank(i)),waves:[wave()]});
 const label=x=>x?(x.cn||x.jp||x.name)+' · '+(x.no??x.id):'';
-function Pick({list,value,set,placeholder}){
+function Pick({list,value,set,placeholder,assist}){
+  const [show,setShow]=useState(false);
   const [q,query]=useState(null);
   const found=list.find(x=>x.id===value);
   const title=found?label(found):Number.isInteger(value)?value+'（请核对持有）':'';
   const choose=x=>{set(x);query(null);};
-  return <div class="ref-pick">
+  return <><div class="ref-pick">
     <input aria-label={placeholder} value={q??title} placeholder={placeholder} onFocus={()=>query('')}
       onInput={e=>query(e.currentTarget.value)} onKeyDown={e=>{if(e.key==='Escape')query(null);}}
       onBlur={e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))query(null);}}/>
@@ -23,7 +25,11 @@ function Pick({list,value,set,placeholder}){
       {list.filter(x=>[x.cn,x.jp,x.id,x.no,x.mc].join(' ').toLowerCase().includes(q.trim().toLowerCase())).slice(0,60)
         .map(x=><button type="button" onClick={()=>choose(x.id)}>{label(x)}</button>)}
     </div>}
-  </div>;
+  </div>
+    <button type="button" class="link" onClick={()=>{query(null);setShow(true);}}>按羁绊选人</button>
+    {found&&<BondTag id={found.id} name={label(found)} assist={assist}/>}
+    {show&&<ServantPickerModal title={placeholder+' · 筛选从者'} freeSupport={assist} servants={list} onClose={()=>setShow(false)} onPick={choose}/>}
+  </>;
 }
 const sel=(title,value,options,set)=><label>{title} <select aria-label={title} value={value??''}
   onChange={e=>set(e.currentTarget.value===''?undefined:Number(e.currentTarget.value))}>
@@ -79,7 +85,7 @@ function FrontMember({i,c,data,account,mine,supports,put,eventId}){
   return <div class="ref-member"><b>前排 {i+1}</b>
     <select aria-label={'前排 '+(i+1)+' 己方或助战'} value={sup?'support':'own'} onChange={e=>put({kind:e.currentTarget.value,id:null})}>
       <option value="own">己方</option><option value="support">助战</option></select>
-    <Pick list={sup?supports:mine} value={c.id} set={id=>put({id})} placeholder={sup?'借哪位助战':'己方从者'}/>
+    <Pick list={sup?supports:mine} value={c.id} assist={sup} set={id=>put({id})} placeholder={sup?'借哪位助战':'己方从者'}/>
     <CEChoice eventId={eventId} data={data} id={ce} owned={account?.ces} title={'参考前排 '+(i+1)+' · 选择礼装'}
       onPick={v=>{const st=[null,c.ceStats?.[1]??null];put({ces:[v,c.ces?.[1]??null],ceStats:st.some(Boolean)?st:undefined});}}/>
     {isCE(ce)&&<CEStatsField key={i+'-'+ce} data={data} id={ce} value={stats}
@@ -145,7 +151,7 @@ export function ReferenceEditor({data,account,grand,value,onChange,disabled,orig
         {r.cells.map((c,i)=>{
           const put=x=>patch({cells:change(r.cells,i,{...c,...x})});
           return <div class="ref-member"><b>{i+1} · {i===pos?'助战':i<3?'前排':'后排'}</b>
-            <Pick list={i===pos?supports:mine} value={c.id} set={id=>put({id})} placeholder={'第 '+(i+1)+' 位从者'}/>
+            <Pick list={i===pos?supports:mine} value={c.id} assist={i===pos} set={id=>put({id})} placeholder={'第 '+(i+1)+' 位从者'}/>
             {(grand&&(i===pos||account?.grands?.some(g=>g.svtId===c.id))?[0,1]:[0]).map(k=>
               <CEChoice key={k} eventId={eventId} data={i===pos?data:{...data,ces}} owned={account?.ces} id={c.ces[k]} onPick={v=>put({ces:change(c.ces,k,v)})}
                 title={'参考第 '+(i+1)+' 位 · '+(k?'报酬位礼装':'普通礼装')}/>)}

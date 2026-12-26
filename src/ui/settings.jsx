@@ -1,4 +1,5 @@
 import {Roster} from './roster.jsx';
+import {bondValue} from '../account/bondRanks.js';
 import {Modal} from './common.jsx';
 import { useState } from 'preact/hooks';
 import { ServantList, ServantPickerModal, Face, svtName, CEName, ceEffectText, className, formOption } from './common.jsx';
@@ -14,9 +15,23 @@ export function ServantSettings({ data, s, update, session, account, all }) {
   const [editing,setEditing]=useState(null);
   const setMap = (key, id, v) => update((o) => { const m = { ...o[key] }; if (v === undefined) delete m[id]; else m[id] = v; return { [key]: m }; });
   const allIds = data.servants.map((x) => x.id);
+  const markBond = (id,status) => {
+    if(session)return setMap('bond15',id,status||undefined);
+    update(o=>{
+      const guestBond={...o.guestBond},bond15={...o.bond15};
+      if(status){
+        guestBond[id]=bondValue(15,status===1?15:16);
+        bond15[id]=status;
+      }else{
+        delete guestBond[id];
+        delete bond15[id];
+      }
+      return {guestBond,bond15};
+    });
+  };
   return (
     <div>
-      <p class="small">登录后按账号的持有算。<Help>没登录（访客）时，旧的默认是全部持有。
+      <p class="small">点击从者名字旁的羁绊等级可修改等级和上限，修改自动保存。<Help>没登录（访客）时，旧的默认是全部持有。
         绊15：“已到上限”的从者自己不再获得羁绊，但给全队 +25%；“仍可获得”的照常获得羁绊，也给全队 +25%。</Help></p>
       <div class="row gap wrap">
         <button onClick={() => update({ ownedSvt: {} })}>全部设为拥有</button>
@@ -32,7 +47,7 @@ export function ServantSettings({ data, s, update, session, account, all }) {
         extra={(sv) => (
           <span class="row gap">
             {session&&account?.servants?.[sv.id]&&<button type="button" onClick={()=>setEditing(sv.id)}>编辑当前练度</button>}
-            <select value={s.bond15[sv.id] ?? 0} onChange={(e) => setMap('bond15', sv.id, +e.currentTarget.value || undefined)} title="绊15">
+            <select value={s.bond15[sv.id] ?? 0} onChange={(e) => markBond(sv.id, +e.currentTarget.value)} title="绊15">
               <option value="0">未绊15</option>
               <option value="1">绊15·已到上限</option>
               <option value="2">绊15·仍可获得</option>

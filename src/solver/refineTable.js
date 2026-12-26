@@ -137,7 +137,7 @@ export async function linkedTable(ctx, state, {signal, onProgress=()=>{}, exchan
       if(bestOnly&&sum(candidates[cursor])>bound)return;
       const actual=candidates[cursor++];
       const proof=await ctx.check.detail(teamOf(ctx,actual));
-      if(verified(proof)){
+      if(verified(proof)&&!proof.budget){
         if(bestOnly)bound=Math.min(bound,sum(actual));
         const hint=ctx.hintOf?ctx.hintOf(proof):hintPlanOf(proof,[0,1,2],[0,1,2]);
         const key=JSON.stringify(hint);

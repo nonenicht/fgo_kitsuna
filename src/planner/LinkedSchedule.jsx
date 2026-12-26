@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { CEName, Face, MCName, svtName } from '../ui/common.jsx';
+import { BondTag } from '../ui/bond-filter.jsx';
 import { SimplePlan } from '../ui/simple-plan.jsx';
 import { weakHandProgram } from '../solver/practicalEntries.js';
 import './planner.css';
@@ -87,7 +88,8 @@ function Team({ data, source }) {
     return <div key={i} class={'farm-slot' + (aid ? ' borrowed' : '')}>
       <div class="small muted">{slot(i)} {aid ? '· 助战' : sv && '· Cost ' + (form?.cost ?? sv.cost)}
         {look != null ? (look <= 4 ? ' · 再临 ' : ' · 灵衣 ') + look : sv?.forms?.length > 1 && form?.label && ' · ' + form.label}</div>
-      <div class="row gap">{sv && <Face sv={sv} size={36}/>}<b>{sv ? svtName(sv) : aid ? '助战' : '空位'}</b></div>
+      <div class="row gap wrap">{sv && <Face sv={sv} size={36}/>}<b>{sv ? svtName(sv) : aid ? '助战' : '空位'}</b>
+        {sv&&<BondTag id={sv.id} name={svtName(sv)} assist={aid}/>}</div>
       {member && <div class="small">Lv.{member.lv} · 宝具 {member.tdLv} · ATK 芙芙 {member.atkFou ?? 0}
         <br/>技能 {member.skillLvs?.join('/')} · 追加 {member.appendLvs?.join('/') ?? '未开启'}</div>}
       {ce ? <div><CEName ce={ce}/> <span class="muted small">
