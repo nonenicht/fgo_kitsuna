@@ -14,6 +14,17 @@ export function hasLockIncome(entry){
   return !!(depends(entry)||entry?.activityStages?.some(depends));
 }
 
+// 同时考虑自然发牌的条件扣费。这里只决定要不要多试练度，不能据此证明通关。
+export function gaugeSlots(entry){
+  const slots=new Set(entry?.verification?.fixedPlan?.gaugeSlots??[]);
+  for(const stage of entry?.activityStages??[])for(const i of stage?.verification?.fixedPlan?.gaugeSlots??[])slots.add(i);
+  return [...slots];
+}
+export function variableIncome(entry){
+  return hasLockIncome(entry)||!!entry?.verification?.fixedPlan?.gaugeSlots?.length||
+    !!entry?.activityStages?.some(s=>s?.verification?.fixedPlan?.gaugeSlots?.length);
+}
+
 // 重新生成的打法可能换了技能和宝具，不能悄悄解除手动指定的颜色及其出牌位置。
 function inherit(turn,rule){
   if(rule?.pinLockedColors)return {...turn,pinLockedColors:true,lockedColors:rule.lockedColors,

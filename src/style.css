@@ -433,6 +433,30 @@ details.plan[open] > .plan-head::before { content: '▾'; }
 .prf button.on { background: var(--accent-soft, #e8eefc); border-color: var(--accent, #3b5bdb); }
 
 .manual-wave-nav { margin-top: 1rem; }
+.manual-caption { margin: 14px 0 8px; }
+.art-placeholder { display:inline-grid; place-items:center; font-size:11px; font-weight:600; color:#31415c; }
+.skill-icon.art-placeholder { background:#3e506c; color:white; }
+.manual-kit .mc-tag { white-space:nowrap; }
+.manual-targets { border: 1px solid var(--border,#dce4f6); border-radius: 12px; margin-top: 12px; padding: 12px; }
+.manual-targets summary { font-size: .81rem; margin-top: 8px; cursor: pointer; }
+.manual-scope { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.manual-scope button { padding: 4px 10px; font-size: .83rem; }
+.manual-foes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,196px),1fr)); gap: 7px; margin-top: 9px; }
+.manual-foe { display: grid; align-content: start; gap: 8px; padding: 10px; text-align: left; white-space: normal; }
+.manual-foe .row { flex-wrap: wrap; margin:0; min-height:22px; font-size: .87rem; }
+.manual-foe img { object-fit: cover; border-radius: 7px; }
+.manual-aim { color: #fff; background: #334e93; margin-left:auto; padding: 2px 6px; border-radius: 5px; font-size: .76rem; }
+.manual-enemy-info { display:grid; flex:1; gap: 2px; min-width: 92px; overflow-wrap:anywhere; }
+.manual-enemy-info span { font-variant-numeric:tabular-nums; color:#912f2f; }
+.manual-td { display:inline-flex; background: #1855a5; color:#fff; padding:2px 6px; font-weight:600; font-size:.78rem; border-radius:5px; white-space: nowrap; }
+.manual-td.buster { background:#ae2929; }
+.manual-td.quick { background:#117349; }
+.manual-kit .manual-td { margin:4px 0; }
+.manual-kit .row { flex-wrap:wrap; }
+.manual-kit button { padding:4px; }
+.manual-wave button[aria-pressed=true] .manual-td { outline: 2px solid white; }
+.manual-sequence li { margin: 7px 0; }
+.manual-sequence button:has(.manual-td) { padding: 6px; }
 .manual-wave-nav [aria-current="step"], .manual-wave button[aria-pressed="true"] { border-color: #3156a5; box-shadow: inset 0 0 0 1px #3156a5; background: #edf3ff; }
 .manual-palette { display: grid; grid-template-columns: repeat(auto-fit,minmax(155px,1fr)); gap: 8px; }
 .manual-kit { padding: 8px; background: var(--bg,#f4f6fb); border-radius: 8px; }

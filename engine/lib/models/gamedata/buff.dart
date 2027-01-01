@@ -555,6 +555,10 @@ enum BuffType {
   subMaxBattlePoint(250),
   selfturnprogressFunction(251),
 
+  /// Allows Noble Phantasm use at 0% NP or zero enemy charge.
+  bufftype252(252),
+  enemyTurnEndFunction(253),
+
   toFieldChangeField(10001),
   toFieldAvoidBuff(10002),
   toFieldSubIndividualityField(10003),
@@ -640,6 +644,7 @@ final Map<BuffType, List<BuffValueTriggerType Function(DataVals)>> kBuffValueTri
     BuffType.multiGutsBeforeFunction,
     BuffType.lastSelfturnprogressFunction,
     BuffType.selfturnprogressFunction,
+    BuffType.enemyTurnEndFunction,
     BuffType.classboardCommandSpellAfterFunction,
   };
 

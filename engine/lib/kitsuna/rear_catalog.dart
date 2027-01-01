@@ -50,6 +50,22 @@ Future<Map<String, dynamic>> _readFields(QuestPhase quest) async {
   };
 }
 
+// 跟开战、换面的 BattleData 一致，开场按 deckIndex 放置，空位保留。
+// enemyEntryOrder 是后续增援顺序。脚本、增援和 HP 变化仍由实际战斗核验。
+List<Map<String, dynamic>> initialEnemies(Stage stage) {
+  final foes = stage.enemies.where((e) => e.deck == DeckType.enemy && !e.infoScript.isAddition &&
+      e.deckId > 0 && e.deckId <= stage.enemyFieldPosCountReal).toList()
+    ..sort((a, b) => a.deckId.compareTo(b.deckId));
+  return [
+    for (final e in foes)
+      {
+        'field': e.deckId - 1,
+        'name': e.name.isEmpty || e.name == 'NONE' ? e.svt.name : e.name,
+        'hp': e.hp, 'id': e.svt.id, 'classId': e.svt.classId, 'face': e.svt.icon,
+      },
+  ];
+}
+
 Future<Map<String, dynamic>> rearCatalog(
   QuestPhase quest, {
   Map? fieldReleases,
@@ -76,6 +92,7 @@ Future<Map<String, dynamic>> rearCatalog(
     'reasons':['固定前三格参加战斗。后排从者和所有后排礼装仅参与编队与羁绊计算。'],
     'questMechanics': {
       'waves': quest.stages.length,
+      'initialEnemies': [for (final stage in quest.stages) initialEnemies(stage)],
       'simpleAi': quest.isLaplaceNeedAi,
       'fieldAi': quest.stages.any((s) => s.fieldAis.isNotEmpty),
       'fieldAiIds': [

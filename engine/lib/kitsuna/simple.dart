@@ -1414,7 +1414,7 @@ Future<bool?> _challenge(_Simple s, List seed, List trace) async {
         ).toList();
     if (a.isEmpty) {
       final missing=_maps(rule['cards']).map((c)=>c['np']).whereType<int>()
-        .where((i)=>v.battle.onFieldAllyServants[i]!.np<10000).firstOrNull;
+        .where((i)=>!v.battle.onFieldAllyServants[i]!.hasEnoughNp()).firstOrNull;
       trace.add({'hand':hand,if(missing!=null)'shortfall':{
         ..._waveResources(g,v.battle,missing,masters),'wave':w+1,'reason':'np',
         'gap':10000-v.battle.onFieldAllyServants[missing]!.np}});

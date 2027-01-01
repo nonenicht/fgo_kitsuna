@@ -7,7 +7,7 @@ import {linkedTable,checkRealTiers} from './refineTable.js';
 import {cheapest,codeLevels} from './refineSelection.js';
 import {mysticCodeOptions} from './mystic.js';
 import {hintPlanOf,verified} from './verifiedBond.js';
-import {checkWithColors,refinedPlan,respectsCards,hasLockIncome} from './refineCards.js';
+import {checkWithColors,refinedPlan,respectsCards,variableIncome} from './refineCards.js';
 import {makeCheck,refineStart,teamOf,discreteState} from './practicalRefine.js';
 import {sOf} from './refineAtk.js';
 const slots=[0,1,2];
@@ -190,7 +190,7 @@ export async function compareCodes({entry,model,codes,ask,meta,curves,ceCurves,w
   // 先给每件礼装机会。账号现状、本轮允许的中间练度、计算上限都是探针；
   // 低档未通过不会阻止后面的较高练度或原有的深入降配。
   const portions=preference==="atkFirst"?[[0,false],[0,true],[0.25,true],[0.5,true],[1,true]]:[[0,false],[0.5,false],[1,true]];
-  if(hasLockIncome(entry))portions.splice(-1,0,[0.75,true]);
+  if(variableIncome(entry))portions.splice(-1,0,[0.75,true]);
   for(const [portion,useAppend] of portions){
     const state=model.map(m=>m.own?{s:Math.round(m.sMin+(m.sMax-m.sMin)*portion),app:[...(useAppend?m.appMax:m.appMin)]}:null);
     const actual=discreteState(model,state),team=teamOf({entry,model},actual);

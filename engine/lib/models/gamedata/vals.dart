@@ -210,6 +210,11 @@ class DataVals {
   int? get ForcedEffectSpeedOne => _get('ForcedEffectSpeedOne');
   int? get SetLimitCount => _get('SetLimitCount');
   int? get CheckEnemyFieldSpace => _get('CheckEnemyFieldSpace');
+  String? get CheckSelectedNpRange => _vals['CheckSelectedNpRange'] as String?;
+  String? get CheckSelectedNpTurnRange => _vals['CheckSelectedNpTurnRange'] as String?;
+  String? get TriggeredTargetNpRange => _vals['TriggeredTargetNpRange'] as String?;
+  String? get TriggeredTargetNpTurnRange => _vals['TriggeredTargetNpTurnRange'] as String?;
+  String? get TriggeredStarRange => _vals['TriggeredStarRange'] as String?;
   int? get TriggeredFuncPosition => _get('TriggeredFuncPosition');
   int? get TriggeredFuncPositionDisp => _get('TriggeredFuncPositionDisp'); // custom, for display
   int? get DamageCount => _get('DamageCount');

@@ -319,6 +319,7 @@ class TeamVerifier {
     // 选目标看所有分支和选项的效果（skill_effects.dart）。按“选自己 / 选别人”分支的技能，自己和队友都要试。
     List<int?> targetsFor(BattleSkillInfoData info, int? owner) {
       final skill = info.skill!;
+      if (skill.script?.branchesOnTargetNp == true) return allTargets ? targets : alive;
       if (owner != null && branchesOnSelfTarget(skill)) return ({owner, ...targets}.toList()..sort());
       return needsAllyTarget(skill, info.skillLv) ? targets : [null];
     }

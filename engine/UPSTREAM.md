@@ -87,4 +87,11 @@
 - `lib/generated/intl/messages_all.dart`
 - `lib/generated/l10n.dart`
 
+2027-01-01 · 条件 NP 与宝具分支。主来源仍是上面注明的版本，选取 Chaldea v2.6.4 中有关战斗和数据解析的改动，并在无界面引擎内补齐选目标、充能限制与重放。只影响本机计算，网页数据格式仍为 7。
+
+- `lib/models/gamedata/buff.dart`、`lib/models/gamedata/const_data.dart`、`lib/models/gamedata/func.dart`、`lib/models/gamedata/skill.dart`、`lib/models/gamedata/vals.dart` 与对应序列化文件 `lib/generated/models/gamedata/buff.g.dart`、`lib/generated/models/gamedata/const_data.g.dart`、`lib/generated/models/gamedata/func.g.dart`、`lib/generated/models/gamedata/skill.g.dart`。读取 NP 区间、直接设置槽值、按目标宝具分支、零槽使用许可和敌方回合末触发。
+- `lib/app/battle/functions/function_executor.dart`、`lib/app/battle/functions/gain_np.dart`、`lib/app/battle/functions/hasten_npturn.dart` 与 `lib/app/battle/functions/add_state.dart`。按依赖的函数是否实际生效选择后续动作。跟随目标色时按实际宝具编号查找按钮。
+- `lib/app/battle/models/skill.dart`、`lib/app/battle/models/command_card.dart`、`lib/app/battle/models/svt_entity.dart` 与 `lib/app/battle/models/battle.dart`。选宝具时保留槽值，零槽起步仍按正常初始 OC 结算。所有充能入口服从上下限和解除时机。补上敌回合末触发。
+- 在上述 battle.dart 和 `lib/app/battle/functions/damage.dart` 中，仅为条件 NP 相关槽位保留普通卡和蓝链的真实回收。覆盖验证保留影响后续扣费与分支的状态。其他队伍沿用原规则。
+
 2026-12-11 · 仅在实战覆盖验证的异步作用域内，普通卡的命中回收、掉星及普通卡参与的蓝链充能、绿链掉星在产生时置零。涉及上述 battle.dart、damage.dart。普通 Laplace 重放和其他模式不读取这一配置。

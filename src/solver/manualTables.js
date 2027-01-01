@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { openingNp } from './openingNp.js';
 
 // 只为本次备选的三个实际站位提取排序信息。分支、变身、条件是否真的生效仍由引擎判断。
 export function readTeamEffects(dir, {BS, BF}, team) {
@@ -34,7 +35,7 @@ export function readTeamEffects(dir, {BS, BF}, team) {
       return choice?effects(BS.get(choice.id)??choice,t.skillLvs?.[i]??10):[];
     });
     const options=(s?.noblePhantasms??[]).filter(n=>eligible(n)&&!rules.some(r=>r.tds?.includes(n.id)));
-    const chosen=options.sort((a,b)=>(b.priority??0)-(a.priority??0)||b.id-a.id)[0];
+    const chosen=openingNp(s,rules);
     const np=tds.get(chosen?.id)??chosen;
     const blocks=options.some(n=>effects(tds.get(n.id)??n,t.tdLv??1)
       .some(e=>/^enemy/.test(e.range)&&['invincible','avoidance','specialInvincible'].includes(e.type)));

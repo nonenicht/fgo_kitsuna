@@ -2,6 +2,7 @@ import {useState,useEffect} from 'preact/hooks';
 import {BondTag} from './bond-filter.jsx';
 import {prepareCheck} from './prepare-check.js';
 import {moveEquipment,signature} from '../solver/cePlacement.js';
+import {previewNps,targetDraft} from './manual-scene.js';
 import {WavePicker} from './manual-wave.jsx';
 import {pickText} from '../solver/naturalCards.js';
 import {SvtIcon} from './icons.jsx';
@@ -64,7 +65,7 @@ export function initialDraft(source,waves){
     if(!t)return blank();
     const target=t.attack?.target??t.target??0;
     const colors=t.lockedColors??route?.waves?.[i]?.lockedColors;
-    return {target,skillTarget:t.skillTarget??target,skills:t.skills.map(m=>({...m,...(m.svt!=null&&{svt:slot(m.svt)}),target:slot(m.target??m.svt??0)})),
+    return {target,explicitTargets:true,skillTarget:t.skillTarget??target,skills:t.skills.map(m=>({...m,...(m.svt!=null&&{svt:slot(m.svt)}),target:slot(m.target??m.svt??0)})),
       ...(colors?.length&&{lockedColors:[...colors],pinLockedColors:!!t.pinLockedColors}),
       ...(t.anyOnly?{selectPair:false}:t.selectPair||t.pickRule||route?.waves?.[i]?.pickRule?{selectPair:true}:{}),
       pattern:(t.pattern??route?.waves?.[i]?.pattern??(t.cards??t.attack?.cards??[]).map(c=>c.np?-1-c.svt:0)).concat(0,0,0).slice(0,3).map(n=>n<0?-1-slot(-1-n):n)};
@@ -109,8 +110,36 @@ export function manualFeedback(st,place){
   return {title:(r.incomplete?'核验未完成':'打法未通过核验')+wave,
     detail:[r.reason||'引擎未能验证这套打法。',r.incomplete?'试算达到上限，尚未取得完整结论。':''].filter(Boolean).join(' ')};
 }
-export function ManualEditor({data,p,source,runLocal,onClose,placed}){
-  const [draft,setDraft]=useState(()=>initialDraft(source,p.ctx.request.practical.waves));
+// 优先复用这次读关卡的结果。独立打开时只取场地资料，不提交队伍、不抢占主搜索。
+const formations=new Map();
+export function ManualEditor({data,p,source,runLocal,onClose,placed,initialEnemies}){
+  const {id,phase,enemyHash}=p.quest;
+  const fieldKey=[data.generatedAt,id,phase,enemyHash].join('/');
+  const [fields,setFields]=useState(()=>initialEnemies??formations.get(fieldKey));
+  const [retry,reload]=useState(0);
+  useEffect(()=>{
+    if(initialEnemies||formations.has(fieldKey)){
+      setFields(initialEnemies??formations.get(fieldKey));return;
+    }
+    const ctrl=new AbortController();
+    setFields(undefined);
+    (async()=>{
+      let seen=false;
+      try{
+        await runLocal({runToken:crypto.randomUUID(),inspectQuest:{id,phase,enemyHash}},ctrl.signal,msg=>{
+          const list=msg.result?.mechanics?.initialEnemies;
+          if(!list?.length||ctrl.signal.aborted)return;
+          seen=true;
+          if(formations.size>=12)formations.delete(formations.keys().next().value);
+          formations.set(fieldKey,list);setFields(list);
+        });
+      }catch{/* 仍可手动指定敌方编号 */}
+      if(!seen&&!ctrl.signal.aborted)setFields(null);
+    })();
+    return ()=>ctrl.abort();
+  },[fieldKey,retry,initialEnemies]);
+  const [input,setDraft]=useState(()=>initialDraft(source,p.ctx.request.practical.waves));
+  const draft=targetDraft(input,fields);
   const [pickSlot,setPickSlot]=useState(null);
   const [wave,setWave]=useState(0);
   const [rules,setRules]=useState();
@@ -136,8 +165,8 @@ export function ManualEditor({data,p,source,runLocal,onClose,placed}){
   });
   const fallback=team.map((sv,i)=>defaults(settings,sv,account,draft.party[i].support));
   const raised=draft.party.map((m,i)=>m.limitCount??fallback[i].limitCount??4);
-  const unavailable=draft.party.map((m,i)=>manualSkillRules(rules,m.id,raised[i],
-    m.battleForm??settings.battleForms?.[(m.support?'s':'o')+m.id]??raised[i]));
+  const looks=draft.party.map((m,i)=>m.battleForm??settings.battleForms?.[(m.support?'s':'o')+m.id]??raised[i]);
+  const unavailable=draft.party.map((m,i)=>manualSkillRules(rules,m.id,raised[i],looks[i]));
   const appearance=(m,i)=>{
     if(!m.id)return null;
     const pinned=settings.battleForms?.[(m.support?'s':'o')+m.id];
@@ -154,11 +183,17 @@ export function ManualEditor({data,p,source,runLocal,onClose,placed}){
       })}</select></label></>;
   };
   const active=Math.min(wave,draft.steps.length-1);
+  // 网页摘要可能只收录了换色后的最后一张宝具。等技能表到齐再显示开场颜色。
+  const preview=rules===undefined?{nps:team.map(()=>({card:0})),changes:[]}:previewNps(draft.steps,active,team,rules,looks);
   const incomplete=draft.steps.findIndex(w=>w.lockedColors?.includes(0));
   const failed=st?.result?.ok===false?st.result.failedWave:null;
   const update=(part,i,x)=>changed(prev=>({...prev,[part]:prev[part].map((m,k)=>k===i?{...m,...x}:m)}));
   const busy=!!st?.busy||!!st?.deciding;
-  const changed=fn=>{prepare();setKey(null);setDraft(fn);};
+  const changed=fn=>{
+    prepare();setKey(null);
+    // 首次载入场地可能校正了空位。只改其中一个目标时，另一个也应与眼前显示的一致。
+    setDraft(prev=>typeof fn==='function'?fn(targetDraft(prev,fields)):fn);
+  };
   const changeParty=(i,v)=>changed(prev=>({...prev,party:prev.party.map((m,k)=>k===i?v:m)}));
   const start=()=>{
     const id=runToken+'#manual-'+crypto.randomUUID();setKey(id);
@@ -210,7 +245,10 @@ export function ManualEditor({data,p,source,runLocal,onClose,placed}){
     <nav class="row gap wrap manual-wave-nav" aria-label="选择战斗面">{draft.steps.map((_,i)=>
       <button type="button" aria-current={active===i?'step':undefined} key={i} onClick={()=>setWave(i)}>
         第 {i+1} 面 {failed===i+1&&'· 核验停在这里'}</button>)}</nav>
-    <WavePicker key={active} index={active} w={draft.steps[active]} team={team} unavailable={unavailable}
+    {fields===undefined&&<p class="small muted" role="status">正在读取敌人和站位，编辑不受影响。</p>}
+    {fields===null&&<p class="small warn">暂时无法读取敌人，请按编号选敌。 <button type="button" onClick={()=>reload(n=>n+1)}>重试读取</button></p>}
+    <WavePicker enemies={fields?.[active]} classNames={data.classNames} preview={preview} key={active} index={active} w={draft.steps[active]} team={team} unavailable={unavailable}
+      mechanics={preview.mechanics} skillLevels={draft.party.map((m,i)=>m.skillLvs??fallback[i].skillLvs)}
       mc={draft.code?(data.mysticCodes?.[draft.code]??{id:draft.code}):null}
       set={x=>update('steps',active,x)} failure={failed===active+1?feedback:null}/>
     <div class="row gap"><button disabled={draft.steps.length>=10} onClick={()=>{setWave(draft.steps.length);changed({...draft,steps:[...draft.steps,blank()]});}}>增加一面</button>

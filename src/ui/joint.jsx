@@ -666,7 +666,9 @@ export function JointPanel({ data, s, update, quest, restr, goTab, account, cons
       live={editing?{...refState,apply:applyReference,reference:practicalRun?.ctx?.runToken===current.runToken?practicalRun.reference:null}:null}
       onChange={value=>{setRefState({});update(old=>({referenceByQuest:{...old.referenceByQuest,[fieldKey]:value}}));}}/>}
     {practicalQuest&&<button type="button" disabled={!quest||!account||(busy&&!practicalRun)} onClick={()=>openManual()}>简易战斗计算器</button>}
-    {manual&&<ManualEditor data={data} placed={manual.p.ctx.runToken===recheckRun?shown?.placed:null} p={manual.p} source={manual.source} runLocal={runLocal} onClose={()=>setManual(null)}/>}
+    {manual&&<ManualEditor data={data}
+        initialEnemies={fields[[manual.p.quest.id,manual.p.quest.phase,manual.p.quest.enemyHash||'default'].join('/')]?.mechanics?.initialEnemies}
+        placed={manual.p.ctx.runToken===recheckRun?shown?.placed:null} p={manual.p} source={manual.source} runLocal={runLocal} onClose={()=>setManual(null)}/>}
     {showLink && <LinkedControls linked={linked} busy={busy} count={shown?.board.length ?? 0}
       edit={editActivity} show={()=>setBoardView('linked')}/>}
     <div class="run-row">

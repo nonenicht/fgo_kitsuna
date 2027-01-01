@@ -37,6 +37,7 @@ List<SkillVariant> skillVariants(BaseSkill skill, int level) {
       final key = switch (b.condType) {
         BattleBranchSkillCondBranchType.isSelfTarget => (_at(b.condValue, 0) ?? 0) != 0 ? 'self' : 'other',
         BattleBranchSkillCondBranchType.individuality => 'trait:${b.condValue.join(',')}',
+        BattleBranchSkillCondBranchType.condType3 => b.condValue.firstOrNull == 1 ? 'np:attack' : 'np:support',
         BattleBranchSkillCondBranchType.none => 'branch:${b.skillId}',
       };
       out.add(SkillVariant(key, [...?sub?.functions, ...extra]));
@@ -74,7 +75,7 @@ bool branchesOnSelfTarget(BaseSkill skill) =>
 
 /// 开技能时要不要选一个己方目标：任何分支或选项里有单体效果，或者按选谁分支。
 bool needsAllyTarget(BaseSkill skill, int level) =>
-    branchesOnSelfTarget(skill) ||
+    branchesOnSelfTarget(skill) || skill.script?.branchesOnTargetNp == true ||
     anySkillFunctions(skill, level).any((f) => f.funcTargetType.needNormalOneTarget);
 
 /// 一次实际操作会执行的效果：按目标取“选自己 / 选别人”分支，按按钮取选项。
@@ -90,6 +91,24 @@ List<NiceFunction> moveFunctions(BaseSkill skill, int level, {int? owner, int? t
   return [for (final v in vs) ...v.functions];
 }
 
+// 只用于决定先试哪些开法。是否给队友充能、能否选宝具，始终由技能逐项执行后决定。
+// 数值与引擎相同，100 表示一个百分点。没有这种状态的技能不参与新分支。
+int? zeroNpCost(Iterable<NiceFunction> fs, int level) {
+  if (!fs.any((f) => f.funcTargetType == FuncTargetType.self &&
+      f.buffs.any((b) => b.type == BuffType.bufftype252))) return null;
+  for (final f in fs) {
+    if (f.funcType == FuncType.lossNp && f.funcTargetType == FuncTargetType.self && f.svals.isNotEmpty) {
+      return f.svals[(level - 1).clamp(0, f.svals.length - 1)].Value ?? f.svals.first.Value ?? 0;
+    }
+  }
+  return 0;
+}
+
+// 这类技能可让“回收更多”反而不能放宝具，不能沿用最小 NP 覆盖全部发牌的假设。
+final _zeroSlots = Expando<Map<int, bool>>();
+bool hasZeroNpSkill(BaseSkill skill, int level) =>
+    (_zeroSlots[skill] ??= {})[level] ??= zeroNpCost(anySkillFunctions(skill, level), level) != null;
+
 /// 依赖技能的形态、宝具版本切换，和单纯改普通卡色的效果分开。
 bool changesBattleForm(Iterable<NiceFunction> functions) => functions.any((f) =>
     !f.isEnemyOnlyFunc && !f.funcTargetType.isEnemy &&
@@ -103,6 +122,10 @@ bool hasFormSkill(BaseSkill skill, int level) =>
 /// 按当前技能的按钮与当前基础宝具列选择。按钮从 0 开始，宝具按钮索引不保证与卡色相同。
 /// 这里只排除数据里明确不存在的类型，条件在实际施放时由 Laplace 再查。
 Iterable<({int? choice, int? tdChoice})> changeOptions(BaseSkill skill, int level, NiceTd? td) sync* {
+  if (skill.script?.branchesOnTargetNp == true) {
+    yield (choice: null, tdChoice: null);
+    return;
+  }
   for (final variant in skillVariants(skill, level)) {
     final choice = variant.key.startsWith('option:') ? int.parse(variant.key.substring(7)) : null;
     if (variant.functions.any((f) => f.buffs.any((b) => b.type == BuffType.tdTypeChange))) {

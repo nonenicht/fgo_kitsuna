@@ -1,7 +1,7 @@
 import {quickProof,rowCost} from './refineCodes.js';
 import {discreteState,teamOf} from './practicalRefine.js';
 import {hintPlanOf,verified} from './verifiedBond.js';
-import {checkWithColors,refinedPlan,hasLockIncome} from './refineCards.js';
+import {checkWithColors,refinedPlan,variableIncome} from './refineCards.js';
 import {sOf} from './refineAtk.js';
 import {accountRoutes} from './accountRoutes.js';
 import {npCost,rosterModel} from './refineRoster.js';
@@ -72,7 +72,7 @@ export async function shortCompare({entry,model,codes,ask,meta,curves,ceCurves,w
     const seed=await quickProof(base,code,code.id===request.mysticCode?.id,
       async p=>replay(entry.battleTeam.slice(0,3),p));
     // 上限失败也要试账号原练度，避免多打伤害反而影响后续回收。
-    const income=hasLockIncome(entry);
+    const income=variableIncome(entry);
     const plan=seed?{...refinedPlan(seed,base),flexTarget:true}
       :{...base,flexTarget:true,fixedTurns:base.fixedTurns.map(t=>({...t,skills:t.skills.filter(a=>a.mc==null)}))};
     const low=teamOf({entry,model},floor);
@@ -97,7 +97,8 @@ export async function shortCompare({entry,model,codes,ask,meta,curves,ceCurves,w
       const gap=gapOf(q),i=gap.actor,m=model[i];
       if(!m?.own || !['cd','np'].includes(gap.kind))return false;
       const j=gap.kind==='cd'?4:1;
-      const levels=gap.kind==='cd'?[1,6,10]:unique([1,m.appMax[j]]);
+      const levels=gap.kind==='cd'?[1,6,10]:base.gaugeSlots?.includes(i)?
+        unique([m.appMax[j],...Array.from({length:m.appMax[j]},(_,n)=>n+1)]):unique([1,m.appMax[j]]);
       for(const level of levels.filter(n=>n>m.appMin[j]&&n<=m.appMax[j])){
         const actual=structuredClone(floor);actual[i].app[j]=level;
         const proof=note(await replay(teamOf({entry,model},actual),p));

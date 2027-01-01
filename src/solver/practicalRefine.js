@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { verified } from './verifiedBond.js';
 import { ceAtkTable } from './ceFloors.js';
 import { ceAdjustable, ceAtkAt, clampCeLv, splitS, allocate, sOf } from './refineAtk.js';
-import { checkWithColors, hasLockIncome } from './refineCards.js';
+import { checkWithColors, variableIncome, gaugeSlots } from './refineCards.js';
 export { realize, splitS, allocate, sOf, fouUp } from './refineAtk.js';
 
 /** 从者 1–120 级的 ATK：atkBase + (atkMax − atkBase) × curve ÷ 1000，取整（和引擎 SvtExpData.from 一样）。返回 { 编号: [第 1 级, …] } */
@@ -101,7 +101,7 @@ export function refineModel({ entry, curves, ceCurves = {} }) {
  * 普通技能、单卡强化、HP 芙芙、纹章、宝具等级照计算基准（battleTeam）。
  */
 export function teamOf({ entry, model }, state, i = -1, override = {}) {
-  const actualTiers=!!entry.activityStages||hasLockIncome(entry);
+  const actualTiers=!!entry.activityStages||variableIncome(entry);
   return [0, 1, 2].map((k) => {
     const b = entry.battleTeam[k], m = model[k];
     if (!m.own) return b;
@@ -209,7 +209,7 @@ export async function needS(ctx, state, i) {
   const [top, bottom] = await Promise.all([at(m.sMax), at(m.sMin)]);
   if (bottom) return m.sMin;
   const step=ctx.step??S_STEP;
-  const locked=hasLockIncome(ctx.entry);
+  const locked=variableIncome(ctx.entry);
   let upper=top?m.sMax:null;
   if(locked){
     const prev=state[i];
@@ -256,11 +256,21 @@ export async function appendNeed(ctx, state, i, j) {
 
 const copy = (state) => state.map((x) => x && { ...x, app: [...x.app] });
 
-// 满配未过时，只为有锁卡回收的队伍寻找一个可行的较低起点。先用已知通过的队伍，
+// 满配未过时，锁卡回收、条件扣费都要寻找可行的较低起点。先用已知通过的队伍，
 // 再试单人、全队的少量档位。多次调用的相同配置由 makeCheck 合并。
 async function lowerLockSeed(ctx,bench,own,stop,initial) {
   const pass=trial=>{stop();return ctx.check(teamOf(ctx,trial));};
   if(initial&&await pass(initial))return copy(initial);
+  // 较高的初始 NP 可能关闭空槽分支。先试账号原追加二，再逐档重放，不能把更高档当上界。
+  for(const i of gaugeSlots(ctx.entry)){
+    const m=ctx.model[i];
+    if(!m?.own||m.appMin[1]>=m.appMax[1])continue;
+    const trial=copy(bench);
+    for(let lv=m.appMin[1];lv<m.appMax[1];lv++){
+      trial[i].app[1]=lv;
+      if(await pass(trial))return trial;
+    }
+  }
   const slots=own.filter(i=>ctx.model[i].sMax>ctx.model[i].sMin);
   for(const i of slots){
     const m=ctx.model[i],trial=copy(bench);
@@ -291,10 +301,10 @@ export async function refineStart(ctx, { onStage = () => {}, signal = null, init
   onStage('核对起点（计算基准）');
   if (!(await ctx.check(teamOf(ctx, bench)))) {
     const why=await ctx.check.detail?.(teamOf(ctx,bench));
-    if(hasLockIncome(ctx.entry)){
-      onStage('检查锁卡回收，尝试较低 ATK');
+    if(variableIncome(ctx.entry)){
+      onStage(gaugeSlots(ctx.entry).length?'检查初始 NP、回收与空槽发动条件':'检查锁卡回收，尝试较低 ATK');
       bench=await lowerLockSeed(ctx,bench,own,stop,initial);
-      if(!bench)throw Error((why?.reason??'基准配置未通过全手牌核对')+'。补试较低 ATK 档位仍未找到可行起点。');
+      if(!bench)throw Error((why?.reason??'基准配置未通过全手牌核对')+'。补试较低练度仍未找到可行起点。');
     }else throw Error(why?.reason??'基准配置未通过全手牌核对');
   }
   // 1. 哪些追加技能影响这关：ATK 拉满，把它降回账号现有，照样能过就不影响。

@@ -1,6 +1,6 @@
 // 只供提名。没有试伤时不凭空增加伤害，也不排除该队。
 import {add,blank,damage,codeEffects,vector} from './margins.js';
-import {model,start,cast,delta,endTurn,affects} from './temporal.js';
+import {model,start,cast,delta,endTurn,affects,availableNp} from './temporal.js';
 
 const seats=[0,1,2],unit=x=>Math.max(0,Math.min(1,x));
 const sum=a=>a.reduce((s,x)=>s+x,0);
@@ -78,7 +78,7 @@ function output(ctx,s,w,actors){
       (_,c)=>colors?.has(c)));
   }
   const deficits=left.map((x,k)=>x/Math.max(1,hp[k]));
-  const gap=sum(actors.map(i=>unit(1-s.np[i]/100)));
+  const gap=sum(actors.map(i=>unit(1-availableNp(s,i)/100)));
   return {actors,gap,stars:s.stars,loss:Math.max(...deficits)+sum(deficits)/hp.length+2*gap,
     finish:before>0&&!left.some(Boolean),left};
 }
@@ -112,7 +112,7 @@ function timeline(team,waves,order,opts,repeat,prepared,reserve){
     for(let pass=0;pass<2;pass++)for(const {k,j} of skills){
       if(s.cd[j]||(!repeat&&s.uses[j])||pass&&!s.uses[j])continue;
       // 刷新后留到下一次需要该人的回合，避免满槽立即浪费第二次充能。
-      if(s.uses[j]&&w<order.lastIndexOf(k.owner)&&s.np[k.owner]>=100)continue;
+      if(s.uses[j]&&w<order.lastIndexOf(k.owner)&&availableNp(s,k.owner)>=100)continue;
       let best=0,choice;
       for(const a of k.actions){
         if(w<reserve&&a.effects.some(directStar))continue;
@@ -125,7 +125,7 @@ function timeline(team,waves,order,opts,repeat,prepared,reserve){
               value+=Math.min(e.v,s.cd[l])*(r.owner===i?2:1);
           }else if(e.type==='gainNp'){
             for(const h of seats)if(applies(h)&&order.includes(h,w))
-              value+=Math.min(e.v/100,Math.max(0,100-s.np[h]))*(h===i ? .1 : .025);
+              value+=Math.min(e.v/100,Math.max(0,100-availableNp(s,h)))*(h===i ? .1 : .025);
           }else if(e.type==='gainStar')value+=needStars?e.v/10:0;
           else if(applies(i)&&(needStars||e.turn>1||w===waves.length-1))value+=1;
         }
@@ -134,7 +134,7 @@ function timeline(team,waves,order,opts,repeat,prepared,reserve){
       if(choice)s=cast(ctx,s,j,choice.target,w,choice)??s;
     }
     let row=output(ctx,s,w,[i]);
-    if(row.left.some(Boolean))for(const h of seats)if(h!==i&&s.np[h]>=100){
+    if(row.left.some(Boolean))for(const h of seats)if(h!==i&&availableNp(s,h)>=100){
       for(const chain of [[i,h],[h,i]]){
         const alt=output(ctx,s,w,chain);
         if(alt.loss<row.loss)row=alt;

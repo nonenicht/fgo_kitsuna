@@ -80,8 +80,11 @@ export function MCName({ mc, data }) {
 export const skillIconUrl = (no) => (no == null ? null : `https://static.atlasacademy.io/JP/SkillIcons/skill_${String(no).padStart(5, '0')}.png`);
 export function SkillIcon({ no, label, size = 30 }) {
   const url = skillIconUrl(no);
+  const [failed,fail]=useState(null);
   if (!url) return <span class="chip small">{label}</span>;
-  return <img class="skill-icon" src={url} width={size} height={size} alt={label} title={label} loading="lazy" referrerpolicy="no-referrer" />;
+  if (failed===url) return <span class="skill-icon art-placeholder" style={{width:size,height:size}} title={label} aria-label={label}>技</span>;
+  return <img key={url} class="skill-icon" src={url} width={size} height={size} alt={label} title={label}
+    onError={()=>fail(url)} loading="lazy" referrerpolicy="no-referrer" />;
 }
 
 export function MysticPicker({data,value,onChange,empty}){
@@ -126,8 +129,14 @@ export function ceEffectText(data, ce, mlb = true) {
 }
 
 export function Face({ sv, size = 40 }) {
-  if (!sv?.face) return <div class="face" style={{ width: size, height: size }} />;
-  return <img class="face" src={sv.face} width={size} height={size} loading="lazy" alt="" referrerpolicy="no-referrer" />;
+  const [failed,fail]=useState(null);
+  if (!sv?.face||failed===sv.face) {
+    const title=svtName(sv)??'';
+    return <span class="face art-placeholder" title={title} style={{width:size,height:size}}
+      aria-hidden="true">{Array.from(title).slice(0,size>=30?2:1).join('')}</span>;
+  }
+  return <img key={sv.face} class="face" src={sv.face} width={size} height={size} loading="lazy" alt=""
+    onError={()=>fail(sv.face)} referrerpolicy="no-referrer" />;
 }
 
 export function Modal({ title, onClose, children, wide }) {

@@ -705,7 +705,9 @@ class Damage {
         atkNpParameters.isOverkill = isOverkill;
         starParameters.isOverkill = isOverkill;
         final suppressFace = !currentCard.isTD && Zone.current[#kitsunaZeroFaceIncome] == true;
-        final hitNpGain = suppressFace ? 0 : calculateAttackNpGain(atkNpParameters);
+        // 对有 NP 区间条件的角色，忽略普通卡回收会虚构零槽发动机会。
+        final keepNp = suppressFace && (((Zone.current[#kitsunaExactGauge] as int? ?? 0) & (1 << activator.fieldIndex)) != 0);
+        final hitNpGain = suppressFace && !keepNp ? 0 : calculateAttackNpGain(atkNpParameters);
         final previousNP = activator.np;
         final maxLimited = Ref<bool>(false);
         activator.changeNP(hitNpGain, maxLimited: maxLimited);

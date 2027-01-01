@@ -4,6 +4,7 @@ import {schedule} from './boardSchedule.js';
 import {setImmediate as yieldLoop} from 'node:timers/promises';
 import {teamStream,planScript} from './questTeams.js';
 import {verified, isCandidate} from './verifiedBond.js';
+import {conditionalRoutes} from './conditionalRoutes.js';
 import {chargeHint} from './chargeHint.js';
 import {lockRoutes} from './lockRoutes.js';
 import {firstRelay,supportOpening} from './supportOpenings.js';
@@ -124,7 +125,21 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     }
   }
   const enabled=x=>x.ok && !planScript(x).unsupported && (rules.planAllowed?.(x.plan)??true);
+  const special=roster.some(p=>p.conditionalNp)?new Map():null;
   function* attempts(entries,extend){
+    if(special&&entries[0]?.ids.some(i=>profiles.get(i)?.conditionalNp)){
+      // 到轮到这组且仍可入榜才做时间线估算。仅提早试打，不能占掉后续完整分工。
+      const tokens=entries[0].ids,team=tokens.map(i=>profiles.get(i));
+      // 仅试伤、回充和可用技能一致的形态轮换礼装。形态不同但身份相同也要保留首选。
+      const key=JSON.stringify([rules.owner?tokens.map(rules.owner):tokens,team.map(p=>[p.td,p.skillIds,p.damage,p.refund,p.initial])]);
+      const offset=special.get(key)??0;
+      if(offset<3){
+        if(special.size>=1024&&!offset)special.delete(special.keys().next().value);
+        special.set(key,offset+1);
+        try{yield* conditionalRoutes(entries,team,reading.waves,codeBy,planScript,{offset});}
+        catch(e){warn?.('条件宝具预估未完成，保留普通搜索。'+e.message)}
+      }
+    }
     yield* jobs(entries);
     if(extend){
       const extra=more(entries[0].ids,entries[0].tier).filter(enabled);
@@ -321,7 +336,7 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
     const keys=p.waves.map((_,i)=>key(p.waves.slice(0,i+1)));
     const sig=key(p.waves);
     if(!job.original&&!g.deep&&g.seen.has(sig)){stats.same++;return}
-    g.seen.add(sig);
+    if(!job.conditional)g.seen.add(sig);
     const base={quest,options,team,mysticCode:mc};
     const common={critFocus:options.critFocus??25,critAll:options.critAll??42,waves:p.waves,spend:p.spend,mcSpend:p.mcSpend};
     async function found(r){
@@ -384,6 +399,19 @@ export async function race({reading,roster,pairs,codes,rules,engines,quest,optio
         }
         return false;
       }
+    }
+    if(job.conditional){
+      // 固定技能只核一次，失败再试少量自由时序。两次均失败也不产生伤害上界或去重标记。
+      for(const fixed of job.fixedTurns?[true,false]:[false]){
+        const req=fixed?{mode:'planCheck',plan:{...common,fixedTurns:job.fixedTurns,flexTarget:true}}:
+          {mode:'planSearch',plan:{...common,proposalOnly:true,scout:false,bounds:false,maxSims:90,runSims:90,maxRuns:1}};
+        const q=await ask({...base,...req});
+        stats.calls++;stats.sims+=q.plan?.sims??0;
+        if(!q.ok){if(!q.cancelled)warn?.(q.error);return}
+        if(expired()||bond.beaten(ids,g.shape))return;
+        if(q.plan?.ok&&await found(q.plan))return;
+      }
+      return;
     }
     if(job.fixedTurns){
       let turns=job.fixedTurns;

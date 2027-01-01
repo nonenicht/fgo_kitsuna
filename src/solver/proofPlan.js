@@ -19,7 +19,7 @@ function skillDetails(move,other){
 export function fixedPlan(route,ids,order,critAll){
   const pos=i=>order.indexOf(ids[i]);
   const {turns,waves}=route;
-  return {critAll,waves:turns.map(t=>({np:t.attack.cards.filter(c=>c.np).map(c=>pos(c.svt))})),
+  return {critAll,...(route.gaugeSlots?.length&&{gaugeSlots:route.gaugeSlots.map(pos)}),waves:turns.map(t=>({np:t.attack.cards.filter(c=>c.np).map(c=>pos(c.svt))})),
     fixedTurns:turns.map((t,w)=>({...(route.anyOnly&&{anyOnly:true}),target:t.attack.target,skillTarget:t.skillTarget??t.attack.target,level:waves[w].level,
       ...(t.lockedColors?.length && {lockedColors:[...t.lockedColors]}),
       ...readPickRule(waves[w],pos),

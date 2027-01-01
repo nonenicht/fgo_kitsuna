@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { workerData } from 'node:worker_threads';
+import { openingNp } from '../src/solver/openingNp.js';
 import { summarizeRestrictions } from '../src/core/quest.js';
 import { DATA_FORMAT, PUBLISHED_FORMATS } from '../src/dataFormat.js';
 import { legacyView, writeData } from './data-compat.mjs';
@@ -257,7 +258,7 @@ function skillIconNo(url) {
 function iconsOf(s) {
   const latest = (list, num) => list.filter((x) => x.num === num).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0];
   const si = [1, 2, 3].map((n) => skillIconNo(latest(s.skills ?? [], n)?.icon));
-  const td = [...(s.noblePhantasms ?? [])].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0];
+  const td = openingNp(s);
   const np = +td?.card;
   return { ...(si.some((x) => x != null) ? { si } : {}), ...([1, 2, 3].includes(np) ? { np } : {}) };
 }

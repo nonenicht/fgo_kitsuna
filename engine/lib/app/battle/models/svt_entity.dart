@@ -112,6 +112,12 @@ class BattleServantData {
   int np = 0; // player, np/100
   int npLineCount = 0; // enemy
   bool usedNpThisTurn = false;
+  // 只记录曾出现的类型。解除、过期和读档后仍查实际有效状态。
+  int _specialBuffs = 0;
+  bool get mayHaveEnemyEnd => _specialBuffs & BuffTypeIndex.enemyEnd != 0;
+  int? selectedTDNpVal;
+  int? selectedTDNpTurn;
+  int get npPercent => np * 100 ~/ ConstData.constants.fullTdPoint;
   int reducedHp = 0; // used for bug overkill checks
   int get accumulationDamage => _accumulationDamage;
   // used for Angry Mango NP (damageNpCounter)
@@ -1014,6 +1020,9 @@ class BattleServantData {
       case BuffAction.functionSelfturnstart:
       case BuffAction.functionSelfturnend:
       case BuffAction.functionSelfturnprogress:
+      case BuffAction.functionEnemyTurnEnd:
+      case BuffAction.bufftype252:
+      case BuffAction.donotGainnp:
       case BuffAction.donotAct:
       case BuffAction.donotNoble:
       case BuffAction.donotSkill:
@@ -1148,6 +1157,8 @@ class BattleServantData {
       case BuffAction.functionSelfturnstart:
       case BuffAction.functionSelfturnend:
       case BuffAction.functionSelfturnprogress:
+      case BuffAction.functionEnemyTurnEnd:
+      case BuffAction.bufftype252:
       case BuffAction.avoidFunctionExecuteSelf:
       case BuffAction.donotAct:
       case BuffAction.donotActCommandtype:
@@ -1304,14 +1315,27 @@ class BattleServantData {
       return;
     }
 
-    np += change;
-
-    final maxNp = getNPCap(playerSvtData!.tdLv);
-    maxLimited?.value = np > maxNp;
-    np = np.clamp(0, maxNp);
-    if (change > 0 && np >= npPityThreshold) {
-      np = max(np, ConstData.constants.fullTdPoint);
+    final cap = getNPCap(playerSvtData!.tdLv);
+    var lower = 0, upper = cap;
+    if (_specialBuffs & BuffTypeIndex.npLimit != 0) {
+      // 技能、普通卡、每回合充能走同一入口。宝具解除上限后，本次回收可立即入槽。
+      for (final action in const [BuffAction.limitMaxNp, BuffAction.limitMinNp]) {
+        for (final effect in battleBuff.validFor(action)) {
+          if (effect.param < 0 || effect.param > cap ||
+              !effect.shouldActivateBuffNoProbabilityCheck(fetchSelfTraits(action, effect, this))) continue;
+          if (action == BuffAction.limitMaxNp) {
+            upper = min(upper, effect.param);
+          } else {
+            lower = max(lower, effect.param);
+          }
+          effect.setUsed(this);
+        }
+      }
     }
+    np += change;
+    maxLimited?.value = np > upper;
+    if (change > 0 && np >= npPityThreshold) np = max(np, ConstData.constants.fullTdPoint);
+    np = max(lower, min(np, upper));
   }
 
   static int getNPCap(int npLevel) {
@@ -1654,9 +1678,23 @@ class BattleServantData {
     return currentNp != null && currentNp.functions.isNotEmpty && checkNPScript(battleData);
   }
 
-  bool canNP() {
+  bool canNP({bool useSelectedNp = false}) {
     final npCard = getNPCard();
-    return npCard != null && isNpFull() && canAttack() && canCommandCard(npCard) && !isNPSealed();
+    if (npCard == null || npCard.td == null) return false;
+    return hasEnoughNp(useSelectedNp: useSelectedNp) && canAttack() && canCommandCard(npCard) && !isNPSealed();
+  }
+
+  bool hasEnoughNp({bool useSelectedNp = false}) {
+    if (isNpFull()) return true;
+    if (_specialBuffs & BuffTypeIndex.zeroNp == 0) return false;
+    if (isPlayer) {
+      final selected = useSelectedNp ? selectedTDNpVal : null;
+      if ((selected ?? npPercent) != 0) return false;
+    } else if (npLineCount != 0 || niceEnemy!.chargeTurn == 0 || usedNpThisTurn) {
+      return false;
+    }
+    // Card previews and chain checks must not spend the buff.
+    return hasBuffNoProbabilityCheck(BuffAction.bufftype252, useBuff: false);
   }
 
   bool checkNPScript(BattleData battleData) {
@@ -1759,7 +1797,7 @@ class BattleServantData {
 
     final niceTD = getCurrentNP();
     if (niceTD != null) {
-      final baseOverCharge = isPlayer ? np ~/ ConstData.constants.fullTdPoint : 1;
+      final baseOverCharge = isPlayer ? max(1, np ~/ ConstData.constants.fullTdPoint) : 1;
       int upOverCharge = await getBuffValue(battleData, BuffAction.chagetd);
       if (isPlayer) {
         upOverCharge += extraOverchargeLvl;
@@ -1774,6 +1812,10 @@ class BattleServantData {
 
       await activateBuff(battleData, BuffAction.functionTreasureDeviceBefore, overchargeState: overchargeLvl - 1);
 
+      if (isEnemy) selectedTDNpTurn = npLineCount;
+      if (!isNpFull()) {
+        await getBuff(battleData, BuffAction.bufftype252);
+      }
       final consumedNp = isPlayer ? np : npLineCount;
       np = 0;
       npLineCount = 0;
@@ -1792,6 +1834,9 @@ class BattleServantData {
         overchargeLvl: overchargeLvl,
       );
 
+      // The selection belongs to this NP action, not subsequent skills in the same turn.
+      selectedTDNpVal = null;
+      selectedTDNpTurn = null;
       await activateBuff(battleData, BuffAction.functionTreasureDeviceAfter, overchargeState: overchargeLvl - 1);
       await activateBuff(
         battleData,
@@ -2195,6 +2240,7 @@ class BattleServantData {
   // E.g. a stun buff having 60% chance doesn't make sense
   bool hasBuffNoProbabilityCheck(
     BuffAction buffAction, {
+    bool useBuff = true,
     BattleServantData? opponent,
     CommandCardData? card,
     List<int>? addTraits,
@@ -2210,7 +2256,7 @@ class BattleServantData {
         addTraits: addTraits,
       );
       if (buff.shouldActivateBuffNoProbabilityCheck(selfTraits, opponentTraits: opponentTraits)) {
-        buff.setUsed(this);
+        if (useBuff) buff.setUsed(this);
         return true;
       }
     }
@@ -2528,6 +2574,7 @@ class BattleServantData {
   }
 
   void addBuff(BuffData buffData, {bool isPassive = false, bool isCommandCode = false}) {
+    _specialBuffs |= BuffTypeIndex.current.state[buffData.buff.type.index];
     if (isCommandCode) {
       battleBuff.commandCodeList.add(buffData);
     } else {
@@ -2867,6 +2914,9 @@ class BattleServantData {
       ..np = np
       ..npLineCount = npLineCount
       ..usedNpThisTurn = usedNpThisTurn
+      .._specialBuffs = _specialBuffs
+      ..selectedTDNpVal = selectedTDNpVal
+      ..selectedTDNpTurn = selectedTDNpTurn
       ..reducedHp = reducedHp
       .._accumulationDamage = _accumulationDamage
       ..skillInfoList = skillInfoList

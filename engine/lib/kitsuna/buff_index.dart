@@ -9,6 +9,7 @@ class BuffTypeIndex {
   final _types = List<Uint8List?>.filled(BuffAction.values.length, null);
   final state = Uint8List(BuffType.values.length);
   static const trait = 1, rank = 2, health = 4;
+  static const npLimit = 8, zeroNp = 16, enemyEnd = 32;
 
   static BuffTypeIndex? _last;
   static BuffTypeIndex get current {
@@ -27,6 +28,9 @@ class BuffTypeIndex {
           action == BuffAction.maxhpValue || action == BuffAction.maxhpRate;
       for (final type in info.plusTypes) {
         row[type.index] = 1;
+        if (action == BuffAction.limitMaxNp || action == BuffAction.limitMinNp) state[type.index] |= npLimit;
+        if (action == BuffAction.bufftype252) state[type.index] |= zeroNp;
+        if (action == BuffAction.functionEnemyTurnEnd) state[type.index] |= enemyEnd;
         if (action == BuffAction.individualityAdd || action == BuffAction.individualitySub) {
           state[type.index] |= trait;
         }
@@ -35,6 +39,9 @@ class BuffTypeIndex {
       }
       for (final type in info.minusTypes) {
         row[type.index] = 1;
+        if (action == BuffAction.limitMaxNp || action == BuffAction.limitMinNp) state[type.index] |= npLimit;
+        if (action == BuffAction.bufftype252) state[type.index] |= zeroNp;
+        if (action == BuffAction.functionEnemyTurnEnd) state[type.index] |= enemyEnd;
         if (healthAction) state[type.index] |= health;
       }
     }

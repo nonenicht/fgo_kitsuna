@@ -104,7 +104,7 @@ class _WaveSearch {
         for(final s in b.nonnullPlayers){
           final i=s.fieldIndex;
           if(!reaches(f,m,i))continue;
-          final gap=10000-s.np;
+          final gap=s.hasEnoughNp()?0:10000-s.np;
           if(gap<=0)continue;
           final weight=i==lead?220:actors.skip(wave).contains(i)?65:0;
           score+=weight*min(n,gap)~/gap+(n>=gap?weight:0);
@@ -185,7 +185,7 @@ class _WaveSearch {
             caseSensitive: false,
           ).hasMatch(b.type.name),
         );
-    final needs = v.battle.onFieldAllyServants[lead]!.np < 10000;
+    final needs = !v.battle.onFieldAllyServants[lead]!.hasEnoughNp();
     final group = functions.any(
       (f) =>
           f.funcTargetType.name.toLowerCase().contains('party') ||
@@ -326,7 +326,7 @@ class _WaveSearch {
 
           if(cooldown(b,m,fs)>0)return true;
           if (m.slot.svt == null){
-            if(fs.any((f)=>f.funcType.name=='gainNp')&&m.target==lead&&b.onFieldAllyServants[lead]!.np<10000)return true;
+            if(fs.any((f)=>f.funcType.name=='gainNp')&&m.target==lead&&!b.onFieldAllyServants[lead]!.hasEnoughNp())return true;
             return wave == masterWave && fs.any(_offensive);
           }
           final shortTarget = fs.any(
@@ -342,7 +342,7 @@ class _WaveSearch {
                 f.funcType.name.startsWith('gainNp'),
           );
           if (giveCharge)
-            return m.target == lead && b.onFieldAllyServants[lead]!.np < 10000;
+            return m.target == lead && !b.onFieldAllyServants[lead]!.hasEnoughNp();
           if (m.slot.svt == lead)
             return fs.any(_offensive) ||
                 fs.any((f) => f.funcType.name.contains('shorten'));

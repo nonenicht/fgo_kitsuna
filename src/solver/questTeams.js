@@ -33,7 +33,8 @@ function kitOf(p) {
       .filter(([v]) => v > 0).map(([v, to], i) => ({ skill: 'sum' + i, v, to }));
   }
   const starSkills = new Set(pick('gainStar', (e) => e.skill));
-  k = { initial: p.initial || 0, charges: charges.map((c) => ({ ...c, stars: starSkills.has(c.skill) })),
+  const gates = p.conditionalNp ? (p.timing??[]).flatMap((s,i)=>s.zeroCost!=null?[i+1]:[]) : null;
+  k = { initial: p.initial || 0, gates, charges: charges.map((c) => ({ ...c, stars: starSkills.has(c.skill) })),
     regen: pick('regainNp', (e) => ({ v: e.v / 100, turn: e.turn ?? 1, to: reach(e.target) })),
     cuts: pick('shortenSkill', (e) => e.v || 0).reduce((a, b) => a + b, 0), cd: (p.timing ?? []).map((t) => t.cd ?? 99),
     // 每个技能：冷却回合数、开场还要等几回合（梣三技能要等 5 回合）、第一次用少几回合（追加技能“技能再装填”）
@@ -151,15 +152,28 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
   const need = (plan, w) => (plan.finish?.[w]?.rest ? reading.rules.finish : 1);
 
   // 能量账。mc：御主礼装或 null。
-  function energyOf(ids, refunds, firing, mc, allowCodeCut=true) {
+  function energyOf(ids, refunds, firing, mc, allowCodeCut=true, alternate=false) {
     const gauge = new Map(ids.map((id) => [id, kitOf(byId.get(id)).initial]));
     const items = [];
     const times = uses(ids, mc);
-    for (const id of ids) for (const c of kitOf(byId.get(id)).charges) {
+    let conditional=false;
+    for (const id of ids) {
+      const kit=kitOf(byId.get(id));
+      if (kit.gates?.length && firing.some(row=>row.includes(id))) {
+        conditional=true;
+        // 同一技能的两种用途分开估算。空槽发动只抵本次缺口，不能同时再给队友充能。
+        if (alternate) for (const skill of kit.gates) if (times(id,skill)>0) {
+          const k=kit.skills[skill-1];
+          items.push({owner:id,skill,to:'self',cd:k.cd-k.reload,at:null,free:true});
+        }
+      }
+      for (const c of kit.charges) {
+      if (alternate && kit.gates?.includes(c.skill) && firing.some(row=>row.includes(id))) continue;
       // 开场要等、三回合里一次也开不了的技能不算（梣三技能要等 5 回合）
       if (typeof c.skill === 'number' && times(id, c.skill) === 0) continue;
       const k = kitOf(byId.get(id)).skills[c.skill - 1];
       items.push({ ...c, owner: id, cd: k ? k.cd - k.reload : 99, at: null });
+    }
     }
     if (mc) for (const c of codeKit(mc).charges) items.push({ ...c, owner: 'mc', cd: 99, at: null });
     let cuts = ids.reduce((n, id) => n + kitOf(byId.get(id)).cuts, 0) + (mc && allowCodeCut ? codeKit(mc).cuts : 0);
@@ -179,6 +193,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
           const cands = [];
           for (const it of items) {
             if (it.to !== 'one' && !(it.to === 'self' && it.owner === f)) continue;
+            if (it.free) it.v=lack;
             const again = it.at != null;
             // 用过的：冷却回合数 − 已经过的回合 − 手里的减冷却 ≤ 0 才能再开
             if (again && (it.owner === 'mc' || it.at >= w || it.cd - (w - it.at) - cuts > 0)) continue;
@@ -224,6 +239,10 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
       }
       // 回合结束：每回合回复能量的状态（按第一面就开算）
       for (const id of ids) for (const r of kitOf(byId.get(id)).regen) if (w < r.turn) give({ ...r, owner: id }, id);
+    }
+    if (conditional && !alternate && rows.some(r=>r.gap>0)) {
+      const alt=energyOf(ids,refunds,firing,mc,allowCodeCut,true);
+      if (alt.reduce((n,r)=>n+r.gap,0)<rows.reduce((n,r)=>n+r.gap,0)) return alt;
     }
     return rows;
   }
@@ -402,6 +421,8 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
           const kit = kitOf(byId.get(id)), adds = [];
           const add = (to, amount) => adds.push({to, amount});
           most.set(id, Math.max(1, ...kit.skills.map((_, j) => times(id, j+1))));
+          // 上界取宽，避免用普通充能判掉可在空槽发动的路线。
+          if(kit.gates) for(const skill of kit.gates)add(i,100*times(id,skill));
           for (const c of kit.charges) {
             const v = c.v * (typeof c.skill === 'number' ? times(id, c.skill) : 1);
             if (c.to === 'self') add(i, v);
@@ -491,7 +512,7 @@ export function teamAssessor({ reading, roster, pairs = null, codes = [] }) {
     const need = actors.length < 3 ? reading.rules.finish : 0.9;
     const attacks = actors.map(a => {
       const actor = at[w].get(a);
-      const table = rates(byId.get(a).npForms?.length ? dynamicColor : actor?.color ?? 2);
+      const table = rates(byId.get(a).npForms?.length || byId.get(a).conditionalNp ? dynamicColor : actor?.color ?? 2);
       const factors = [most.get(a)>1 ? 1.3 : 1];
       for (const h of ids) if (h !== a) {
         const l = lift(a,h,w);

@@ -131,6 +131,7 @@ class _Traits {
   bool buffy = false; // 有对伤害有用的状态（给自己人或给敌人）
   bool charge = false, party = false, stars = false, cut = false;
   bool other = false; // 其他可能帮得上清场的效果（解除敌方状态、即死、没见过的效果）
+  bool zeroNp = false;
   bool risky = false; // 多开可能更差：变身、换宝具类型、给自己人的减伤害状态、扣自己人的能量
   bool sticky = false; // 开得早可能比当面开更有用（触发类、延迟类、扣血、没见过的效果）
   String? riskyBy; // 为什么算“多开可能更差”（查问题用）
@@ -155,6 +156,9 @@ _Traits _traitsOf(List<NiceFunction> fs) {
             t.sticky = true;
             t.stickyBy ??= '敌 $type';
           }
+        } else if (b.type == BuffType.bufftype252) {
+          t.zeroNp = t.risky = true;
+          t.riskyBy = type;
         } else if (_switchBuffs.contains(type) || _harmBuffs.contains(type)) {
           t.risky = true;
           t.riskyBy ??= type;
@@ -178,7 +182,7 @@ _Traits _traitsOf(List<NiceFunction> fs) {
     } else if (f.funcType == FuncType.transformServant || f.funcType == FuncType.changeServant) {
       t.risky = true;
       t.riskyBy ??= name;
-    } else if ((f.funcType == FuncType.lossNp || f.funcType == FuncType.lossMultiplyNp) && !enemy) {
+    } else if ((f.funcType == FuncType.lossNp || f.funcType == FuncType.lossMultiplyNp || f.funcType == FuncType.setNp) && !enemy) {
       t.risky = true;
       t.riskyBy ??= name;
     } else if (enemy &&
@@ -483,6 +487,13 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     return (td != null && (changesBattleForm(td.functions) || td.script?.tdChangeByBattlePoint?.isNotEmpty == true)) ||
       a.skillInfoList.any((i) => i.skill != null && hasFormSkill(i.skill!, i.skillLv));
   });
+  int gaugeMask = 0;
+  for (final a in battle.nonnullPlayers) {
+    if (a.skillInfoList.any((i) => i.skill != null && hasZeroNpSkill(i.skill!, i.skillLv))) {
+      gaugeMask |= 1 << a.fieldIndex;
+    }
+  }
+  bool conditionalNp = gaugeMask != 0;
   Future<bool> fire(_Skill s, int target) async {
     if(memoHits!=null)path+=';s${s.svt}/${s.index}/$target/${battle.enemyTargetIndex}/${s.choice}/${s.tdChoice}';
     if (formTeam && s.svt != null) {
@@ -749,7 +760,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   Future<_Hit> assessRaw(int w,List<int> nps,{bool forceCrit=false,int? cap,void Function()? onCompletePairMiss}) =>
     forceCrit || (proposal && battle.restrictedDeck?.length != 5)
         ? scoutCards(w,nps,forceCrit:forceCrit,cap:cap)
-        : _checkCards(battle,w,nps,plan,turnTrial,()=>sims++,over,onCompletePairMiss:onCompletePairMiss);
+        : _checkCards(battle,w,nps,plan,turnTrial,()=>sims++,over,gaugeMask:gaugeMask,onCompletePairMiss:onCompletePairMiss);
 
   Future<_Hit> assess(int w, List<int> nps, {bool forceCrit = false, int? cap,void Function()? onCompletePairMiss}) async {
     final key='$path;w$w/${battle.enemyTargetIndex}/$nps/$forceCrit/$cap';
@@ -811,7 +822,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     final npInfo = formTeam || used.any((s) => s['mc'] != null) ? {for (final f in nps) f: {
       if (formTeam) 'td':ally(f)?.getCurrentNP()?.id, 'color':ally(f)?.getNPCard()?.cardType,
     }} : null;
-    await _strictTurn(battle,actions,lockedIncome:hit.info['lockedIncome']==true);
+    await _strictTurn(battle,actions,gaugeMask:gaugeMask,lockedIncome:hit.info['lockedIncome']==true);
     sims++;
     tally('w${w + 1} 真打');
     if (!_safeClear(battle,w)) return false;
@@ -1177,7 +1188,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
     final nps = waves[w];
     if (idx >= nps.length) return next();
     final f = nps[idx];
-    if ((ally(f)?.np ?? 0) >= 10000) return energy(w, idx + 1, used, row, next);
+    if (ally(f)?.hasEnoughNp() == true) return energy(w, idx + 1, used, row, next);
     int before = ally(f)?.np ?? 0, need = 10000 - before;
     // 每个能充到他的技能试开一次，量出实际充多少
     Future<List<_Charge>> measure() async {
@@ -1273,7 +1284,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         {
           before=ally(f)?.np??0;
           need=10000-before;
-          if(need<=0)return energy(w,idx+1,used,row,next);
+          if(ally(f)?.hasEnoughNp()==true)return energy(w,idx+1,used,row,next);
         }
         cands = await measure();
         ways = enough(cands);
@@ -1316,7 +1327,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         }
         if (pure) same = true;
       }
-      if (same && plan['extended']!=true) continue;
+      if (same && plan['extended']!=true && !conditionalNp) continue;
       final before = npFails;
       final ok = await branch(used, () async {
         for (int i = 0; i < cands.length; i++) {
@@ -1324,7 +1335,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
           await fire(cands[i].skill, f);
           used.add({...cands[i].skill.move(f), 'for': 'np', 'gain': cands[i].gain});
         }
-        if ((ally(f)?.np ?? 0) < 10000) return false;
+        if (ally(f)?.hasEnoughNp()!=true) return false;
         return energy(w, idx + 1, used, row, next);
       });
       if (ok) return true;
@@ -1357,12 +1368,12 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       return false;
     }
     // “多开可能更差”的技能：开和不开都试。最后一面先试全开，前面的面先试不开。
-    final candidates = skills().where((s) => traits(s).risky);
-    final risky = candidates.take(3).toList();
-    if (formTeam) {
-      for (final s in candidates.skip(3)) {
-        if (changesBattleForm(effects(s))) risky.add(s);
-      }
+    final risky = <_Skill>[];
+    for (final s in skills()) {
+      final t = traits(s);
+      if (!t.risky) continue;
+      if (t.zeroNp) conditionalNp = true;
+      if (risky.length < 3 || t.zeroNp || formTeam && changesBattleForm(effects(s))) risky.add(s);
     }
     final full = (1 << risky.length) - 1;
     int first = w == last ? full : 0;
@@ -1380,6 +1391,29 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         }
       }
     }
+    // 可零槽施放时，先开许可保住出手机会。另有出手面时先保留自己的充能。
+    // 高于支付线时，优先试普通自充，避免把已经存下的 NP 清空。
+    final gates = <int, int>{};
+    if (conditionalNp) {
+      for (int i = 0; i < risky.length; i++) {
+        final s = risky[i], owner = s.svt;
+        if (owner == null || !traits(s).zeroNp) continue;
+        final cost = zeroNpCost(effects(s), info(s)!.skillLv);
+        if (cost == null) continue;
+        gates[i] = cost;
+        final fires = nps.contains(owner), low = (ally(owner)!.np - cost) < 100;
+        final again = waves.skip(w + 1).any((row) => row.contains(owner));
+        if (fires && low || !fires && !low && w == last) {
+          first |= 1 << i;
+        } else {
+          first &= ~(1 << i);
+        }
+        for (int j = 0; j < risky.length; j++) {
+          if (risky[j].svt != owner || info(risky[j])?.skillScript?.branchesOnTargetNp != true) continue;
+          if (fires && (!low || !again)) first |= 1 << j;
+        }
+      }
+    }
     final masks = <int>[
       first,
       for (int m = 0; m <= full; m++) if (m != first) m,
@@ -1393,12 +1427,16 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         if (formTeam && s.svt != null && changesBattleForm(effects(s))) {
           final k = info(s)!;
           final options = changeOptions(k.skill!, k.skillLv, ally(s.svt!)?.getBaseTD()).toSet();
-          for (final option in options) {
+          // 攻击、辅助都可成为模仿对象。枚举目标后由战斗状态给出唯一颜色。
+          final targets = k.skillScript?.branchesOnTargetNp == true
+              ? <int>{t, s.svt!, ...battle.nonnullPlayers.map((a) => a.fieldIndex)}
+              : <int>{t};
+          for (final pick in targets) for (final option in options) {
             if (over()) break;
             final selected = _Skill(s.svt,s.index,choice:option.choice,tdChoice:option.tdChoice);
             final ok = await branch(used, () async {
-              if (!await fire(selected, t)) return false;
-              used.add({...selected.move(t), 'for':'risky'});
+              if (!await fire(selected, pick)) return false;
+              used.add({...selected.move(pick), 'for':'risky'});
               return press(mask, i+1);
             });
             if (ok) return true;
@@ -1410,9 +1448,44 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
       }
       return energy(w, 0, used, row, () => afterEnergy(w, used, row, target));
     }
+    Future<bool> openGate(int m, int i, {_Skill? prepare}) async {
+      final gate = risky[i], owner = gate.svt!;
+      return branch(used, () async {
+        if (prepare != null) {
+          final before = ally(owner)!.np;
+          if (!await fire(prepare, owner) || ally(owner)!.np <= before) return false;
+          used.add({...prepare.move(owner), 'for':'np'});
+        }
+        if (!usable(gate) || !await fire(gate, owner)) return false;
+        used.add({...gate.move(owner), 'for':'risky'});
+        return press(m ^ (1 << i), 0);
+      });
+    }
     for (final m in masks) {
       if (over()) break;
-      if (await branch(used, () => press(m, 0))) return true;
+      // 相同技能集合仍可能产生不同的结果。先扣后充、先充后扣都保留。
+      for (final i in gates.keys) {
+        if (m & (1 << i) == 0 || m & ((1 << i) - 1) == 0) continue;
+        if (await openGate(m, i)) return true;
+        if (over()) break;
+      }
+      if (!over() && await branch(used, () => press(m, 0))) return true;
+    }
+    // 缺的是给队友充能或付足消耗时才补试普通充能在前。
+    // 只在有条件技能的队伍里、常规开法全部失败后进入。保留本轮原有预算。
+    if (gates.isNotEmpty && !over()) {
+      final chargers = skills().where((s) => !traits(s).risky && traits(s).charge).toList();
+      for (final entry in gates.entries) {
+        final i = entry.key, owner = risky[i].svt!;
+        if (ally(owner)!.np - entry.value >= 100) continue;
+        for (final prepare in chargers) {
+          if (over()) break;
+          for (final m in masks) {
+            if (over()) break;
+            if (m & (1 << i) != 0 && await openGate(m, i, prepare: prepare)) return true;
+          }
+        }
+      }
     }
     // 不在主搜索里补试“先开出手者的技能再减冷却”：每个后面的出手者都要整面重搜，失败路径上成倍拖慢。
     // 技能先后交给精细降配的御主礼装比较（用户 2026-12-11）。
@@ -1502,8 +1575,8 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   Future<bool?> bound(int bw) async {
     if (waves[bw].isEmpty) return null;
     // 固定宝具版本的估计不能排除切换后清场的打法。
-    if (formTeam) {
-      boundWhy = '技能会切换战斗形态或宝具，改由实战判定';
+    if (formTeam || conditionalNp) {
+      boundWhy = '形态、宝具或条件充能影响伤害，改由实战判定';
       return null;
     }
     final sticky = <_Skill>[], risky = <_Skill>[], always = <_Skill>[];
@@ -1652,7 +1725,8 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
         final current = info(s)!;
         if (m['skillId'] != null && m['skillId'] != current.skill?.id ||
             (current.skillScript?.SelectAddInfo?.isNotEmpty == true && s.choice == null) ||
-            (effects(s).any((f) => f.buffs.any((b) => b.type == BuffType.tdTypeChange)) && s.tdChoice == null) ||
+            (s.tdChoice == null && current.skillScript?.branchesOnTargetNp != true &&
+             effects(s).any((f) => f.buffs.any((b) => b.type == BuffType.tdTypeChange))) ||
             !await fire(s,t)) {
           note(w,'state','第 ${w+1} 面技能 ${s.index+1} 的战斗形态或选项不匹配，请确认当前技能和宝具选择');
           return false;
@@ -1669,10 +1743,10 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
           final who='前排 ${i+1}（${a.lBattleName}）';
           final need=ConstData.constants.fullTdPoint-a.np;
           String percent(int n)=>(n/100).toStringAsFixed(n%100==0?0:2);
-          if(need>0)return '$who 当前 NP ${percent(a.np)}%，距满槽还差 ${percent(need)} 个百分点';
+          if(need>0 && !a.hasEnoughNp())return '$who 当前 NP ${percent(a.np)}%，距满槽还差 ${percent(need)} 个百分点';
           if(a.isNPSealed())return '$who 的宝具被封印';
           if(!a.canAttack())return '$who 当前不能行动';
-          return '$who 的 NP 已满，但未满足宝具发动条件';
+          return '$who 已满足 NP 条件，但未满足其他宝具发动条件';
         }
         note(w, 'np','第 ${w+1} 面开完技能后，${blocked.map(explain).join('；')}。',who:blocked.first);
         return false;
@@ -1763,6 +1837,7 @@ Future<Map<String, dynamic>> planCheck(BattleData battle, Map plan) async {
   return {
     'plan': {
       'ok': ok,
+      if (gaugeMask != 0) 'gaugeSlots': [for (int j=0;j<3;j++) if ((gaugeMask & (1<<j)) != 0) j],
       if (fixed!=null) 'fixedWeakHand':true,
       if (fixedCards) 'fixedCards': true,
       if (ok) 'level': order[worst], if(ok&&!force&&!proposal)'proof':'cards-v2', if(ok&&proposal)'candidate':true,
@@ -1932,7 +2007,7 @@ Future<Map<String, dynamic>> _planSearchBody(BattleData battle, Map plan) async 
     final later = <int>{for (int x = w + 1; x <= last; x++) ...waves[x]};
     void add(int? svt, int j, BaseSkill skill, int lv) {
       final fs = anySkillFunctions(skill, lv);
-      if (fs.any((f) => f.funcType == FuncType.replaceMember) || changesBattleForm(fs)) return;
+      if (fs.any((f) => f.funcType == FuncType.replaceMember) || changesBattleForm(fs) || zeroNpCost(fs, lv) != null) return;
       final cut = _cuts(fs), charge = _charges(fs) && !_partyCharge(fs);
       if (!cut && !charge) return;
       final t = _traitsOf(fs);

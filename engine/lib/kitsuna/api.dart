@@ -382,6 +382,16 @@ Map<String, dynamic> _role(BattleServantData p) {
   out['reload']=[for(final b in p.battleBuff.getAllBuffs())
     if(b.buff.type==BuffType.shortenSkillAfterUseSkill && b.count!=0)
       {'value':b.param,'left':b.count,'slots':b.shortenMaxCountEachSkill?.toList()}];
+  // 将条件扣费连同触发时点给上层估计。实际扣费、最低一击和增伤次数只认战斗结算。
+  for (final b in p.battleBuff.validBuffs) {
+    final type = b.buff.type;
+    if (type != BuffType.selfturnendFunction && type != BuffType.commandattackAfterFunction) continue;
+    final fs = db.gameData.baseSkills[b.param]?.functions;
+    if (fs == null || !fs.any((f) => f.svals.firstOrNull?.TriggeredTargetNpRange == '<=99')) continue;
+    final cost = fs.where((f) => f.funcType == FuncType.lossNp && f.funcTargetType == FuncTargetType.self)
+        .firstOrNull?.svals.firstOrNull?.Value;
+    if (cost != null) out[type == BuffType.selfturnendFunction ? 'turnDebit' : 'cardDebit'] = cost / 100;
+  }
   int slot=0;
   String? branch; // 分支或选项（skill_effects.dart 的 key），普通技能为空
   void collect(List<NiceFunction> fs, int level, {bool np = false}) {
@@ -396,12 +406,19 @@ Map<String, dynamic> _role(BattleServantData p) {
       if (f.svals.isEmpty) continue;
       final v = f.svals[(level - 1).clamp(0, f.svals.length - 1)].Value ?? f.svals.first.Value ?? 0;
       final row=f.svals[(level-1).clamp(0,f.svals.length-1)];
+      // 有的技能同时声明己方 NP 和敌方蓄力两套触发条件。己方试伤只取己方分支。
+      final trigger = row.TriggeredFuncPosition ?? 0;
+      if (row.TriggeredTargetNpTurnRange != null ||
+          trigger > 0 && fs.elementAtOrNull(trigger - 1)?.svals.firstOrNull?.TriggeredTargetNpTurnRange != null) continue;
       final turns=row.Turn??f.svals.first.Turn??1;
       // foe：加成要求敌人具备的特性（例如只对〔人之力〕的敌人特攻）。逐面逐敌是否生效在试伤时填进 foes。
       // 以前只留卡色条件，带敌人条件的特攻被当成无条件加成（2026-12-09 用户指出光之高扬斯卡娅的特攻被高估）。
       void feature(String type,{int value=0,int delay=0,List<int> traits=const [],String? aim,List<int> foe=const [],int foeType=0}){
         effects.add({'skill':slot,'type':type,'v':value,'turn':turns,'delay':delay,'count':row.Count??f.svals.first.Count??-1,
           'only':row.Value2??f.svals.first.Value2??0,
+          if (np && type == 'gainNp' && f.svals2 != null)
+            'ocValues': [for (final values in f.svalsList)
+              values?.elementAtOrNull(level - 1)?.Value ?? values?.firstOrNull?.Value ?? v],
           // colors：1 蓝 2 红 3 绿 4 EX 5 弱 6 强。只对 EX 生效的加成记成 [4]，不会再被当成对所有卡色生效
           // （2026-12-09：U-奥尔加玛丽的 Extra Attack +100% 被算进宝具和普通卡）。on：只对宝具（np）或只对普通卡（face）生效。
           'target':aim??target,'np':np,'colors':[for(final t in traits)if(t>=4001&&t<=4006)t-4000],if(branch!=null)'branch':branch,
@@ -481,6 +498,28 @@ Map<String, dynamic> _role(BattleServantData p) {
     if (s.skill == null) continue;
     final variants = skillVariants(s.skill!, s.skillLv);
     final timing = (out['timing'] as List)[slot-1] as Map;
+    if (s.skillScript?.branchesOnTargetNp == true) {
+      timing['copiesNp'] = true;
+    } else if (variants.any((v) => v.functions.any((f) => f.buffs.any((b) => b.type.isTdTypeChange)))) {
+      // 按钮的编号与宝具颜色分开。两个按钮也可能对应不同范围的同色宝具。
+      final tdScript = p.getBaseTD()?.script;
+      final options = tdScript?.tdTypeChangeIDs;
+      final catalog = p.playerSvtData?.svt?.noblePhantasms;
+      if (options != null && catalog != null) {
+        timing['tdColors'] = [
+          for (var i = 0; i < options.length; i++)
+            if (tdScript?.excludeTdChangeTypes?.contains(i + 1) == true)
+              null
+            else
+              catalog.where((t) => t.id == options[i]).lastOrNull?.svt.card,
+        ];
+      }
+    }
+    final zeroCost = zeroNpCost(variants.expand((v) => v.functions), s.skillLv);
+    if (zeroCost != null) {
+      timing['zeroCost'] = zeroCost / 100;
+      out['conditionalNp'] = true;
+    }
     if (variants.any((v)=>v.key.isNotEmpty)) {
       timing['branches']=[for(final v in variants)v.key];
       timing['targeted']=needsAllyTarget(s.skill!,s.skillLv);
@@ -510,6 +549,8 @@ Map<String, dynamic> _role(BattleServantData p) {
   final td = p.getCurrentNP();
   out['td'] = td?.id;
   out['color'] = td?.svt.card;
+  out['attackNp'] = td != null && (td.effectFlags.contains(TdEffectFlag.attackEnemyOne) ||
+      td.effectFlags.contains(TdEffectFlag.attackEnemyAll));
   out['battleForm'] = p.limitCount;
   out['skillIds'] = [for (final k in p.skillInfoList) k.skill?.id];
   slot++;if (td != null) collect(td.functions, p.playerSvtData?.tdLv ?? 1, np: true);

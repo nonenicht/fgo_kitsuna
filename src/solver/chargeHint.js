@@ -3,6 +3,8 @@
 import {codeEffects} from './margins.js';
 const target=t=>t==='self'?'self':/^ptOne/.test(t)?'one':/^ptAll|^ptFull/.test(t)?'all':/^ptOther/.test(t)?'others':null;
 export function chargeHint(roster,waves,code){
+  // 带条件的群充不可直接加到两位队友上。此类队伍由条件时序生成建议。
+  if(roster.some(p=>p?.conditionalNp))return null;
   const skills=[];
   for(let owner=0;owner<=3;owner++){
     const p=roster[owner],fx=owner===3?(code?codeEffects(code):[]):p.effects??[];

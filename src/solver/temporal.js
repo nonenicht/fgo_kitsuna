@@ -9,18 +9,29 @@ const cd=e=>e.type==='shortenSkill';
 const clock=e=>/^(shorten|extend)(UserEquip)?Skill$/.test(e.type);
 const useful=e=>clock(e)||/gainNp|gainStar|lossStar|tdTypeChange|force|npScale|upAtk|upCommand|amage|[dD]efence|Dropnp|GainNp|Starweight|loseNp/.test(e.type);
 // 同一技能只有一个冷却槽。目标、按钮、宝具变色在每次施放时重新选择。
-function alternatives(owner,es,info){
+function alternatives(owner,es,info,team){
   const keys=[...new Set([...(info?.branches??[]),...es.map(e=>e.branch).filter(Boolean)])];
   const targeted=info?.targeted||es.some(single)||keys.some(x=>x==='self'||x==='other');
   const out=[];
   for(const branch of keys.length?keys:[null]){
     const effects=es.filter(e=>!e.branch||e.branch===branch);
     const choice=branch?.startsWith('option:')?Number(branch.slice(7)):undefined;
+    const shift=effects.find(e=>e.type.startsWith('tdTypeChange'));
+    const manual=shift?.type==='tdTypeChange'&&!info?.copiesNp;
+    const allowed=manual&&info?.tdColors?.flatMap((c,i)=>c?[i+1]:[]);
+    // 老版探针无目录时保留原先的候选。动作合法性仍由施技时的真实按钮判定。
+    const choices=manual?(allowed?.length?allowed:[1,2,3,undefined]):[undefined];
     for(const target of targeted?ids:[owner??0]){
       if(branch==='self'&&target!==owner||branch==='other'&&target===owner)continue;
       if(branch==='fallback'&&keys.includes(target===owner?'self':'other'))continue;
-      for(const tdChoice of effects.some(e=>e.type==='tdTypeChange')?[1,2,3,undefined]:[undefined]){
-        out.push({target,branch,effects,conditions:info?.conditions?.[choice],
+      if(info?.copiesNp){
+        const attack=team[target]?.attackNp??team[target]?.damage?.some(r=>r.some(v=>v>0));
+        if(attack!=null&&branch!==(attack?'np:attack':'np:support'))continue;
+      }
+      for(const tdChoice of choices){
+        const idx=tdChoice??(shift?['','tdTypeChangeArts','tdTypeChangeBuster','tdTypeChangeQuick'].indexOf(shift.type):0);
+        const color=idx>0?info?.tdColors?.[idx-1]??idx:null;
+        out.push({target,branch,effects,conditions:info?.conditions?.[choice],...(color&&{color}),
           ...(choice!==undefined?{choice}:{}),...(tdChoice!==undefined?{tdChoice}:{})});
       }
     }
@@ -41,23 +52,26 @@ export function model(team,m){
       const skill=owner===null?meta?.slot:id-1;
       if(!Number.isInteger(skill))continue;
       const info=owner===null?meta:p.timing?.[skill];
-      const actions=alternatives(owner,owner===null?effects.map(e=>({...e,only:meta.only})):effects,info);
+      const actions=alternatives(owner,owner===null?effects.map(e=>({...e,only:meta.only})):effects,info,team);
       // 静态预估只取一组，不能把互斥效果相加。实际规划遍历 actions。
       const coarse=owner===null?actions[0].effects:p.effects.filter(e=>e.skill===id&&!e.np);
-      skills.push({owner,skill,effects:coarse,actions,branched:actions.some(a=>a.branch||a.tdChoice!=null),
+      skills.push({owner,skill,effects:coarse,actions,zeroCost:info?.zeroCost,copiesNp:info?.copiesNp,branched:actions.some(a=>a.branch||a.tdChoice!=null||a.color),
         cd:info?.cd??99,ready:info?.ready??0,targets:[...new Set(actions.map(a=>a.target))]});
     }
   }
-  return {team,skills};
+  return {team,skills,conditional:team.some(p=>p?.conditionalNp||p?.turnDebit)};
 }
 export function start({team,skills}){
   return {np:team.map(p=>p.initial||0),cd:skills.map(s=>s.ready),uses:skills.map(()=>0),
     reload:team.map(p=>(p.reload??[]).map(b=>({...b,slots:b.slots?.slice()}))),
     active:[],steps:[],stars:0,score:0,recasts:0,miss:0};
 }
+// 零槽许可不等于已经有一百 NP，期间的充能不能存到下一面。
+export const availableNp=(s,i)=>s.zeroMask&(1<<i)?100:s.np[i];
+export const currentColor=(ctx,s,i)=>s.copyColors?.[i]??ctx.team[i].color;
 function apply(ctx,s,es,owner,target,w){
   for(const e of es){
-    if(!useful(e))continue;
+    if(!useful(e)&&!(ctx.conditional&&e.type==='upChagetd'))continue;
     const v=e.v||0;
     if(clock(e)){
       ctx.skills.forEach((k,j)=>{
@@ -68,7 +82,7 @@ function apply(ctx,s,es,owner,target,w){
     }else if(e.type==='gainStar')s.stars+=v;
     else if(e.type==='lossStar')s.stars=Math.max(0,s.stars-v);
     else if(['gainNp','loseNp'].includes(e.type)){
-      for(const i of ids)if(affects(e,owner,target,i))
+      for(const i of ids)if(affects(e,owner,target,i)&&!(s.zeroMask&(1<<i)))
         s.np[i]=Math.max(0,Math.min(ctx.team[i].cap??100,s.np[i]+(e.type==='gainNp'?1:-1)*v/100));
     }else{
       const from=w+(e.delay||0);
@@ -92,7 +106,28 @@ export function cast(ctx,old,j,target,w,selection={}){
   // 星数来自估算，条件不满足仅降低优先级，不能据此否决真实路线。
   if(a.conditions?.length&&!a.conditions.some(c=>c.kind==='starHigher'?s.stars>=c.value:c.kind==='starLower'?s.stars<=c.value:true))s.score-=3;
   if(k.branched)s.decisions=[...(old.decisions??[]),[w,owner,skill,target,a.branch,a.choice,a.tdChoice]];
-  apply(ctx,s,a.effects,owner,target,w);
+  if(k.zeroCost!=null){
+    const paid=Math.floor(s.np[owner])>=k.zeroCost;
+    const free=Math.floor(s.np[owner]-k.zeroCost)<1;
+    s.np[owner]=0;
+    if(free)s.zeroMask=(s.zeroMask??0)|(1<<owner);
+    // 敌方与己方各有一条支付成功时触发的效果，己方只取一次。
+    let power=false;
+    apply(ctx,s,a.effects.filter(e=>{
+      if(e.type==='gainNp')return !free;
+      if(e.type!=='upNpdamage')return true;
+      if(!paid||power)return false;
+      power=true;return true;
+    }),owner,target,w);
+  }else apply(ctx,s,a.effects,owner,target,w);
+  if(k.copiesNp||a.color){
+    const color=k.copiesNp?currentColor(ctx,old,target):a.color;
+    // 颜色随技能生效和到期。复制时取当前快照，队友随后换色不会覆盖已学的颜色。
+    for(let i=old.active.length;i<s.active.length;i++)if(s.active[i].e.type.startsWith('tdTypeChange')){
+      s.active[i].color=color;
+      s.copyColors={...old.copyColors,[owner]:color};
+    }
+  }
   if(owner!=null&&old.reload[owner].length){
     s.reload=old.reload.slice();
     s.reload[owner]=old.reload[owner].map(b=>{
@@ -125,7 +160,7 @@ function metrics(ctx,s,w){
     return {refund:0,np:1,hit,score:4+2*hit+star+z.force};
   }
   for(const [j,h] of waves[w].entries()){
-    const m=p.matchup?.[w]?.[j],z=delta(ctx,s,w,i,m?.color);
+    const m=p.matchup?.[w]?.[j],z=delta(ctx,s,w,i,s.copyColors?.[i]??m?.color);
     const dealt=damage(p.damage?.[w]?.[j],m,z),ratio=Math.min(1,dealt/Math.max(1,h));
     const left=x?.remainingHp?.[j];
     if(left>0){
@@ -136,7 +171,7 @@ function metrics(ctx,s,w){
     cards=Math.max(cards,star*.16+z.force*.15+Math.max(0,z.crit)/12000);
     refund=Math.max(refund,(p.refund?.[w]||0)*Math.max(0,1+z.refund/1000)*Math.max(0,1+z.c/Math.max(1,m?.card??1000)));
   }
-  const np=Math.min(1,s.np[i]/100),hit=.6*low+.4*sum/waves[w].length;
+  const np=Math.min(1,availableNp(s,i)/100),hit=.6*low+.4*sum/waves[w].length;
   if(x?.reason==='np')repair+=np+2*Number(np>=1);
   if(x?.remainingHp?.some(h=>h>0))repair+=.4*star+.5*Number(s.stars>=all);
   return {refund,np,hit,score:repair+3*np+Number(np>=1)+2*hit+Math.min(cards,1-hit)};
@@ -161,20 +196,20 @@ export function repairGain(team,waves,order,mc,miss,steps){
   const i=order[w];
   if(miss.reason==='np'){
     const gap=Math.max(.01,(miss.gap??10000)/100);
-    return Math.min(1,(s.np[i]-(100-gap))/gap)+Number(s.np[i]>=100);
+    return Math.min(1,(availableNp(s,i)-(100-gap))/gap)+Number(availableNp(s,i)>=100);
   }
   const all=Math.max(1,miss.critAll??42),before=miss.stars??0;
   const stars=before<all?Math.min(1,(s.stars-before)/(all-before))+Number(s.stars>=all):0;
   const need=miss.remainingHp??[];
   let gain=0,count=0;
   for(const [j,left] of need.entries())if(left>0&&waves[w][j]!=null){
-    const m=team[i].matchup?.[w]?.[j],z=delta(ctx,s,w,i,m?.color);
+    const m=team[i].matchup?.[w]?.[j],z=delta(ctx,s,w,i,s.copyColors?.[i]??m?.color);
     const dealt=ctx.rows[w].face?faceEstimate(team,w,i,c=>delta(ctx,s,w,i,c),s.stars>=(miss.critAll??42),false):damage(team[i].damage?.[w]?.[j],m,z);
     const ratio=(dealt-(waves[w][j]-left))/left;
     gain+=Math.max(-1,Math.min(1,ratio))+Number(ratio>=1)+Math.min(.5,Math.max(0,z.crit)/12000)+Number(z.force>0)*.5;
     count++;
   }
-  return gain/Math.max(1,count)+.4*Math.max(-1,stars)-Number(!ctx.rows[w].face&&s.np[i]<100);
+  return gain/Math.max(1,count)+.4*Math.max(-1,stars)-Number(!ctx.rows[w].face&&availableNp(s,i)<100);
 }
 export function advance(ctx,old,w){
   const i=ctx.order[w],q=metrics(ctx,old,w);
@@ -185,16 +220,35 @@ export function endTurn(ctx,old,w,attacks,q={score:0,np:1}){
   const s={...old,np:old.np.slice(),cd:old.cd.slice(),stars:0,
     score:old.score+q.score,miss:old.miss+1-q.np,
     active:old.active.map(b=>b.left>0&&b.from<=w&&affects(b.e,b.owner,b.target,i)?{...b,left:b.left-1}:b)};
-  for(const [actor,refund] of attacks){
+  for(const [chain,[actor,refund]] of attacks.entries()){
+    let oc=0;
+    if(ctx.conditional) {
+      oc=chain+Math.max(0,Math.floor(s.np[actor]/100)-1);
+      for(const b of old.active)if(b.e.type==='upChagetd'&&b.from<=w&&w<b.end&&b.left!==0&&
+        affects(b.e,b.owner,b.target,actor))oc+=b.e.v;
+    }
+    if(s.zeroMask)s.zeroMask&=~(1<<actor);
     s.np[actor]=Math.min(ctx.team[actor].cap??100,refund);
-    apply(ctx,s,(ctx.team[actor].effects??[]).filter(e=>e.np),actor,actor,w);
+    const npEffects=(ctx.team[actor].effects??[]).filter(e=>e.np);
+    apply(ctx,s,oc?npEffects.map(e=>e.ocValues?{...e,v:e.ocValues[Math.min(4,oc)]??e.v}:e):npEffects,actor,actor,w);
   }
   for(const b of s.active)if(b.from<=w&&w<b.end){
     if(b.e.type==='regainStar')s.stars+=b.e.v;
-    if(b.e.type==='regainNp')for(const a of ids)if(affects(b.e,b.owner,b.target,a))
+    if(b.e.type==='regainNp')for(const a of ids)if(affects(b.e,b.owner,b.target,a)&&!(s.zeroMask&(1<<a)))
       s.np[a]=Math.min(ctx.team[a].cap??100,s.np[a]+b.e.v/100);
   }
+  if(ctx.conditional){
+    for(const j of ids){
+      const cost=ctx.team[j].turnDebit;
+      if(cost&&s.np[j]<100)s.np[j]=Math.max(0,s.np[j]-cost);
+    }
+    s.zeroMask=0;
+  }
   s.active=s.active.filter(b=>b.end>w+1&&b.left!==0);
+  if(s.copyColors){
+    s.copyColors={};
+    for(const b of s.active)if(b.color&&b.from<=w+1)s.copyColors[b.owner]=b.color;
+  }
   s.cd=s.cd.map(x=>Math.max(0,x-1));return s;
 }
 // 可叠加的来源用于预测阈值。这里只估算机会，实际释放必须逐步执行。
@@ -258,7 +312,8 @@ export function resourceKey(s){
   // 使用次数向量允许技能双开。仅把估算中纯加法的效果按固定顺序归一。
   const active=s.active.map(b=>JSON.stringify(b));
   if(s.active.every(b=>additive.test(b.e.type)&&!b.e.conditional))active.sort();
-  return JSON.stringify([s.np,s.cd,s.uses,s.reload,s.stars,active,s.score,s.miss,s.decisions]);
+  const key=JSON.stringify([s.np,s.cd,s.uses,s.reload,s.stars,active,s.score,s.miss,s.decisions]);
+  return s.zeroMask?key+'|'+s.zeroMask:key;
 }
 function select(rows,n){
   const out=[],seen=new Set(),orders=ids.concat(3).map(k=>rows.slice().sort((a,b)=>b.v[k]-a.v[k]));

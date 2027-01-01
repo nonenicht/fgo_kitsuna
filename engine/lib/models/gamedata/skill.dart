@@ -764,6 +764,10 @@ class NiceTd extends SkillOrTd implements BaseTd {
   List<NiceFunction> get functions => _base.functions;
   @override
   set functions(List<NiceFunction> v) => _base.functions = v;
+
+  // The game's NP level can exist with no function IDs.
+  bool hasFunctionsAtLevel(int level) => functions.any((func) => func.svals.getOrNull(level - 1) != null);
+
   @override
   List<TdSvt> get npSvts => _base.npSvts;
   @override
@@ -926,6 +930,9 @@ class SkillScript with DataScriptBase {
   List<int>? get excludeTdChangeTypes => toList('excludeTdChangeTypes');
   final List<SelectTreasureDeviceInfo>? selectTreasureDeviceInfo;
   final List<CondBranchSkillInfo>? condBranchSkillInfo;
+  // 目标当前宝具的攻击／辅助分支。与普通的自由选色按钮分开。
+  bool get branchesOnTargetNp =>
+      condBranchSkillInfo?.any((b) => b.condType == BattleBranchSkillCondBranchType.condType3) == true;
 
   // skill.script, not in skillLv.script
   final bool? IgnoreValueUp;
@@ -1132,7 +1139,14 @@ class CondBranchSkillInfo {
   Map<String, dynamic> toJson() => _$CondBranchSkillInfoToJson(this);
 }
 
-enum BattleBranchSkillCondBranchType { none, isSelfTarget, individuality }
+enum BattleBranchSkillCondBranchType {
+  none,
+  isSelfTarget,
+  individuality,
+
+  /// Matches an attack NP when the first condition value is 1, or a support NP otherwise.
+  condType3,
+}
 
 @JsonSerializable()
 class SkillAdd {

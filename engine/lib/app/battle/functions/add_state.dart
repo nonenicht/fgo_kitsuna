@@ -22,6 +22,7 @@ class AddState {
     List<BattleServantData> targets, {
     bool isShortBuff = false,
     SelectTreasureDeviceInfo? selectTreasureDeviceInfo,
+    int? followTdColor,
     SkillType? skillType,
     SkillInfoType? skillInfoType,
   }) async {
@@ -83,7 +84,7 @@ class AddState {
 
       // Processing special logic for certain buff types
       if (buff.type.isTdTypeChange) {
-        buffData.tdTypeChange = await getTypeChangeTd(battleData, target, buff, selectTreasureDeviceInfo);
+        buffData.tdTypeChange = await getTypeChangeTd(battleData, target, buff, selectTreasureDeviceInfo, followTdColor);
       } else if (buff.type == BuffType.upDamageEventPoint) {
         final pointBuff = battleData.options.pointBuffs.values.firstWhereOrNull(
           (pointBuff) => pointBuff.funcIds.isEmpty || pointBuff.funcIds.contains(funcId),
@@ -242,6 +243,7 @@ class AddState {
     BattleServantData svt,
     Buff buff,
     SelectTreasureDeviceInfo? selectTreasureDeviceInfo,
+    int? followTdColor,
   ) async {
     final NiceTd? baseTd = svt.getBaseTD();
     if (baseTd == null) return null;
@@ -268,10 +270,18 @@ class AddState {
       if (excludeTypes != null && excludeTypes.isNotEmpty) {
         validCardIndex.removeWhere((e) => excludeTypes.contains(e));
       }
-      if (!battleData.mounted && battleData.delegate?.tdTypeChange == null) battleData.unobservedDecision = true;
+      if (followTdColor != null) {
+        // 只可模仿指定目标当下的颜色。按宝具数据找按钮，按钮编号不一定等于卡色。
+        final tds = svt.playerSvtData?.svt?.noblePhantasms ?? svt.niceSvt?.noblePhantasms ?? const <NiceTd>[];
+        validCardIndex.retainWhere((i) => tds.any((t) => t.id == tdTypeChangeIDs[i-1] && t.svt.card == followTdColor));
+        if (validCardIndex.isEmpty) return null;
+        targetTdIndex = validCardIndex.first;
+      } else if (!battleData.mounted && battleData.delegate?.tdTypeChange == null) {
+        battleData.unobservedDecision = true;
+      }
       if (battleData.delegate?.tdTypeChange != null) {
         targetTdIndex = await battleData.delegate!.tdTypeChange!(svt, validCardIndex);
-      } else if (battleData.mounted) {
+      } else if (followTdColor == null && battleData.mounted) {
         selectTreasureDeviceInfo ??= svt.getBaseTD()?.script?.selectTreasureDeviceInfo?.getOrNull(svt.tdLv - 1);
         targetTdIndex = await TdTypeChangeSelector.show(
           battleData,

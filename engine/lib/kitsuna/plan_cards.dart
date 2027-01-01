@@ -16,11 +16,11 @@ List<CombatAction> _actions(BattleData b, List<int> chain, List<int> crit) => [
       ),
 ];
 Future<void> _strictTurn(BattleData b, List<CombatAction> actions,
-    {bool lockedIncome = false}) {
+    {bool lockedIncome = false, int gaugeMask = 0}) {
   if (lockedIncome) return _lockedTurn(b, actions);
   return runZoned(
     () => b.playerTurn(actions),
-    zoneValues: {#kitsunaZeroFaceIncome: true},
+    zoneValues: {#kitsunaZeroFaceIncome: true, if(gaugeMask!=0) #kitsunaExactGauge: gaugeMask},
   );
 }
 
@@ -128,6 +128,7 @@ Future<_Hit> _checkCards(
   Future<T> Function<T>(Future<T> Function()) trial,
   void Function() count,
   bool Function() exhausted, {
+  int gaugeMask = 0,
   void Function()? onCompletePairMiss,
 }) async {
   final fixed = plan['fixedTurns']?[w] as Map?;
@@ -235,7 +236,7 @@ Future<_Hit> _checkCards(
           return _Outcome(chain, crit, prior.floor, prior.state, true);
         if(exhausted())return null;
         count();
-        await _strictTurn(b, acts, lockedIncome: lockedIncome);
+        await _strictTurn(b, acts, gaugeMask:gaugeMask, lockedIncome: lockedIncome);
         if (inspectSolo) {
           if(details && b.waveCount==w+1 && !b.clearedBeforeEnemyTurn) info['afterNp']=survivors();
           previewLeft = _safeClear(b,w) ? const [] : [for (final e in b.nonnullEnemies) e.fieldIndex];
@@ -275,7 +276,7 @@ Future<_Hit> _checkCards(
           chain,
           crit,
           floor,
-          b.isBattleWin ? '' : deck.continuation(),
+          b.isBattleWin ? '' : deck.continuation(gaugeMask),
           !b.reachedNormalCard,
         );
         if (alias != null && r.npOnly) suffix[alias] = r;
@@ -369,7 +370,7 @@ Future<_Hit> _checkCards(
         final acts = _actions(b, [-np.single - 1], []);
         if (acts.any((a) => !a.isValid(b)) || exhausted()) return null;
         count();
-        await _strictTurn(b, acts);
+        await _strictTurn(b, acts, gaugeMask:gaugeMask);
         if(details && b.waveCount==w+1 && !b.clearedBeforeEnemyTurn) {
           final left=survivors();
           if(left.isNotEmpty)info['afterNp']=left;

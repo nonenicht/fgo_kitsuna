@@ -129,6 +129,9 @@ class _Decisions {
         return null;
       }
       usedTd = true;
+      if (valid.length == 1 && m.tdChoice == null && info(b, m).skillScript?.branchesOnTargetNp == true) {
+        return valid.single;
+      }
       if (!valid.contains(m.tdChoice)) {
         error ??= _IllegalChoice();
         return null;
@@ -168,7 +171,7 @@ class _Decisions {
     final choices = options == null || options.isEmpty
         ? <int?>[null]
         : [for (int i = 0; i < options.length; i++) i, null];
-    final td = offersTd(b, m) ? <int?>[1, 2, 3, null] : <int?>[null];
+    final td = offersTd(b, m) && info(b, m).skillScript?.branchesOnTargetNp != true ? <int?>[1, 2, 3, null] : <int?>[null];
     for (final i in choices)
       for (final t in td) yield _Move(m.slot, m.target, m.enemyTarget, i, t);
   }
@@ -2057,10 +2060,13 @@ class PlanDeck {
   Set<int> possible()=>g.gather(v,g.full).entries.where((e)=>e.value>0).map((e)=>e.key).toSet();
   String? npKey(int target,List<int> chain,List<int> crit)=>g.suffixKey(v,{
     'enemyTarget':target,'cards':[for(final i in chain)if(i<0){'np':-1-i}else{'svt':i~/5,'card':i%5,'critical':crit.contains(i)}]});
-  String continuation(){
+  String continuation([int gaugeMask=0]){
     final d=_ReplayHands._digest(b) as List;
     d[3]=0;
-    for(final u in (d[8] as List).whereType<List>())u[6]=0;
+    // 后续有零槽分支时必须保留这一位的实际 NP，不能把两种触发结果合成一次成功。
+    for(final u in (d[8] as List).whereType<List>()){
+      if((gaugeMask & (1 << (u[2] as int)))==0)u[6]=0;
+    }
     return jsonEncode(d);
   }
 }
